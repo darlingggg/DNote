@@ -29,6 +29,7 @@ export function TrayMenu() {
   const [visible, setVisible] = useState(false)
   const [recentOpen, setRecentOpen] = useState(true)
   const menu = useRef<HTMLDivElement>(null)
+  const recentList = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     const window = getCurrentWebviewWindow()
@@ -54,11 +55,22 @@ export function TrayMenu() {
 
   useLayoutEffect(() => {
     const panel = menu.current
-    if (!visible || !panel) return
+    const list = recentList.current
+    if (!visible || !panel || !list) return
     const frame = getComputedStyle(panel.parentElement!)
     const padding = parseFloat(frame.paddingTop) + parseFloat(frame.paddingBottom)
-    const logicalHeight = panel.scrollHeight + panel.offsetHeight - panel.clientHeight + padding
-    void invoke('present_tray_menu', { logicalHeight }).catch(value => setError(errorText(value)))
+    const base = panel.scrollHeight + panel.offsetHeight - panel.clientHeight + padding - list.offsetHeight
+    const expandedHeight = base + list.firstElementChild!.scrollHeight
+    let cancelled = false
+    const present = () => {
+      if (cancelled) return
+      void invoke('present_tray_menu', { logicalHeight: recentOpen ? expandedHeight : base, expandedHeight })
+        .catch(value => setError(errorText(value)))
+    }
+    // Reserve space before unfolding. Keep it until the last folding frame has painted.
+    if (recentOpen) present()
+    else void Promise.allSettled(list.getAnimations().map(animation => animation.finished)).then(present)
+    return () => { cancelled = true }
   }, [visible, summary, recentOpen])
 
   function navigate(event: KeyboardEvent<HTMLDivElement>) {
@@ -67,7 +79,7 @@ export function TrayMenu() {
       void getCurrentWebviewWindow().close()
       return
     }
-    const buttons = Array.from(menu.current?.querySelectorAll('button') ?? [])
+    const buttons = Array.from(menu.current?.querySelectorAll('button') ?? []).filter(button => !button.closest('[inert]'))
     if (!buttons.length) return
     const current = buttons.indexOf(document.activeElement as HTMLButtonElement)
     let next: number
@@ -98,12 +110,16 @@ export function TrayMenu() {
         {([['使用中', summary.active], ['待提醒', summary.reminders], ['已归档', summary.archived]] as const).map(([name, value]) =>
           <div key={name}><small>{name}</small><strong>{value}</strong></div>)}
       </div>
-      <section className="tray-recent"><button type="button" className="tray-disclosure" aria-expanded={recentOpen}
+      <section className="tray-recent"><button type="button" className="tray-disclosure" aria-expanded={recentOpen} aria-controls="tray-recent-list"
         onClick={() => setRecentOpen(value => !value)}>最近便签<ChevronDown size={14} /></button>
-        {recentOpen && summary.recent.map(note => <button key={note.id} className="tray-menu-item" onClick={() => {
-          void invoke('open_tray_note', { id: note.id }).then(() => getCurrentWebviewWindow().close()).catch(value => setError(errorText(value)))
-        }}><i data-color={note.color} style={customColorStyle(note.customColor)} /><span>{note.preview || '空白便签'}</span></button>)}
-        {recentOpen && !summary.recent.length && <small>暂无使用中的便签</small>}
+        <div ref={recentList} id="tray-recent-list" className="tray-recent-list" inert={!recentOpen}>
+          <div>
+            {summary.recent.map(note => <button key={note.id} className="tray-menu-item" onClick={() => {
+              void invoke('open_tray_note', { id: note.id }).then(() => getCurrentWebviewWindow().close()).catch(value => setError(errorText(value)))
+            }}><i data-color={note.color} style={customColorStyle(note.customColor)} /><span>{note.preview || '空白便签'}</span></button>)}
+            {!summary.recent.length && <small>暂无使用中的便签</small>}
+          </div>
+        </div>
       </section>
       {groups.map(group => <div key={group[0].id} className="tray-menu-group" role="group">
         {group.map(({ id, title, icon: Icon, shortcut }) => <button key={id} type="button"

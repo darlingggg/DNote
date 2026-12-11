@@ -139,8 +139,12 @@ fn open(app: &AppHandle, point: PhysicalPosition<f64>, rect: tauri::Rect) -> Res
 }
 
 #[tauri::command]
-pub fn present_tray_menu(window: WebviewWindow, logical_height: f64) -> Result<()> {
-    if window.label() != LABEL || !logical_height.is_finite() {
+pub fn present_tray_menu(
+    window: WebviewWindow,
+    logical_height: f64,
+    expanded_height: f64,
+) -> Result<()> {
+    if window.label() != LABEL || !logical_height.is_finite() || !expanded_height.is_finite() {
         return Ok(());
     }
     let state = window.state::<Mutex<MenuState>>();
@@ -164,6 +168,8 @@ pub fn present_tray_menu(window: WebviewWindow, logical_height: f64) -> Result<(
         let scale = monitor.scale_factor();
         let width = (WIDTH * scale).round() as i32;
         let height = ((logical_height * scale).ceil() as i32).min(area.size.height as i32);
+        // Anchor the disclosure button at the same screen position in both states.
+        let anchor_height = ((expanded_height * scale).ceil() as i32).min(area.size.height as i32);
         window
             .set_size(tauri::PhysicalSize::new(width as u32, height as u32))
             .map_err(err)?;
@@ -185,16 +191,16 @@ pub fn present_tray_menu(window: WebviewWindow, logical_height: f64) -> Result<(
             (px, py, 0, 0)
         };
         let (x, y) = if ix >= right {
-            (right - width, iy + ih - height)
+            (right - width, iy + ih - anchor_height)
         } else if ix + iw <= left {
-            (left, iy + ih - height)
-        } else if iy - height >= top {
-            (ix + iw - width, iy - height)
+            (left, iy + ih - anchor_height)
+        } else if iy - anchor_height >= top {
+            (ix + iw - width, iy - anchor_height)
         } else {
             (ix + iw - width, iy + ih)
         };
         let x = x.clamp(left, (right - width).max(left));
-        let y = y.clamp(top, (bottom - height).max(top));
+        let y = y.clamp(top, (bottom - anchor_height).max(top));
         window
             .set_position(PhysicalPosition::new(x, y))
             .map_err(err)?;
