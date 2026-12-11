@@ -1,0 +1,372 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { invoke } from '@tauri-apps/api/core'
+import { listen } from '@tauri-apps/api/event'
+import { getCurrentWindow } from '@tauri-apps/api/window'
+import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow'
+import { EditorContent, useEditor } from '@tiptap/react'
+import { Bell, CircleCheck, EyeOff, Grip, Palette, Pin, PinOff, Plus, SlidersHorizontal, Trash2 } from 'lucide-react'
+import { appAction, colors, customColorStyle, errorText, formatDate, hasNoteContent, noteAction } from './api'
+import type { Change, Note } from './api'
+import { extensions, followLink, linkHref, selectedImage, stripPastedMarkup } from './editor'
+import { FormatBar } from './format'
+import { FontPicker, noteFontStack } from './fonts'
+import { Reminder } from './reminder'
+import { Confirm, ResizeHandles, ToolButton } from './ui'
+import { animateSurface, MotionLayer } from './motion'
+
+type LinkForm = { href: string; text: string; from: number; to: number }
+const focusOnReady = (globalThis as { dstickyFocus?: boolean }).dstickyFocus ?? true
+const extraColors = ['#F7C8A8', '#E5D8FA', '#CBCBFA', '#B7E3E4', '#DCECBC', '#F5C0D8', '#E9DED4', '#DFE1E8', '#FFFFFF', '#3E4254']
+
+function fileData(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result).split(',')[1])
+    reader.onerror = () => reject(reader.error)
+    reader.readAsDataURL(file)
+  })
+}
+
+function afterPaint() {
+  return new Promise<number>(resolve => {
+    requestAnimationFrame(() => requestAnimationFrame(resolve))
+  })
+}
+
+export function StickyNote({ initial }: { initial: Note }) {
+  const [note, setNote] = useState(initial)
+  const [menu, setMenu] = useState<string | null>(null)
+  const [confirm, setConfirm] = useState(false)
+  const [link, setLink] = useState<LinkForm | null>(null)
+  const [error, setError] = useState('')
+  const [status, setStatus] = useState('已保存')
+  const [opacity, setOpacity] = useState<number | null>(null)
+  const [colorInput, setColorInput] = useState('')
+  const [focused, setFocused] = useState(focusOnReady)
+  const [hovered, setHovered] = useState(false)
+  const [expandedFrom, setExpandedFrom] = useState<Note['edge']>(null)
+  const paper = useRef<HTMLElement>(null)
+  const hiding = useRef<Animation | undefined>(undefined)
+  const acting = useRef(false)
+  const file = useRef<HTMLInputElement>(null)
+  const replaceImage = useRef(false)
+  const revision = useRef(0)
+  const persisted = useRef(0)
+  const pending = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const queue = useRef(Promise.resolve())
+  const editLinkRef = useRef(() => {})
+  const editorExtensions = useMemo(() => extensions(() => editLinkRef.current()), [])
+  const editor = useEditor({
+    content: initial.doc,
+    extensions: editorExtensions,
+    editorProps: {
+      attributes: { 'aria-label': '便签内容', role: 'textbox', 'aria-multiline': 'true', spellcheck: 'false' },
+      transformPastedHTML: stripPastedMarkup,
+      handleDOMEvents: {
+        paste: (_view, event) => {
+          const files = Array.from(event.clipboardData?.files || []).filter(item => item.type.startsWith('image/'))
+          if (files.length === 0) return false
+          event.preventDefault()
+          void insertImages(files)
+          return true
+        },
+        dragover: (_view, event) => {
+          if (!event.dataTransfer?.types.includes('Files')) return false
+          event.preventDefault()
+          return true
+        },
+        drop: (view, event) => {
+          const files = Array.from(event.dataTransfer?.files || [])
+          if (files.length === 0) return false
+          event.preventDefault()
+          const position = view.posAtCoords({ left: event.clientX, top: event.clientY })
+          void insertImages(files, false, position?.pos)
+          return true
+        },
+      },
+      handleClick: (_view, _position, event) => followLink(event, report),
+    },
+    onUpdate: () => {
+      revision.current++
+      setStatus('保存中…')
+      clearTimeout(pending.current)
+      pending.current = setTimeout(() => { void flush().catch(() => {}) }, 240)
+    },
+    onBlur: () => { void flush().catch(() => {}) },
+  })
+  editLinkRef.current = showLinkForm
+
+  function report(value: unknown) { setError(errorText(value)) }
+
+  function flush() {
+    clearTimeout(pending.current)
+    if (!editor || persisted.current === revision.current) return queue.current
+    const version = revision.current
+    const doc = editor.getJSON()
+    const preview = editor.getText({ blockSeparator: ' ' }).trim()
+    const save = queue.current.catch(() => {}).then(async () => {
+      if (persisted.current >= version) return
+      try {
+        await invoke('save_document', { id: initial.id, doc, preview })
+        persisted.current = version
+        if (revision.current === version) setStatus('已保存')
+      } catch (error) {
+        setStatus('保存失败')
+        report(error)
+        throw error
+      }
+    })
+    queue.current = save
+    return save
+  }
+
+  useEffect(() => {
+    if (!editor) return
+    const gone = [
+      getCurrentWebviewWindow().listen<Note>('note-state', ({ payload }) => {
+        if (payload.id !== initial.id) return
+        setNote(payload)
+      }),
+      getCurrentWebviewWindow().listen('note-shown', () => {
+        hiding.current?.cancel()
+        animateSurface(paper.current, true)
+      }),
+      getCurrentWebviewWindow().listen('note-will-hide', () => {
+        hiding.current?.cancel()
+        const motion = animateSurface(paper.current, false)
+        hiding.current = motion
+        void Promise.resolve(motion?.finished).then(() => invoke('note_hidden')).catch(() => {}).finally(() => {
+          if (hiding.current === motion) {
+            motion?.cancel()
+            hiding.current = undefined
+          }
+        })
+      }),
+      getCurrentWebviewWindow().listen<NonNullable<Note['edge']>>('note-expanded', ({ payload }) => {
+        setExpandedFrom(payload)
+        editor.commands.focus()
+        void afterPaint().then(() => invoke('note_presented')).catch(report)
+      }),
+      listen('flush-document', () => { void flush().catch(() => {}) }),
+      listen<string>('app-error', event => report(event.payload)),
+      getCurrentWebviewWindow().listen<string>('app-error', event => report(event.payload)),
+      getCurrentWindow().onFocusChanged(({ payload }) => {
+        setFocused(payload)
+        if (!payload) {
+          setMenu(null)
+          void flush().catch(() => {})
+        }
+      }),
+    ]
+    void Promise.all(gone).then(() => invoke('ready', { focus: focusOnReady })).then(() => {
+      if (focusOnReady) editor.commands.focus('start')
+      return afterPaint().then(() => invoke('note_presented'))
+    }).catch(report)
+    return () => { hiding.current?.cancel(); gone.forEach(unlisten => void unlisten.then(stop => stop())); clearTimeout(pending.current) }
+  }, [editor])
+
+
+  useEffect(() => {
+    function dismiss(event: KeyboardEvent) {
+      if (event.key !== 'Escape') return
+      setMenu(null)
+      setLink(null)
+      setConfirm(false)
+    }
+    window.addEventListener('keydown', dismiss)
+    return () => window.removeEventListener('keydown', dismiss)
+  }, [])
+
+  function toggle(value: string) { setMenu(current => current === value ? null : value) }
+
+  async function change(change: Change) {
+    try {
+      setNote(await invoke<Note>('change_note', { id: initial.id, change }))
+      if (change.kind !== 'opacity') setMenu(null)
+    } catch (error) { report(error) }
+    finally { if (change.kind === 'opacity') setOpacity(null) }
+  }
+
+  function openAppearance() {
+    setColorInput(note.customColor ?? '')
+    toggle('appearance')
+  }
+
+  async function perform(action: 'new' | 'hide' | 'archive' | 'delete') {
+    if (acting.current) return
+    acting.current = true
+    let exit: Animation | undefined
+    try {
+      await flush()
+      setConfirm(false)
+      setMenu(null)
+      if (action === 'new') await appAction('new')
+      else {
+        if (action !== 'hide') {
+          exit = animateSurface(paper.current, false)
+          await exit?.finished
+        }
+        await noteAction(initial.id, action)
+      }
+    } catch (error) { report(error) }
+    finally {
+      exit?.cancel()
+      acting.current = false
+    }
+  }
+
+  function showLinkForm() {
+    if (!editor) return
+    setMenu(null)
+    if (editor.isActive('link')) editor.commands.extendMarkRange('link')
+    const { from, to } = editor.state.selection
+    setLink({ from, to, text: editor.state.doc.textBetween(from, to), href: editor.getAttributes('link').href || '' })
+  }
+
+  async function insertImages(files: File[], replace = false, position?: number) {
+    if (!editor) return
+    const selected = replace ? selectedImage(editor) : null
+    try {
+      const images = []
+      for (const file of files) {
+        if (file.size > 10 * 1024 * 1024) throw new Error('图片不能超过 10 MB')
+        const src = await invoke<string>('add_image', { id: initial.id, payload: await fileData(file) })
+        images.push({ type: 'image', attrs: { src, alt: file.name } })
+      }
+      const chain = editor.chain().focus()
+      if (selected && editor.state.doc.nodeAt(selected.from) === selected.node) {
+        chain.insertContentAt({ from: selected.from, to: selected.to }, images).run()
+      } else if (position !== undefined) {
+        chain.insertContentAt(Math.min(position, editor.state.doc.content.size), images).run()
+      } else {
+        chain.insertContent(images).run()
+      }
+      setMenu(null)
+    } catch (error) { report(error) }
+  }
+
+  function selectImage(replace = false) {
+    replaceImage.current = replace
+    file.current?.click()
+  }
+
+  return <main ref={paper} className="sticky" data-color={note.color} data-expanded-from={expandedFrom ?? undefined}
+    style={customColorStyle(note.customColor)}
+    data-controls={focused || hovered || !!menu || !!link || confirm}
+    onAnimationEnd={event => { if (event.animationName === 'unfold-note') setExpandedFrom(null) }}
+    onPointerEnter={() => setHovered(true)} onPointerLeave={() => setHovered(false)}>
+    <div className="paper-surface" style={{ opacity: (opacity ?? note.opacity) / 100 }} />
+    <header className="note-bar">
+      <div className="drag-zone" title="移动便签 · 右键调整外观" onContextMenu={event => {
+        event.preventDefault()
+        openAppearance()
+      }} onPointerDown={event => {
+        if (event.button === 0) {
+          event.preventDefault()
+          setMenu(null)
+          const scale = window.devicePixelRatio
+          void invoke('start_note_drag', {
+            id: note.id, x: Math.round(event.clientX * scale), y: Math.round(event.clientY * scale),
+          }).catch(report)
+        }
+      }}><Grip /></div>
+      <div className="top-tools" onMouseDown={event => event.preventDefault()}>
+        <div className="colors">{Object.entries(colors).map(([key, label]) =>
+          <button key={key} type="button" className="swatch" data-color={key} data-selected={!note.customColor && note.color === key}
+            title={label} aria-label={`便签颜色 · ${label}`} onClick={() => void change({ kind: 'color', value: key as Note['color'] })} />
+        )}</div>
+        <ToolButton label="换色与透明度" data-top="palette" onClick={openAppearance}><Palette /></ToolButton>
+        <ToolButton label="新建便签" onClick={() => void perform('new')}><Plus /></ToolButton>
+        <ToolButton label={note.pinned ? '取消置顶' : '置顶便签'} active={note.pinned}
+          onClick={() => void change({ kind: 'pinned', value: !note.pinned })}>{note.pinned ? <Pin /> : <PinOff />}</ToolButton>
+        <ToolButton label="设置提醒" active={!!note.reminderAt} onClick={() => toggle('reminder')}><Bell /></ToolButton>
+        <ToolButton label="暂时收起" onClick={() => void perform('hide')}><EyeOff /></ToolButton>
+        <i className="divider" />
+        <ToolButton label="完成并归档" onClick={() => void perform('archive')}><CircleCheck /></ToolButton>
+        <ToolButton label="永久删除" data-top="trash" onClick={() => {
+          setMenu(null)
+          if (hasNoteContent(editor?.getJSON() ?? note.doc)) setConfirm(true)
+          else void perform('delete')
+        }}><Trash2 /></ToolButton>
+      </div>
+    </header>
+    <div className="note-body" style={note.fontFamily ? { fontFamily: noteFontStack(note.fontFamily) } : undefined}
+      onPointerDown={() => setMenu(null)} onContextMenu={event => {
+      if (!editor || !(event.target instanceof HTMLImageElement)) return
+      const pos = editor.view.posAtDOM(event.target, 0)
+      const imagePos = editor.state.doc.nodeAt(pos)?.type.name === 'image' ? pos : pos - 1
+      if (editor.state.doc.nodeAt(imagePos)?.type.name !== 'image') return
+      event.preventDefault()
+      editor.commands.setNodeSelection(imagePos)
+      toggle('more')
+    }}>
+      <EditorContent editor={editor} />
+    </div>
+    {editor && <FormatBar editor={editor} menu={menu} toggle={toggle} close={() => setMenu(null)}
+      editLink={showLinkForm} selectImage={selectImage} status={status}
+      reminder={note.reminderAt ? <button className="reminder-status" title={formatDate(note.reminderAt)}
+        onClick={() => toggle('reminder')}><Bell /><span>{note.reminderFired ? '提醒已到' : formatDate(note.reminderAt)}</span></button> : null} />}
+    <MotionLayer>{menu === 'font' && <FontPicker selected={note.fontFamily}
+      select={value => void change({ kind: 'fontFamily', value })} />}</MotionLayer>
+    <MotionLayer>{menu === 'reminder' && <Reminder at={note.reminderAt} fired={note.reminderFired}
+      apply={value => void change({ kind: 'reminder', value })} close={() => setMenu(null)} />}</MotionLayer>
+    <MotionLayer>{menu === 'appearance' && <div className="popover appearance">
+      <div className="palette">{Object.entries(colors).map(([key, label]) =>
+        <button key={key} type="button" className="swatch" data-color={key} data-selected={!note.customColor && note.color === key}
+          title={label} aria-label={label} onClick={() => void change({ kind: 'color', value: key as Note['color'] })} />)}
+        {extraColors.map(color => <button key={color} type="button" className="swatch" style={{ backgroundColor: color }}
+          data-selected={note.customColor === color} aria-label={color} title={color}
+          onClick={() => void change({ kind: 'customColor', value: color })} />)}
+      </div>
+      <form className="custom-color" onSubmit={event => {
+        event.preventDefault()
+        const value = '#' + colorInput.trim().replace(/^#/, '')
+        void change({ kind: 'customColor', value })
+      }}>
+        <input aria-label="自定义颜色" placeholder="#RRGGBB" value={colorInput} maxLength={7}
+          onChange={event => setColorInput(event.target.value)} />
+        <button type="submit" disabled={!/^#?[\da-f]{6}$/i.test(colorInput.trim())}>应用</button>
+      </form>
+      <label className="opacity-label"><SlidersHorizontal />透明度 <output>{opacity ?? note.opacity}%</output></label>
+      <input type="range" min="35" max="100" value={opacity ?? note.opacity} aria-label="透明度"
+        onChange={event => setOpacity(Number(event.target.value))}
+        onPointerUp={event => void change({ kind: 'opacity', value: Number(event.currentTarget.value) })}
+        onBlur={event => { if (opacity !== null) void change({ kind: 'opacity', value: Number(event.currentTarget.value) }) }}
+        onKeyUp={event => { if (opacity !== null) void change({ kind: 'opacity', value: Number(event.currentTarget.value) }) }} />
+    </div>}</MotionLayer>
+    <MotionLayer>{link && editor ? <div className="modal-shade"><form className="dialog" onSubmit={event => {
+      event.preventDefault()
+      const href = linkHref(link.href)
+      if (!href) { report('请输入有效的网址或邮箱地址'); return }
+      const chain = editor.chain().focus().setTextSelection({ from: link.from, to: link.to })
+      if (link.from === link.to) chain.insertContent({
+        type: 'text', text: link.text.trim() || href, marks: [{ type: 'link', attrs: { href } }],
+      }).run()
+      else chain.setLink({ href }).run()
+      setLink(null)
+    }}>
+      <strong>链接</strong>
+      <input autoFocus required aria-label="链接地址" placeholder="https:// 或邮箱地址" value={link.href}
+        onChange={event => setLink({ ...link, href: event.target.value })} />
+      {link.from === link.to && <input aria-label="显示文字" placeholder="显示文字" value={link.text}
+        onChange={event => setLink({ ...link, text: event.target.value })} />}
+      <div className="dialog-actions">
+        {editor.isActive('link') && <button type="button" onClick={() => {
+          editor.chain().focus().unsetLink().run()
+          setLink(null)
+        }}>移除链接</button>}
+        <button type="button" onClick={() => setLink(null)}>取消</button><button className="primary">保存</button>
+      </div>
+    </form></div> : null}</MotionLayer>
+    <MotionLayer>{confirm && <Confirm title="永久删除这张便签？" confirm={() => void perform('delete')} cancel={() => setConfirm(false)}>
+      便签及其图片将被永久删除。
+    </Confirm>}</MotionLayer>
+    <MotionLayer>{error ? <button className="error-toast" onClick={() => setError('')} title="关闭提示">{error} <span>×</span></button> : null}</MotionLayer>
+    <input ref={file} type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden onChange={event => {
+      const files = Array.from(event.target.files || [])
+      if (files.length) void insertImages(replaceImage.current ? files.slice(0, 1) : files, replaceImage.current)
+      event.target.value = ''
+    }} />
+    <ResizeHandles />
+  </main>
+}

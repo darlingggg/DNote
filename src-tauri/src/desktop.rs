@@ -1,0 +1,986 @@
+use std::{collections::BTreeMap, sync::Mutex, time::Duration};
+
+use tauri::{
+    AppHandle, Emitter, EventTarget, Manager, Monitor, PhysicalPosition, WebviewUrl, WebviewWindow,
+    WebviewWindowBuilder,
+};
+
+use crate::store::{err, Bounds, Edge, Note, Result, Store};
+
+const WIDTH: f64 = 380.0;
+const HEIGHT: f64 = 276.0;
+const MIN_WIDTH: f64 = 236.0;
+const MIN_HEIGHT: f64 = 176.0;
+const TAB_THICKNESS: f64 = 23.0;
+
+#[derive(Default)]
+pub struct Desktop {
+    dragging: Mutex<Option<String>>,
+    docks: Mutex<BTreeMap<String, DockGroup>>,
+    presenting: Mutex<BTreeMap<String, (Edge, Option<Bounds>)>>,
+    preview: Mutex<Option<(String, DockPreview)>>,
+}
+
+pub fn window_for(app: &AppHandle, id: &str) -> Option<WebviewWindow> {
+    app.get_webview_window(&format!("note-{id}"))
+}
+
+pub fn emit_note(window: &WebviewWindow, note: &Note) -> Result<()> {
+    window
+        .emit_to(
+            EventTarget::webview_window(window.label()),
+            "note-state",
+            note,
+        )
+        .map_err(err)
+}
+
+pub fn hide_if_requested(app: &AppHandle, window: &WebviewWindow, id: &str) -> Result<()> {
+    let hidden = app
+        .state::<Store>()
+        .read(|data| data.note(id).is_ok_and(|note| note.hidden));
+    if hidden {
+        window.hide().map_err(err)?;
+    }
+    Ok(())
+}
+
+pub fn request_hide(window: &WebviewWindow, id: &str) -> Result<()> {
+    if !window.is_visible().unwrap_or(false) || window.is_minimized().unwrap_or(false) {
+        return window.hide().map_err(err);
+    }
+    window
+        .emit_to(
+            EventTarget::webview_window(window.label()),
+            "note-will-hide",
+            (),
+        )
+        .map_err(err)?;
+    let window = window.clone();
+    let id = id.to_owned();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(240));
+        let app = window.app_handle().clone();
+        let _ = app.run_on_main_thread(move || {
+            let _ = hide_if_requested(window.app_handle(), &window, &id);
+        });
+    });
+    Ok(())
+}
+
+fn intersect(bounds: Bounds, monitor: &Monitor) -> bool {
+    let area = monitor.work_area();
+    let scale = monitor.scale_factor();
+    let right = bounds.x as f64 + bounds.width * scale;
+    bounds.x < area.position.x + area.size.width as i32 - 40
+        && right > area.position.x as f64 + 40.0
+        && bounds.y >= area.position.y - 8
+        && bounds.y < area.position.y + area.size.height as i32 - 40
+}
+
+fn default_bounds(app: &AppHandle) -> Bounds {
+    let mut bounds = Bounds {
+        x: 120,
+        y: 100,
+        width: WIDTH,
+        height: HEIGHT,
+    };
+    if let Some(monitor) = app
+        .cursor_position()
+        .ok()
+        .and_then(|pos| app.monitor_from_point(pos.x, pos.y).ok().flatten())
+        .or_else(|| app.primary_monitor().ok().flatten())
+    {
+        let area = monitor.work_area();
+        let offset = (app
+            .webview_windows()
+            .keys()
+            .filter(|key| key.starts_with("note-"))
+            .count()
+            % 8) as i32
+            * 24;
+        bounds.x = area.position.x
+            + ((area.size.width as f64 - WIDTH * monitor.scale_factor()) / 2.0).max(0.0) as i32
+            + offset;
+        bounds.y = area.position.y
+            + ((area.size.height as f64 - HEIGHT * monitor.scale_factor()) / 2.0).max(0.0) as i32
+            + offset;
+    }
+    bounds
+}
+
+pub fn bounds_of(window: &WebviewWindow) -> Option<Bounds> {
+    let position = window.outer_position().ok()?;
+    let size = window
+        .inner_size()
+        .ok()?
+        .to_logical::<f64>(window.scale_factor().ok()?);
+    Some(Bounds {
+        x: position.x,
+        y: position.y,
+        width: size.width,
+        height: size.height,
+    })
+}
+
+pub fn show(app: &AppHandle, note: &Note, focus: bool) -> Result<()> {
+    if note.edge.is_some() {
+        refresh_docks(app);
+        return Ok(());
+    }
+    if let Some(window) = window_for(app, &note.id) {
+        let animate = !window.is_visible().unwrap_or(false)
+            && !app
+                .state::<Desktop>()
+                .presenting
+                .lock()
+                .unwrap()
+                .contains_key(&note.id);
+        if window.is_minimized().unwrap_or(false) {
+            window.unminimize().map_err(err)?;
+        }
+        keep_reachable(&window);
+        follow_window(&window);
+        window.show().map_err(err)?;
+        if animate {
+            let _ = window.emit_to(
+                EventTarget::webview_window(window.label()),
+                "note-shown",
+                (),
+            );
+        }
+        if focus {
+            let _ = window.set_focus();
+        }
+        let _ = emit_note(&window, note);
+        return Ok(());
+    }
+    let bounds = note
+        .bounds
+        .filter(|bounds| {
+            app.available_monitors()
+                .is_ok_and(|monitors| monitors.iter().any(|monitor| intersect(*bounds, monitor)))
+        })
+        .unwrap_or_else(|| default_bounds(app));
+    let window = WebviewWindowBuilder::new(
+        app,
+        format!("note-{}", note.id),
+        WebviewUrl::App("index.html".into()),
+    )
+    .title(note_title(&note.preview))
+    .inner_size(bounds.width, bounds.height)
+    .min_inner_size(MIN_WIDTH, MIN_HEIGHT)
+    .decorations(false)
+    .transparent(true)
+    .shadow(false)
+    .visible(false)
+    .focused(false)
+    .skip_taskbar(false)
+    .always_on_top(note.pinned)
+    .maximizable(false)
+    .drag_and_drop(false)
+    .initialization_script(format!("globalThis.dstickyFocus = {focus}"))
+    .build()
+    .map_err(err)?;
+    window
+        .set_position(PhysicalPosition::new(bounds.x, bounds.y))
+        .map_err(err)?;
+    follow_window(&window);
+    Ok(())
+}
+
+pub fn note_title(preview: &str) -> String {
+    let preview = preview.trim();
+    if preview.is_empty() {
+        return "DSticky".into();
+    }
+    let mut title: String = preview.chars().take(45).collect();
+    if preview.chars().nth(45).is_some() {
+        title.push('…');
+    }
+    format!("{title} · DSticky")
+}
+
+pub fn show_panel(app: &AppHandle, label: &str) -> Result<()> {
+    if let Some(window) = app.get_webview_window(label) {
+        window.show().map_err(err)?;
+        let _ = window.set_focus();
+        return Ok(());
+    }
+    let (title, width, height) = match label {
+        "settings" => ("偏好设置", 510.0, 354.0),
+        "archive" => ("已归档的便签", 510.0, 384.0),
+        _ => ("关于 DSticky", 340.0, 252.0),
+    };
+    WebviewWindowBuilder::new(app, label, WebviewUrl::App("index.html".into()))
+        .title(title)
+        .inner_size(width, height)
+        .min_inner_size(310.0, 220.0)
+        .decorations(false)
+        .transparent(true)
+        .shadow(false)
+        .center()
+        .build()
+        .map_err(err)?;
+    Ok(())
+}
+
+pub fn undo_popup(app: &AppHandle, id: &str, bounds: Option<Bounds>) -> Result<()> {
+    let label = format!("undo-{id}");
+    let window = WebviewWindowBuilder::new(app, label, WebviewUrl::App("index.html".into()))
+        .title("已归档")
+        .inner_size(216.0, 46.0)
+        .decorations(false)
+        .transparent(true)
+        .shadow(false)
+        .resizable(false)
+        .skip_taskbar(true)
+        .always_on_top(true)
+        .focused(false)
+        .visible(false)
+        .build()
+        .map_err(err)?;
+    let bounds = bounds.unwrap_or_else(|| default_bounds(app));
+    window
+        .set_position(PhysicalPosition::new(bounds.x, bounds.y))
+        .map_err(err)?;
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_secs(5));
+        let _ = window.close();
+    });
+    Ok(())
+}
+
+#[derive(Clone, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DockedNote {
+    pub id: String,
+    color: crate::store::Color,
+    custom_color: Option<String>,
+    preview: String,
+}
+
+#[derive(Clone, serde::Serialize)]
+pub struct DockPreview {
+    note: DockedNote,
+    edge: Edge,
+}
+
+#[derive(Clone, PartialEq, serde::Serialize)]
+pub struct DockGroup {
+    edge: Edge,
+    notes: Vec<DockedNote>,
+}
+
+struct DockPlacement {
+    group: DockGroup,
+    position: PhysicalPosition<i32>,
+    size: (f64, f64),
+    scale: f64,
+}
+
+#[tauri::command]
+pub fn dock_layout(window: WebviewWindow) -> Option<DockGroup> {
+    window
+        .state::<Desktop>()
+        .docks
+        .lock()
+        .unwrap()
+        .get(window.label())
+        .cloned()
+}
+
+#[tauri::command]
+pub fn dock_ready(window: WebviewWindow) -> Result<()> {
+    let Some(group) = dock_layout(window.clone()) else {
+        return Ok(());
+    };
+    follow_window(&window);
+    window.show().map_err(err)?;
+    let store = window.state::<Store>();
+    for member in group.notes {
+        if store.read(|data| data.note(&member.id).is_ok_and(|note| note.edge.is_some())) {
+            if let Some(editor) = window_for(window.app_handle(), &member.id) {
+                editor.hide().map_err(err)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn dock_preview_content(window: WebviewWindow) -> Option<DockPreview> {
+    let desktop = window.state::<Desktop>();
+    let note = desktop
+        .preview
+        .lock()
+        .unwrap()
+        .as_ref()
+        .map(|(_, note)| note.clone());
+    note
+}
+
+#[tauri::command]
+pub async fn dock_preview(
+    window: WebviewWindow,
+    id: Option<String>,
+    center: Option<[f64; 2]>,
+) -> Result<()> {
+    let app = window.app_handle().clone();
+    let (send, mut receive) = tauri::async_runtime::channel(1);
+    app.run_on_main_thread(move || {
+        let _ = send.try_send(update_preview(window, id, center));
+    })
+    .map_err(err)?;
+    receive
+        .recv()
+        .await
+        .ok_or_else(|| "无法更新便签预览".to_owned())?
+}
+
+fn update_preview(
+    window: WebviewWindow,
+    id: Option<String>,
+    center: Option<[f64; 2]>,
+) -> Result<()> {
+    const LABEL: &str = "dock-preview";
+    const WIDTH: f64 = 208.0;
+    const HEIGHT: f64 = 58.0;
+    let app = window.app_handle().clone();
+    let desktop = app.state::<Desktop>();
+    let (Some(id), Some([x, y])) = (id, center) else {
+        let mut preview = desktop.preview.lock().unwrap();
+        if preview
+            .as_ref()
+            .is_some_and(|(owner, _)| owner == window.label())
+        {
+            *preview = None;
+            drop(preview);
+            if let Some(window) = app.get_webview_window(LABEL) {
+                window
+                    .emit_to(
+                        EventTarget::webview_window(LABEL),
+                        "dock-preview-content",
+                        Option::<DockPreview>::None,
+                    )
+                    .map_err(err)?;
+            }
+        }
+        return Ok(());
+    };
+    let Some(group) = dock_layout(window.clone()) else {
+        return Ok(());
+    };
+    let Some(note) = group.notes.into_iter().find(|note| note.id == id) else {
+        return Ok(());
+    };
+    let Some(monitor) = window.current_monitor().map_err(err)? else {
+        return Ok(());
+    };
+    let area = monitor.work_area();
+    let origin = window.outer_position().map_err(err)?;
+    let size = window.outer_size().map_err(err)?;
+    let scale = monitor.scale_factor();
+    let gap = (8.0 * scale).round() as i32;
+    let width = (WIDTH * scale).round() as i32;
+    let height = (HEIGHT * scale).round() as i32;
+    let center_x = origin.x + (x * scale).round() as i32;
+    let center_y = origin.y + (y * scale).round() as i32;
+    let (x, y) = match group.edge {
+        Edge::Left => (origin.x + size.width as i32 + gap, center_y - height / 2),
+        Edge::Right => (origin.x - width - gap, center_y - height / 2),
+        Edge::Top => (center_x - width / 2, origin.y + size.height as i32 + gap),
+    };
+    let x = x.clamp(
+        area.position.x,
+        (area.position.x + area.size.width as i32 - width).max(area.position.x),
+    );
+    let y = y.clamp(
+        area.position.y,
+        (area.position.y + area.size.height as i32 - height).max(area.position.y),
+    );
+    let content = DockPreview {
+        note,
+        edge: group.edge,
+    };
+    *desktop.preview.lock().unwrap() = Some((window.label().into(), content.clone()));
+
+    if let Some(preview) = app.get_webview_window(LABEL) {
+        set_window_bounds(&preview, x, y, WIDTH, HEIGHT, scale)?;
+        preview
+            .emit_to(
+                EventTarget::webview_window(LABEL),
+                "dock-preview-content",
+                Some(content),
+            )
+            .map_err(err)?;
+    } else {
+        let preview = WebviewWindowBuilder::new(&app, LABEL, WebviewUrl::App("index.html".into()))
+            .title("便签预览")
+            .inner_size(WIDTH, HEIGHT)
+            .decorations(false)
+            .transparent(true)
+            .shadow(false)
+            .resizable(false)
+            .skip_taskbar(true)
+            .maximizable(false)
+            .minimizable(false)
+            .focusable(false)
+            .always_on_top(true)
+            .visible(false)
+            .build()
+            .map_err(err)?;
+        preview.set_ignore_cursor_events(true).map_err(err)?;
+        set_window_bounds(&preview, x, y, WIDTH, HEIGHT, scale)?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn dock_preview_ready(window: WebviewWindow) -> Result<()> {
+    if window.label() == "dock-preview" && dock_preview_content(window.clone()).is_some() {
+        window.show().map_err(err)?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn dock_preview_hidden(window: WebviewWindow) -> Result<()> {
+    if window.label() == "dock-preview" && dock_preview_content(window.clone()).is_none() {
+        window.hide().map_err(err)?;
+    }
+    Ok(())
+}
+
+pub fn refresh_docks(app: &AppHandle) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Err(error) = sync_docks(&handle) {
+            let _ = handle.emit("app-error", error);
+        }
+    });
+}
+
+fn dock_placements(app: &AppHandle) -> Result<BTreeMap<String, DockPlacement>> {
+    let desktop = app.state::<Desktop>();
+    let presenting = desktop.presenting.lock().unwrap().clone();
+    let store = app.state::<Store>();
+    let entries = store.read(|data| {
+        data.notes
+            .iter()
+            .filter(|note| !note.hidden && note.archived_at.is_none())
+            .filter_map(|note| {
+                let (edge, bounds) = note
+                    .edge
+                    .map(|edge| (edge, note.bounds))
+                    .or_else(|| presenting.get(&note.id).copied())?;
+                Some((
+                    edge,
+                    bounds,
+                    DockedNote {
+                        id: note.id.clone(),
+                        color: note.color,
+                        custom_color: note.custom_color.clone(),
+                        preview: note.preview.clone(),
+                    },
+                ))
+            })
+            .collect::<Vec<_>>()
+    });
+    let monitors = app.available_monitors().map_err(err)?;
+    let primary = app.primary_monitor().map_err(err)?;
+    let mut groups: BTreeMap<String, (Monitor, DockGroup)> = BTreeMap::new();
+    for (edge, bounds, entry) in entries {
+        let monitor = bounds
+            .and_then(|bounds| monitors.iter().find(|monitor| on_monitor(bounds, monitor)))
+            .or(primary.as_ref())
+            .or(monitors.first());
+        let Some(monitor) = monitor else { continue };
+        let position = monitor.position();
+        let edge_name = match edge {
+            Edge::Left => "left",
+            Edge::Right => "right",
+            Edge::Top => "top",
+        };
+        let label = format!("dock-{edge_name}-{}-{}", position.x, position.y);
+        let (_, group) = groups.entry(label).or_insert_with(|| {
+            (
+                monitor.clone(),
+                DockGroup {
+                    edge,
+                    notes: Vec::new(),
+                },
+            )
+        });
+        group.notes.push(entry);
+    }
+    Ok(groups
+        .into_iter()
+        .map(|(label, (monitor, group))| {
+            let area = monitor.work_area();
+            let scale = monitor.scale_factor();
+            let top = group.edge == Edge::Top;
+            let available = if top {
+                area.size.width
+            } else {
+                area.size.height
+            };
+            let length = (8.0 + group.notes.len() as f64 * 31.0 - 3.0)
+                .min((available as f64 / scale - 20.0).max(36.0));
+            let thickness = (TAB_THICKNESS * scale).round() as i32;
+            let center = ((available as f64 - length * scale) / 2.0).max(0.0).round() as i32;
+            let position = match group.edge {
+                Edge::Top => PhysicalPosition::new(area.position.x + center, area.position.y + 2),
+                Edge::Left => PhysicalPosition::new(area.position.x + 2, area.position.y + center),
+                Edge::Right => PhysicalPosition::new(
+                    area.position.x + area.size.width as i32 - thickness - 2,
+                    area.position.y + center,
+                ),
+            };
+            let size = if top {
+                (length, TAB_THICKNESS)
+            } else {
+                (TAB_THICKNESS, length)
+            };
+            (
+                label,
+                DockPlacement {
+                    group,
+                    position,
+                    size,
+                    scale,
+                },
+            )
+        })
+        .collect())
+}
+
+fn sync_docks(app: &AppHandle) -> Result<()> {
+    let placements = dock_placements(app)?;
+    let desktop = app.state::<Desktop>();
+    let previous = desktop.docks.lock().unwrap().clone();
+    for label in previous
+        .keys()
+        .filter(|label| !placements.contains_key(*label))
+    {
+        desktop.docks.lock().unwrap().remove(label);
+        if let Some(window) = app.get_webview_window(label) {
+            window.hide().map_err(err)?;
+        }
+    }
+    for (label, placement) in placements {
+        let changed = previous.get(&label) != Some(&placement.group);
+        let window = if let Some(window) = app.get_webview_window(&label) {
+            window
+        } else {
+            WebviewWindowBuilder::new(app, &label, WebviewUrl::App("index.html".into()))
+                .title("DSticky · 收纳")
+                .inner_size(placement.size.0, placement.size.1)
+                .min_inner_size(placement.size.0, placement.size.1)
+                .decorations(false)
+                .transparent(true)
+                .shadow(false)
+                .resizable(false)
+                .maximizable(false)
+                .minimizable(false)
+                .skip_taskbar(true)
+                .always_on_top(true)
+                .focused(false)
+                .visible(false)
+                .build()
+                .map_err(err)?
+        };
+        let (width, height) = placement.size;
+        let size = window.inner_size().map_err(err)?;
+        let position = window.outer_position().map_err(err)?;
+        if changed
+            || position != placement.position
+            || size.width != (width * placement.scale).round() as u32
+            || size.height != (height * placement.scale).round() as u32
+        {
+            window
+                .set_min_size(Some(tauri::LogicalSize::new(width, height)))
+                .map_err(err)?;
+            set_window_bounds(
+                &window,
+                placement.position.x,
+                placement.position.y,
+                width,
+                height,
+                placement.scale,
+            )?;
+        }
+        if changed {
+            desktop
+                .docks
+                .lock()
+                .unwrap()
+                .insert(label.clone(), placement.group.clone());
+            window
+                .emit_to(
+                    EventTarget::webview_window(&label),
+                    "dock-layout",
+                    placement.group,
+                )
+                .map_err(err)?;
+        }
+    }
+    Ok(())
+}
+
+pub fn start_presentation(app: &AppHandle, note: &Note, edge: Edge) {
+    app.state::<Desktop>()
+        .presenting
+        .lock()
+        .unwrap()
+        .insert(note.id.clone(), (edge, note.bounds));
+}
+
+pub fn finish_presentation(app: &AppHandle, id: &str) {
+    if app
+        .state::<Desktop>()
+        .presenting
+        .lock()
+        .unwrap()
+        .remove(id)
+        .is_some()
+    {
+        refresh_docks(app);
+    }
+}
+
+pub fn expanded_bounds(app: &AppHandle, note: &Note) -> Bounds {
+    let bounds = note.bounds.unwrap_or_else(|| default_bounds(app));
+    let monitor = app
+        .monitor_from_point(bounds.x as f64, bounds.y as f64)
+        .ok()
+        .flatten()
+        .or_else(|| app.primary_monitor().ok().flatten());
+    let (mut x, mut y) = (bounds.x, bounds.y);
+    if let Some(monitor) = monitor {
+        let area = monitor.work_area();
+        let inset = (20.0 * monitor.scale_factor()).round() as i32;
+        let right = area.position.x + area.size.width as i32
+            - (bounds.width * monitor.scale_factor()) as i32
+            - inset;
+        x = match note.edge {
+            Some(Edge::Left) => area.position.x + inset,
+            Some(Edge::Right) => right.max(area.position.x),
+            _ => bounds.x.clamp(area.position.x, right.max(area.position.x)),
+        };
+        let bottom = area.position.y + area.size.height as i32;
+        let top = area.position.y
+            + if note.edge == Some(Edge::Top) {
+                inset
+            } else {
+                0
+            };
+        y = y.clamp(
+            top,
+            (bottom - (bounds.height * monitor.scale_factor()) as i32).max(top),
+        );
+    }
+    Bounds { x, y, ..bounds }
+}
+
+#[cfg(windows)]
+fn set_window_bounds(
+    window: &WebviewWindow,
+    x: i32,
+    y: i32,
+    width: f64,
+    height: f64,
+    scale: f64,
+) -> Result<()> {
+    use windows::Win32::{
+        Foundation::HWND,
+        UI::WindowsAndMessaging::{SetWindowPos, SWP_NOACTIVATE, SWP_NOOWNERZORDER, SWP_NOZORDER},
+    };
+    let hwnd = HWND(window.hwnd().map_err(err)?.0);
+    unsafe {
+        SetWindowPos(
+            hwnd,
+            None,
+            x,
+            y,
+            (width * scale).round() as i32,
+            (height * scale).round() as i32,
+            SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOZORDER,
+        )
+    }
+    .map_err(err)
+}
+
+#[cfg(not(windows))]
+fn set_window_bounds(
+    window: &WebviewWindow,
+    x: i32,
+    y: i32,
+    width: f64,
+    height: f64,
+    _scale: f64,
+) -> Result<()> {
+    window
+        .set_size(tauri::LogicalSize::new(width, height))
+        .map_err(err)?;
+    window
+        .set_position(PhysicalPosition::new(x, y))
+        .map_err(err)
+}
+
+fn keep_reachable(window: &WebviewWindow) {
+    if let (Some(bounds), Ok(monitors)) = (bounds_of(window), window.available_monitors()) {
+        if !monitors.is_empty() && !monitors.iter().any(|monitor| intersect(bounds, monitor)) {
+            let bounds = default_bounds(window.app_handle());
+            let _ = window.set_position(PhysicalPosition::new(bounds.x, bounds.y));
+        }
+    }
+}
+
+pub fn begin_drag(window: &WebviewWindow, id: String, offset: PhysicalPosition<i32>) -> Result<()> {
+    let app = window.app_handle().clone();
+    let desktop = app.state::<Desktop>();
+    let mut dragging = desktop.dragging.lock().unwrap();
+    if dragging.is_some() || !mouse_down() {
+        return Ok(());
+    }
+    let initial = window.outer_position().map_err(err)?;
+    let Some(start) = cursor() else { return Ok(()) };
+    *dragging = Some(id.clone());
+    drop(dragging);
+
+    let window = window.clone();
+    std::thread::spawn(move || {
+        let mut last = initial;
+        let mut moved = false;
+        loop {
+            let Some(point) = cursor() else { break };
+            let held = mouse_down();
+            moved |= (point.x - start.x).abs() >= 3
+                || (point.y - start.y).abs() >= 3
+                || (point.x - offset.x - initial.x).abs() >= 5
+                || (point.y - offset.y - initial.y).abs() >= 5;
+            let position = PhysicalPosition::new(point.x - offset.x, point.y - offset.y);
+            if moved && position != last {
+                let _ = window.set_position(position);
+                last = position;
+            }
+            if !held {
+                let handle = app.clone();
+                let _ = app.run_on_main_thread(move || {
+                    if moved {
+                        if let Err(error) = finish_drag(&window, &id, point) {
+                            let _ = window.emit_to(
+                                EventTarget::webview_window(window.label()),
+                                "app-error",
+                                error,
+                            );
+                        }
+                    }
+                    *handle.state::<Desktop>().dragging.lock().unwrap() = None;
+                });
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(12));
+        }
+        *app.state::<Desktop>().dragging.lock().unwrap() = None;
+    });
+    Ok(())
+}
+
+fn near_edge(
+    app: &AppHandle,
+    bounds: Bounds,
+    cursor: PhysicalPosition<i32>,
+) -> Option<(Monitor, Edge)> {
+    let monitor = app
+        .monitor_from_point(cursor.x as f64, cursor.y as f64)
+        .ok()
+        .flatten()?;
+    let area = monitor.work_area();
+    let scale = monitor.scale_factor();
+    let margin = 16.0 * scale;
+    let left = area.position.x as f64;
+    let right = left + area.size.width as f64;
+    let hits_left = cursor.x as f64 - left <= margin || bounds.x as f64 <= left + margin;
+    let hits_right = right - cursor.x as f64 <= margin
+        || bounds.x as f64 + bounds.width * scale >= right - margin;
+    if cursor.y as f64 - area.position.y as f64 <= margin
+        || (!hits_left && !hits_right && bounds.y as f64 <= area.position.y as f64 + margin)
+    {
+        return Some((monitor, Edge::Top));
+    }
+    let edge = match (hits_left, hits_right) {
+        (true, true) if (cursor.x as f64) < (left + right) / 2.0 => Edge::Left,
+        (_, true) => Edge::Right,
+        (true, false) => Edge::Left,
+        (false, false) => return None,
+    };
+    Some((monitor, edge))
+}
+
+fn finish_drag(window: &WebviewWindow, id: &str, cursor: PhysicalPosition<i32>) -> Result<()> {
+    let store = window.state::<Store>();
+    let Some(mut bounds) = bounds_of(window) else {
+        return Ok(());
+    };
+    let enabled = store.read(|data| data.preferences.dock_at_edges);
+    let dock = enabled
+        .then(|| near_edge(window.app_handle(), bounds, cursor))
+        .flatten();
+    let edge = if let Some((monitor, edge)) = dock {
+        let area = monitor.work_area();
+        let bottom = area.position.y + area.size.height as i32;
+        bounds.x = bounds.x.clamp(
+            area.position.x,
+            area.position.x + area.size.width as i32 - 1,
+        );
+        bounds.y = bounds.y.clamp(area.position.y, bottom - 1);
+        store.update(|data| {
+            let note = data.note_mut(id)?;
+            note.bounds = Some(bounds);
+            note.edge = Some(edge);
+            Ok(())
+        })?;
+        sync_docks(window.app_handle())?;
+        return Ok(());
+    } else {
+        keep_reachable(window);
+        bounds = bounds_of(window).unwrap_or(bounds);
+        None
+    };
+    let note = store.update(|data| {
+        let note = data.note_mut(id)?;
+        note.bounds = Some(bounds);
+        note.edge = edge;
+        Ok(note.clone())
+    })?;
+    emit_note(window, &note)
+}
+
+pub fn sample_windows(app: &AppHandle) {
+    let store = app.state::<Store>();
+    let (notes, follow) = store.read(|data| {
+        let notes = data
+            .notes
+            .iter()
+            .filter(|note| !note.hidden && note.archived_at.is_none())
+            .map(|note| (note.id.clone(), note.bounds, note.edge))
+            .collect::<Vec<_>>();
+        (notes, data.preferences.follow_desktop)
+    });
+    let desktop = app.state::<Desktop>();
+    let dragging = desktop.dragging.lock().unwrap().clone();
+    let mut updates = Vec::new();
+    for (id, last_bounds, edge) in notes {
+        if edge.is_some() {
+            continue;
+        }
+        let Some(window) = window_for(app, &id) else {
+            continue;
+        };
+        if dragging.as_ref() == Some(&id) || window.is_minimized().unwrap_or(false) {
+            continue;
+        }
+        if follow {
+            follow_window(&window);
+        }
+        keep_reachable(&window);
+        let Some(bounds) = bounds_of(&window) else {
+            continue;
+        };
+        if Some(bounds) != last_bounds {
+            updates.push((id, bounds));
+        }
+    }
+    if updates.is_empty() {
+        return;
+    }
+    if let Err(error) = store.update(|data| {
+        for (id, bounds) in &updates {
+            if let Ok(note) = data.note_mut(id) {
+                if note.hidden || note.archived_at.is_some() {
+                    continue;
+                }
+                note.bounds = Some(*bounds);
+            }
+        }
+        Ok(())
+    }) {
+        let _ = app.emit("app-error", error);
+    }
+}
+
+fn on_monitor(bounds: Bounds, monitor: &Monitor) -> bool {
+    let area = monitor.work_area();
+    bounds.x >= area.position.x
+        && bounds.x < area.position.x + area.size.width as i32
+        && bounds.y >= area.position.y
+        && bounds.y < area.position.y + area.size.height as i32
+}
+
+#[cfg(windows)]
+fn cursor() -> Option<PhysicalPosition<i32>> {
+    use windows::Win32::{Foundation::POINT, UI::WindowsAndMessaging::GetCursorPos};
+    let mut point = POINT::default();
+    unsafe { GetCursorPos(&mut point).ok()? };
+    Some(PhysicalPosition::new(point.x, point.y))
+}
+
+#[cfg(not(windows))]
+fn cursor() -> Option<PhysicalPosition<i32>> {
+    None
+}
+
+#[cfg(windows)]
+fn mouse_down() -> bool {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
+    unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) < 0 }
+}
+
+#[cfg(not(windows))]
+fn mouse_down() -> bool {
+    false
+}
+
+#[cfg(windows)]
+fn follow_window(window: &WebviewWindow) {
+    use windows::Win32::{
+        Foundation::HWND,
+        System::Com::{CoCreateInstance, CLSCTX_ALL},
+        UI::{
+            Shell::{IVirtualDesktopManager, VirtualDesktopManager},
+            WindowsAndMessaging::GetForegroundWindow,
+        },
+    };
+    if !window
+        .state::<Store>()
+        .read(|data| data.preferences.follow_desktop)
+    {
+        return;
+    }
+    let Ok(hwnd) = window.hwnd() else { return };
+    let target = HWND(hwnd.0);
+    unsafe {
+        let foreground = GetForegroundWindow();
+        if foreground.is_invalid() || foreground == target {
+            return;
+        }
+        let Ok(manager): windows::core::Result<IVirtualDesktopManager> =
+            CoCreateInstance(&VirtualDesktopManager, None, CLSCTX_ALL)
+        else {
+            return;
+        };
+        if manager
+            .IsWindowOnCurrentVirtualDesktop(target)
+            .is_ok_and(|flag| !flag.as_bool())
+        {
+            if let Ok(desktop) = manager.GetWindowDesktopId(foreground) {
+                let _ = manager.MoveWindowToDesktop(target, &desktop);
+            }
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn follow_window(_window: &WebviewWindow) {}
