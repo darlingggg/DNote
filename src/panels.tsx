@@ -10,7 +10,6 @@ import type { Note, Overview, Preferences } from './api'
 import { Confirm, Panel, ToolButton } from './ui'
 import { SoftwareUpdate } from './update'
 import { animateSurface, MotionLayer } from './motion'
-import icon from '../src-tauri/icons/icon.png?no-inline'
 
 function useOverview() {
   const [data, setData] = useState<Overview>()
@@ -192,11 +191,7 @@ export function SettingsPanel() {
 
 export function AboutPanel() {
   return <Panel title="关于 DNote 便签">
-    <div className="about-body">
-      <img src={icon} alt="" width="68" height="68" />
-      <strong>DNote 便签</strong>
-      <SoftwareUpdate />
-    </div>
+    <SoftwareUpdate />
   </Panel>
 }
 

@@ -393,11 +393,23 @@ svg { flex: none; width: 16px; height: 16px; stroke-width: 1.8; }
 .system-button svg { width: 13px; height: 13px; }
 .settings-body .error { margin: 6px 0; }
 .data-path { overflow-wrap: anywhere; font-size: 11px; }
-.about-body { display: flex; flex-direction: column; flex: 1; align-items: center; justify-content: center; padding: 9px; }
-.about-body strong { font-size: 20px; }
-.about-body p { margin: 6px 0 12px; }
-.update-status { max-width: 100%; max-height: 4em; overflow: auto; overflow-wrap: anywhere; text-align: center; }
-.update-status:not(:empty) { margin-top: 7px; }
+.update-panel { display: flex; flex-direction: column; gap: 16px; flex: 1; min-height: 0; padding: 16px 20px; color: #302e28; background: #fcfbf7; }
+.update-brand { display: flex; align-items: center; gap: 12px; }
+.update-brand strong { font-size: 21px; }
+.update-brand small { display: block; margin-top: 3px; color: #67655e; }
+.release-notes { flex: 1; min-height: 0; overflow: auto; overflow-wrap: anywhere; border: 1px solid #dfdccf; border-radius: 12px; background: white; padding: 14px 16px; }
+.release-notes h2 { display: flex; align-items: baseline; gap: 8px; margin: 0; font-size: 15px; }
+.release-notes h2 span { font-size: 12px; font-weight: 500; color: #73551d; }
+.release-notes ul { padding-left: 1.25em; margin: 12px 0 0; }
+.release-notes li, .release-notes p { font-size: 13px; line-height: 1.65; }
+.release-notes li + li { margin-top: 8px; }
+.release-notes li::marker { color: #a87928; }
+.update-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.update-actions small { flex: 1; overflow-wrap: anywhere; max-height: 4.5em; overflow: auto; color: #555249; }
+.update-actions progress { flex-basis: 100%; height: 5px; accent-color: #825d24; }
+.update-actions button { display: inline-flex; align-items: center; gap: 7px; padding: 8px 13px; border: 0; border-radius: 7px; background: #503f24; color: #fff; font-weight: 600; cursor: pointer; }
+.update-actions button:hover { background: #694f28; }
+.update-actions button:disabled { opacity: .65; cursor: wait; }
 .undo-popup { height: 100%; background: #272a30; color: #fff; display: flex; align-items: center; gap: 8px; padding: 7px 10px; border-radius: 9px; border: 1px solid #ffffff27; }
 .undo-popup span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .undo-popup button { border: 0; background: #ffffff19; border-radius: 5px; padding: 5px 9px; }

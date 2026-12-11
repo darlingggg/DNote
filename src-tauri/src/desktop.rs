@@ -211,7 +211,7 @@ pub fn show_panel(app: &AppHandle, label: &str) -> Result<()> {
     let (title, width, height) = match label {
         "settings" => ("偏好设置", 510.0, 354.0),
         "archive" => ("已归档的便签", 510.0, 384.0),
-        _ => ("关于 DNote 便签", 340.0, 252.0),
+        _ => ("关于 DNote 便签", 420.0, 460.0),
     };
     WebviewWindowBuilder::new(app, label, WebviewUrl::App("index.html".into()))
         .title(title)

@@ -4,6 +4,9 @@ import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 
 const { version } = JSON.parse(readFileSync('package.json', 'utf8'))
+const changes = JSON.parse(readFileSync('release-notes.json', 'utf8'))[version]
+if (!changes?.length) throw new Error(`请在 release-notes.json 中填写 ${version} 的更新内容。`)
+const notes = changes.map(change => '- ' + change).join('\n')
 const config = JSON.parse(readFileSync('src-tauri/tauri.conf.json', 'utf8'))
 const cargoBin = join(process.env.CARGO_HOME || join(homedir(), '.cargo'), 'bin')
 // Windows resolves PATH case-insensitively on process.env, including Git Bash's uppercase spelling.
@@ -29,6 +32,6 @@ if (installer !== bundledInstaller) {
 }
 const signature = readFileSync(join(directory, installer + '.sig'), 'utf8').trim()
 const url = config.plugins.updater.endpoints[0].replace('/latest/download/latest.json', `/download/v${version}/${installer}`)
-const manifest = { version, pub_date: new Date().toISOString(), platforms: { 'windows-x86_64': { url, signature } } }
+const manifest = { version, notes, pub_date: new Date().toISOString(), platforms: { 'windows-x86_64': { url, signature } } }
 writeFileSync(join(directory, 'latest.json'), JSON.stringify(manifest, null, 2) + '\n')
 console.log('Windows 发布文件已生成于', directory)

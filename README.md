@@ -46,8 +46,17 @@ x64 安装包默认输出到 `src-tauri/target/release/bundle/nsis/`。双击 `D
 
 从 0.2.0 起，可以在托盘的「关于 DNote 便签 → 检查更新」查看新版。点击「更新并重启」后，应用下载并验证安装包签名，等待已打开的便签保存，再启动安装程序。
 
-1. 后续发版时，在 `win` 分支运行 `npm version patch --no-git-tag-version` 递增应用版本，也可以将 `patch` 换成指定版本号。应用和安装器从 `package.json` 读取版本。
+1. 在 `win` 分支运行 `npm version patch --no-git-tag-version` 递增应用版本，同步修改 `src-tauri/Cargo.toml` 的包版本。在 `release-notes.json` 以新版本号为键，逐条填写面向用户的改动。「关于」窗口和更新清单共用这些内容。
 2. 运行 `npm run package:win`。脚本默认读取发布机上的 `%USERPROFILE%\.tauri\dsticky-windows.key`，生成安装包、同名的 `.exe.sig` 和 `latest.json`。在其他发布机上可通过 `TAURI_SIGNING_PRIVATE_KEY` 指定同一份私钥，加密密钥的密码使用 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`。请单独备份私钥，仅公钥随仓库分发。
-3. 在 [GitHub Releases](https://github.com/darlingggg/Sticky/releases) 创建与版本一致的标签，例如 `v0.2.0`，目标选择本次发布的 Windows 提交。上传同一次打包的三个文件，保留原文件名，发布为正式版并设为 Latest。应用读取 Latest 的 `latest.json`，从对应版本标签下载其中指定的安装包。
+3. 将本次发布提交推送到 `win` 后，用已登录的 GitHub CLI 在 Git Bash 执行以下命令。版本说明取自刚生成的清单，三个附件来自同一次打包。
+
+```bash
+version=$(node -p "require('./package.json').version")
+assets=src-tauri/target/release/bundle/nsis
+node -p "require('./$assets/latest.json').notes" | gh release create "v$version" \
+  --repo darlingggg/DNote --target "$(git rev-parse HEAD)" --latest \
+  --title "DNote 便签 v$version（Windows）" --notes-file - \
+  "$assets/DNote_${version}_x64-setup.exe" "$assets/DNote_${version}_x64-setup.exe.sig" "$assets/latest.json"
+```
 
 点击 Windows 托盘图标可管理便签和偏好设置。虚拟桌面跟随调用 Windows 的虚拟桌面接口，依赖当前桌面的前台窗口可识别。置顶支持普通窗口和一般的无边框全屏，独占全屏和系统安全桌面由 Windows 控制。

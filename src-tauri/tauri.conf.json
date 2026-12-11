@@ -17,7 +17,7 @@
   },
   "plugins": {
     "updater": {
-      "endpoints": ["https://github.com/darlingggg/Sticky/releases/latest/download/latest.json"],
+      "endpoints": ["https://github.com/darlingggg/DNote/releases/latest/download/latest.json"],
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IERGMDZDRjg0MTVFNjQ1MUIKUldRYlJlWVZoTThHMzlwSXNGT2ZScXFhaXNqWEZqQXNlSmlrc1dERURMODlnK1Azc2xqanlSVzQK",
       "windows": { "installMode": "passive" }
     }

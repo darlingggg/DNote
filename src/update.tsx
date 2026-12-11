@@ -5,6 +5,9 @@ import { getAllWindows } from '@tauri-apps/api/window'
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow'
 import { check, type Update } from '@tauri-apps/plugin-updater'
 import { errorText } from './api'
+import { ArrowDownToLine, RefreshCw } from 'lucide-react'
+import releases from '../release-notes.json'
+import icon from '../src-tauri/icons/icon.png?no-inline'
 
 async function saveOpenNotes() {
   const windows = await getAllWindows()
@@ -37,10 +40,16 @@ export function SoftwareUpdate() {
   const [update, setUpdate] = useState<Update | null>(null)
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
+  const [progress, setProgress] = useState<number | undefined>()
+  const mounted = useRef(false)
   const held = useRef<Update | null>(null)
   useEffect(() => {
+    mounted.current = true
     void getVersion().then(setVersion).catch(error => setMessage(errorText(error)))
-    return () => { void held.current?.close().catch(() => {}) }
+    return () => {
+      mounted.current = false
+      void held.current?.close().catch(() => {})
+    }
   }, [])
   async function run() {
     if (busy) return
@@ -49,15 +58,22 @@ export function SoftwareUpdate() {
       if (!update) {
         setMessage('正在检查更新…')
         const result = await check({ timeout: 15000 })
+        if (!mounted.current) {
+          await result?.close()
+          return
+        }
         held.current = result
         setUpdate(result)
-        setMessage(result ? '发现新版本 ' + result.version : '已是最新版本')
+        setMessage(result ? '有新版本可用' : '已是最新版本')
       } else {
         setMessage('正在下载更新…')
         let bytes = 0
+        let total = 0
         await update.download(event => {
+          if (event.event === 'Started') total = event.data.contentLength || 0
           if (event.event === 'Progress') {
             bytes += event.data.chunkLength
+            if (total) setProgress(Math.min(100, Math.round(bytes * 100 / total)))
             setMessage('已下载 ' + (bytes / 1048576).toFixed(1) + ' MB')
           }
         }, { timeout: 120000 })
@@ -69,12 +85,29 @@ export function SoftwareUpdate() {
     } catch (error) {
       setMessage((update ? '更新失败：' : '检查失败，请确认网络及更新是否已发布。') + errorText(error))
     } finally { setBusy(false) }
+    setProgress(undefined)
   }
-  return <>
-    <p>Windows 版 · {version || '…'}</p>
-    <button className="system-button" disabled={busy} onClick={() => void run()}>
-      {update ? '更新并重启' : '检查更新'}
-    </button>
-    <small className="update-status" role="status">{message}</small>
-  </>
+  const localChanges: Record<string, string[]> = releases
+  const changes = update
+    ? (update.body || '').split(/\r?\n/).map(line => line.trim().replace(/^[-*] +/, '')).filter(Boolean)
+    : localChanges[version] || []
+  return <div className="update-panel">
+    <header className="update-brand">
+      <img src={icon} alt="" width="52" height="52" />
+      <div><strong>DNote 便签</strong><small>Windows 版 · 当前版本 {version || '…'}</small></div>
+    </header>
+    <section className="release-notes" aria-label="更新日志" tabIndex={0}>
+      <h2>{update ? '新版更新日志' : '本版更新日志'} <span>v{update?.version || version || '…'}</span></h2>
+      {changes.length ? <ul>{changes.map((line, index) => <li key={index}>{line}</li>)}</ul>
+        : <p>{version ? '此版本未附更新说明。' : '正在读取版本信息…'}</p>}
+    </section>
+    <footer className="update-actions">
+      {progress !== undefined && <progress aria-label="更新下载进度" value={progress} max={100} />}
+      <small role="status">{message}</small>
+      <button disabled={busy} onClick={() => void run()}>
+        {update ? <ArrowDownToLine size={16} /> : <RefreshCw size={15} />}
+        {update ? '更新并重启' : '检查更新'}
+      </button>
+    </footer>
+  </div>
 }
