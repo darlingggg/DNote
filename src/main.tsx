@@ -23,7 +23,7 @@ function NoteWindow({ id }: { id: string }) {
 }
 
 function App() {
-  if (!isTauri()) return <div className="browser-message">请通过 DSticky Windows 应用打开便签。</div>
+  if (!isTauri()) return <div className="browser-message">请通过「DNote 便签」Windows 应用打开便签。</div>
   const label = getCurrentWindow().label
   if (label === 'tray-menu') return <TrayMenu />
   if (label.startsWith('note-')) return <NoteWindow id={label.slice(5)} />

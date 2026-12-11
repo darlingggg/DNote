@@ -16,7 +16,7 @@ const groups = [
     { id: 'archive', title: '已归档的便签', icon: Archive },
   ],
   [
-    { id: 'about', title: '关于 DSticky', icon: Info },
+    { id: 'about', title: '关于 DNote 便签', icon: Info },
   ],
   [{ id: 'quit', title: '退出', icon: LogOut }],
 ]
@@ -78,9 +78,9 @@ export function TrayMenu() {
   return <div className="tray-menu-frame" onContextMenu={event => event.preventDefault()} onPointerDown={event => {
     if (event.target === event.currentTarget) void getCurrentWebviewWindow().close()
   }}>
-    <div className="tray-menu" role="menu" aria-label="DSticky" tabIndex={-1} ref={menu}
+    <div className="tray-menu" role="menu" aria-label="DNote 便签" tabIndex={-1} ref={menu}
       data-visible={visible} data-keyboard={keyboard} onKeyDown={navigate} onPointerMove={() => setKeyboard(false)}>
-      <div className="tray-menu-title" aria-hidden="true"><img src={icon} alt="" /><span>DSticky</span></div>
+      <div className="tray-menu-title" aria-hidden="true"><img src={icon} alt="" /><span>DNote 便签</span></div>
       {groups.map(group => <div key={group[0].id} className="tray-menu-group" role="group">
         {group.map(({ id, title, icon: Icon, shortcut }) => <button key={id} type="button"
           role="menuitem" className="tray-menu-item" data-action={id} onClick={() => {

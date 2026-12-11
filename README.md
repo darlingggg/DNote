@@ -1,10 +1,10 @@
-# DSticky for Windows
+# DNote 便签 for Windows
 
 独立的 Windows 桌面便签应用，使用 React、TypeScript、Tiptap 和 Rust / Tauri 2。
 
 ## 使用
 
-安装后从开始菜单打开 DSticky。首次启动会打开一张可直接输入的便签。通过任务栏通知区域的 DSticky 图标访问偏好设置、归档和全局操作。
+安装后从开始菜单打开 DNote 便签。首次启动会打开一张可直接输入的便签。通过任务栏通知区域的「DNote 便签」图标访问偏好设置、归档和全局操作。
 
 | 操作 | 默认全局快捷键 |
 | --- | --- |

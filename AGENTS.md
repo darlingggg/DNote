@@ -1,6 +1,6 @@
-# DSticky 协作指南
+# DNote 便签 协作指南
 
-DSticky 是面向 Windows 10 和 Windows 11 的独立桌面便签应用。React 与 Tiptap 负责编辑和交互，Rust 与 Tauri 2 管理原生窗口、托盘、快捷键和本地数据。
+DNote 便签是面向 Windows 10 和 Windows 11 的独立桌面便签应用。React 与 Tiptap 负责编辑和交互，Rust 与 Tauri 2 管理原生窗口、托盘、快捷键和本地数据。
 
 ## 目录与入口
 
@@ -17,7 +17,7 @@ DSticky 是面向 Windows 10 和 Windows 11 的独立桌面便签应用。React 
 
 ## 代码与文件格式
 
-Windows 版本使用 `win` 分支。提交前用 `git branch --show-current` 核对当前分支，推送目标为 `origin/win`。
+Windows 版本使用 `win` 分支。提交前用 `git branch --show-current` 核对当前分支，每完成一个小功能，验证后单独提交并立即推送到 `origin/win`。
 
 - 文本使用 **UTF-8 无 BOM、LF 换行**，文件末尾保留换行。`.gitattributes` 控制 Git 的检入与检出，`.editorconfig` 控制编辑器保存格式。遇到换行报错时用 `git ls-files --eol` 查看索引和工作区，再将报错文件保存为 LF。
 - TypeScript、TSX、CSS 和 JSON 使用两空格缩进。TypeScript 沿用单引号，语句末尾省略分号。React 组件使用 PascalCase，函数和变量使用 camelCase。保持 TypeScript 严格类型检查。

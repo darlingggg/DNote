@@ -550,7 +550,7 @@ fn alarms(app: &AppHandle) -> Result<()> {
         let _ = app
             .notification()
             .builder()
-            .title("DSticky 便签提醒")
+            .title("DNote 便签提醒")
             .body(if preview.is_empty() {
                 "你的便签提醒时间到了。".to_string()
             } else {
@@ -702,7 +702,7 @@ fn main() {
             fonts::local_fonts
         ])
         .build(tauri::generate_context!())
-        .expect("无法启动 DSticky");
+        .expect("无法启动 DNote 便签");
     app.run(|_, event| {
         if let RunEvent::ExitRequested {
             code: None, api, ..

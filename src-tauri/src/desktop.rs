@@ -192,13 +192,13 @@ pub fn show(app: &AppHandle, note: &Note, focus: bool) -> Result<()> {
 pub fn note_title(preview: &str) -> String {
     let preview = preview.trim();
     if preview.is_empty() {
-        return "DSticky".into();
+        return "DNote 便签".into();
     }
     let mut title: String = preview.chars().take(45).collect();
     if preview.chars().nth(45).is_some() {
         title.push('…');
     }
-    format!("{title} · DSticky")
+    format!("{title} · DNote 便签")
 }
 
 pub fn show_panel(app: &AppHandle, label: &str) -> Result<()> {
@@ -210,7 +210,7 @@ pub fn show_panel(app: &AppHandle, label: &str) -> Result<()> {
     let (title, width, height) = match label {
         "settings" => ("偏好设置", 510.0, 354.0),
         "archive" => ("已归档的便签", 510.0, 384.0),
-        _ => ("关于 DSticky", 340.0, 252.0),
+        _ => ("关于 DNote 便签", 340.0, 252.0),
     };
     WebviewWindowBuilder::new(app, label, WebviewUrl::App("index.html".into()))
         .title(title)
@@ -574,7 +574,7 @@ fn sync_docks(app: &AppHandle) -> Result<()> {
             window
         } else {
             WebviewWindowBuilder::new(app, &label, WebviewUrl::App("index.html".into()))
-                .title("DSticky · 收纳")
+                .title("DNote 便签 · 收纳")
                 .inner_size(placement.size.0, placement.size.1)
                 .min_inner_size(placement.size.0, placement.size.1)
                 .decorations(false)

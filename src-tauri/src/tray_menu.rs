@@ -23,7 +23,7 @@ struct MenuState {
 pub fn install(app: &AppHandle) -> tauri::Result<()> {
     app.manage(Mutex::new(MenuState::default()));
     let menu = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("index.html".into()))
-        .title("DSticky 菜单")
+        .title("DNote 便签菜单")
         .inner_size(WIDTH, HEIGHT)
         .decorations(false)
         .transparent(true)
@@ -54,7 +54,7 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
                 .expect("embedded app icon")
                 .clone(),
         )
-        .tooltip("DSticky")
+        .tooltip("DNote 便签")
         .on_tray_icon_event(|tray, event| {
             let app = tray.app_handle();
             match event {

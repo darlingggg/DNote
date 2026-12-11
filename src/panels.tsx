@@ -146,10 +146,10 @@ export function SettingsPanel() {
 }
 
 export function AboutPanel() {
-  return <Panel title="关于 DSticky">
+  return <Panel title="关于 DNote 便签">
     <div className="about-body">
       <img src={icon} alt="" width="68" height="68" />
-      <strong>DSticky</strong>
+      <strong>DNote 便签</strong>
       <p>Windows 版 · 0.1.0</p>
     </div>
   </Panel>
@@ -184,6 +184,6 @@ export function UndoPopup({ id }: { id: string }) {
 }
 
 export function ErrorPanel({ error }: { error: string }) {
-  return <Panel title="DSticky"><div className="panel-body error">{error}</div>
+  return <Panel title="DNote 便签"><div className="panel-body error">{error}</div>
     <button className="system-button" onClick={() => void appAction('settings')}>偏好设置</button></Panel>
 }
