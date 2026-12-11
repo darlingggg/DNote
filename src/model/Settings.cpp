@@ -1,0 +1,79 @@
+#include "Settings.h"
+
+#include "util/Paths.h"
+
+#include <QFileInfo>
+
+Settings::Settings(const QString &filePath)
+    : m_filePath(filePath.isEmpty() ? Paths::configFile() : filePath)
+    , m_settings(m_filePath, QSettings::IniFormat)
+{
+    Paths::ensureDir(QFileInfo(m_filePath).absolutePath());
+}
+
+QKeySequence Settings::readShortcut(const QString &key, const QKeySequence &fallback) const
+{
+    // A cleared shortcut is stored as an empty string and must stay cleared;
+    // only a missing key falls back to the default.
+    if (!m_settings.contains(key))
+        return fallback;
+    return QKeySequence::fromString(m_settings.value(key).toString());
+}
+
+void Settings::writeShortcut(const QString &key, const QKeySequence &sequence)
+{
+    m_settings.setValue(key, sequence.toString(QKeySequence::PortableText));
+    m_settings.sync();
+}
+
+QKeySequence Settings::newShortcut() const
+{
+    return readShortcut(QStringLiteral("shortcuts/new"), QKeySequence(QStringLiteral("Ctrl+Alt+1")));
+}
+
+QKeySequence Settings::showAllShortcut() const
+{
+    return readShortcut(QStringLiteral("shortcuts/showAll"), QKeySequence(QStringLiteral("Ctrl+Alt+2")));
+}
+
+QKeySequence Settings::hideAllShortcut() const
+{
+    return readShortcut(QStringLiteral("shortcuts/hideAll"), QKeySequence(QStringLiteral("Ctrl+Alt+3")));
+}
+
+void Settings::setNewShortcut(const QKeySequence &sequence)
+{
+    writeShortcut(QStringLiteral("shortcuts/new"), sequence);
+}
+
+void Settings::setShowAllShortcut(const QKeySequence &sequence)
+{
+    writeShortcut(QStringLiteral("shortcuts/showAll"), sequence);
+}
+
+void Settings::setHideAllShortcut(const QKeySequence &sequence)
+{
+    writeShortcut(QStringLiteral("shortcuts/hideAll"), sequence);
+}
+
+void Settings::restoreShortcutDefaults()
+{
+    m_settings.remove(QStringLiteral("shortcuts"));
+    m_settings.sync();
+}
+
+bool Settings::firstRun() const
+{
+    return m_settings.value(QStringLiteral("app/firstRun"), true).toBool();
+}
+
+void Settings::setFirstRun(bool firstRun)
+{
+    m_settings.setValue(QStringLiteral("app/firstRun"), firstRun);
+    m_settings.sync();
+}
+
+void Settings::sync()
+{
+    m_settings.sync();
+}

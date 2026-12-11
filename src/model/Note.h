@@ -1,0 +1,77 @@
+#pragma once
+
+#include <QDateTime>
+#include <QJsonObject>
+#include <QRect>
+#include <QString>
+#include <QStringList>
+
+/**
+ * @brief Background palette available for a note.
+ */
+enum class NoteColor {
+    Yellow = 0, ///< Warm yellow.
+    Mint = 1,   ///< Mint green.
+    Blue = 2,   ///< Soft blue.
+    Pink = 3,   ///< Soft pink.
+};
+
+/**
+ * @brief Persistent data for one DNote note.
+ *
+ * The model is intentionally independent from QtWidgets so it can be stored,
+ * serialized and tested without a GUI.
+ */
+struct Note {
+    QString id;                 ///< Unique note identifier (UUID).
+    NoteColor color = NoteColor::Yellow; ///< Background color.
+    bool pinned = true;         ///< Whether the window stays above normal windows.
+    bool hidden = false;        ///< Temporarily hidden from the desktop.
+    bool archived = false;      ///< Completed and moved to the archive.
+    QRect geometry;             ///< Last window geometry in global coordinates.
+    QDateTime createdAt;        ///< Creation time.
+    QDateTime updatedAt;        ///< Last modification time.
+    QDateTime reminderAt;       ///< Reminder time; invalid when unset.
+    QString contentHtml;        ///< Rich text document stored as HTML.
+    QString plainText;          ///< Plain-text mirror used for titles/search.
+    QStringList attachments;    ///< Absolute paths of managed attachments.
+    qreal opacity = 1.0;        ///< Background opacity in [0.35, 1.0].
+    int fontPointSize = 13;     ///< Base body font size in points.
+
+    /**
+     * @brief Returns whether the note has a usable identifier.
+     */
+    bool isValid() const { return !id.isEmpty(); }
+
+    /**
+     * @brief Returns the first non-empty line, used in archive and reminders.
+     */
+    QString displayTitle() const;
+
+    /**
+     * @brief Returns true when a reminder exists and is due.
+     * @param now Time to compare against.
+     */
+    bool isReminderDue(const QDateTime &now = QDateTime::currentDateTime()) const;
+
+    /**
+     * @brief Serializes the note to JSON.
+     */
+    QJsonObject toJson() const;
+
+    /**
+     * @brief Restores a note from JSON.
+     * @param object JSON object produced by toJson().
+     */
+    static Note fromJson(const QJsonObject &object);
+};
+
+/**
+ * @brief Converts a note color to its stored integer value.
+ */
+int noteColorToInt(NoteColor color);
+
+/**
+ * @brief Converts a stored integer to a note color.
+ */
+NoteColor noteColorFromInt(int value);

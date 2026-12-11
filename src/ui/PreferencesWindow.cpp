@@ -1,0 +1,386 @@
+#include "PreferencesWindow.h"
+
+#include "IconFactory.h"
+#include "Theme.h"
+
+#include <QApplication>
+#include <QButtonGroup>
+#include <QDebug>
+#include <QFrame>
+#include <QHBoxLayout>
+#include <QKeySequenceEdit>
+#include <QLabel>
+#include <QMouseEvent>
+#include <QPainter>
+#include <QPushButton>
+#include <QScreen>
+#include <QStackedWidget>
+#include <QToolTip>
+#include <QVBoxLayout>
+#include <QWindow>
+#include <QTimer>
+
+namespace {
+
+class PrefsHeader : public QWidget
+{
+public:
+    explicit PrefsHeader(QWidget *parent = nullptr)
+        : QWidget(parent)
+    {
+        setFixedHeight(50);
+        setCursor(Qt::OpenHandCursor);
+    }
+
+protected:
+    void mousePressEvent(QMouseEvent *event) override
+    {
+        if (event->button() == Qt::LeftButton) {
+            if (window()->windowHandle() && window()->windowHandle()->startSystemMove()) {
+                event->accept();
+                return;
+            }
+            m_dragging = true;
+            m_offset = event->globalPosition().toPoint() - window()->frameGeometry().topLeft();
+            event->accept();
+            return;
+        }
+        QWidget::mousePressEvent(event);
+    }
+
+    void mouseMoveEvent(QMouseEvent *event) override
+    {
+        if (m_dragging) {
+            window()->move(event->globalPosition().toPoint() - m_offset);
+            event->accept();
+            return;
+        }
+        QWidget::mouseMoveEvent(event);
+    }
+
+    void mouseReleaseEvent(QMouseEvent *event) override
+    {
+        m_dragging = false;
+        QWidget::mouseReleaseEvent(event);
+    }
+
+private:
+    bool m_dragging = false;
+    QPoint m_offset;
+};
+
+QLabel *sectionLabel(const QString &text, QWidget *parent)
+{
+    auto *label = new QLabel(text, parent);
+    label->setStyleSheet(QStringLiteral("color: #6A6A6A; font-size: 11px;"));
+    return label;
+}
+
+} // namespace
+
+PreferencesWindow::PreferencesWindow(QWidget *parent)
+    : QWidget(parent, Qt::Window | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint)
+{
+    setAttribute(Qt::WA_TranslucentBackground);
+    setWindowTitle(QStringLiteral("偏好设置"));
+    resize(760, 560);
+    if (QScreen *screen = QGuiApplication::primaryScreen())
+        move(screen->availableGeometry().center() - rect().center());
+
+    auto *outer = new QVBoxLayout(this);
+    outer->setContentsMargins(Theme::ShadowMargin, Theme::ShadowMargin,
+                              Theme::ShadowMargin, Theme::ShadowMargin);
+
+    auto *card = new QWidget(this);
+    card->setAttribute(Qt::WA_TranslucentBackground);
+    auto *cardLayout = new QVBoxLayout(card);
+    cardLayout->setContentsMargins(34, 20, 34, 26);
+    cardLayout->setSpacing(0);
+
+    auto *header = new PrefsHeader(card);
+    auto *headerLayout = new QHBoxLayout(header);
+    headerLayout->setContentsMargins(0, 0, 0, 0);
+    headerLayout->setSpacing(8);
+    auto makeLight = [header](const QColor &color) {
+        auto *button = new QPushButton(header);
+        button->setFixedSize(14, 14);
+        button->setCursor(Qt::PointingHandCursor);
+        button->setStyleSheet(QStringLiteral(
+            "QPushButton { border: none; border-radius: 7px; background: %1; }"
+            "QPushButton:hover { background: %2; }").arg(color.name(), color.lighter(112).name()));
+        return button;
+    };
+    auto *closeLight = makeLight(QColor(QStringLiteral("#FF5F57")));
+    headerLayout->addWidget(closeLight);
+    headerLayout->addWidget(makeLight(QColor(QStringLiteral("#FEBC2E"))));
+    headerLayout->addWidget(makeLight(QColor(QStringLiteral("#28C840"))));
+    connect(closeLight, &QPushButton::clicked, this, &QWidget::hide);
+    headerLayout->addSpacing(12);
+    auto *title = new QLabel(QStringLiteral("偏好设置"), header);
+    title->setStyleSheet(QStringLiteral("color: #2B2B2B; font-size: 13px; font-weight: 600;"));
+    headerLayout->addWidget(title);
+    headerLayout->addStretch(1);
+    cardLayout->addWidget(header);
+
+    auto *tabs = new QWidget(card);
+    tabs->setFixedHeight(44);
+    auto *tabLayout = new QHBoxLayout(tabs);
+    tabLayout->setContentsMargins(2, 2, 2, 2);
+    tabLayout->setSpacing(2);
+    tabs->setStyleSheet(QStringLiteral("background: rgba(0,0,0,0.06); border-radius: 10px;"));
+    m_shortcutTab = new QPushButton(QStringLiteral("快捷键"), tabs);
+    m_dataTab = new QPushButton(QStringLiteral("数据"), tabs);
+    auto *group = new QButtonGroup(this);
+    group->setExclusive(true);
+    for (auto *button : {m_shortcutTab, m_dataTab}) {
+        button->setCheckable(true);
+        button->setCursor(Qt::PointingHandCursor);
+        button->setStyleSheet(QStringLiteral(
+            "QPushButton { border: none; background: transparent; padding: 7px 20px; border-radius: 8px; color: #4A4A4A; }"
+            "QPushButton:checked { background: #FDFDFC; color: #1F1F1F; font-weight: 600; }"
+            "QPushButton:hover:!checked { background: rgba(255,255,255,0.45); }"));
+        group->addButton(button);
+        tabLayout->addWidget(button);
+    }
+    m_shortcutTab->setChecked(true);
+    tabLayout->addStretch(1);
+    cardLayout->addSpacing(16);
+    cardLayout->addWidget(tabs);
+
+    m_stack = new QStackedWidget(card);
+    m_stack->addWidget(buildShortcutsPage());
+    m_stack->addWidget(buildDataPage());
+    cardLayout->addSpacing(16);
+    cardLayout->addWidget(m_stack, 1);
+
+    connect(m_shortcutTab, &QPushButton::clicked, this, [this] { m_stack->setCurrentIndex(0); });
+    connect(m_dataTab, &QPushButton::clicked, this, [this] { m_stack->setCurrentIndex(1); });
+
+    outer->addWidget(card);
+}
+
+QWidget *PreferencesWindow::buildShortcutsPage()
+{
+    auto *page = new QWidget;
+    page->setStyleSheet(QStringLiteral("background: transparent;"));
+    auto *layout = new QVBoxLayout(page);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(0);
+
+    auto *table = new QFrame(page);
+    table->setStyleSheet(QStringLiteral(
+        "QFrame { background: #FDFDFC; border: 1px solid rgba(0,0,0,0.09); border-radius: 10px; }"));
+    auto *tableLayout = new QVBoxLayout(table);
+    tableLayout->setContentsMargins(0, 0, 0, 0);
+    tableLayout->setSpacing(0);
+
+    auto *header = new QWidget(table);
+    header->setFixedHeight(40);
+    header->setStyleSheet(QStringLiteral("background: rgba(0,0,0,0.035); border-top-left-radius: 10px; border-top-right-radius: 10px;"));
+    auto *headerLayout = new QHBoxLayout(header);
+    headerLayout->setContentsMargins(18, 0, 18, 0);
+    headerLayout->addWidget(sectionLabel(QStringLiteral("功能"), header), 1);
+    headerLayout->addWidget(sectionLabel(QStringLiteral("快捷键"), header));
+    tableLayout->addWidget(header);
+
+    auto addRow = [table, tableLayout](const QString &name, QKeySequenceEdit **editOut) {
+        auto *row = new QWidget(table);
+        row->setFixedHeight(62);
+        auto *rowLayout = new QHBoxLayout(row);
+        rowLayout->setContentsMargins(18, 0, 18, 0);
+        auto *label = new QLabel(name, row);
+        label->setStyleSheet(QStringLiteral("color: #2B2B2B; font-size: 14px;"));
+        rowLayout->addWidget(label, 1);
+        auto *edit = new QKeySequenceEdit(row);
+        edit->setMaximumSequenceLength(1);
+        edit->setFixedWidth(210);
+        edit->setMinimumHeight(34);
+        edit->setStyleSheet(QStringLiteral(
+            "QKeySequenceEdit { border: none; background: rgba(0,0,0,0.055); border-radius: 8px; padding: 6px 12px; color: #2B2B2B; }"
+            "QKeySequenceEdit QLineEdit { border: none; background: transparent; color: #2B2B2B; }"));
+        QPalette editPalette = edit->palette();
+        editPalette.setColor(QPalette::Base, QColor(0, 0, 0, 14));
+        editPalette.setColor(QPalette::Text, QColor(QStringLiteral("#2B2B2B")));
+        editPalette.setColor(QPalette::Highlight, QColor(0, 0, 0, 35));
+        editPalette.setColor(QPalette::HighlightedText, QColor(QStringLiteral("#2B2B2B")));
+        edit->setPalette(editPalette);
+        rowLayout->addWidget(edit);
+        tableLayout->addWidget(row);
+        auto *line = new QFrame(table);
+        line->setFrameShape(QFrame::HLine);
+        line->setStyleSheet(QStringLiteral("QFrame { color: rgba(0,0,0,0.07); }"));
+        tableLayout->addWidget(line);
+        *editOut = edit;
+    };
+
+    addRow(QStringLiteral("新建便签"), &m_newEdit);
+    addRow(QStringLiteral("显示所有便签"), &m_showAllEdit);
+    addRow(QStringLiteral("隐藏所有便签"), &m_hideAllEdit);
+
+    connect(m_newEdit, &QKeySequenceEdit::keySequenceChanged, this, &PreferencesWindow::emitShortcuts);
+    connect(m_showAllEdit, &QKeySequenceEdit::keySequenceChanged, this, &PreferencesWindow::emitShortcuts);
+    connect(m_hideAllEdit, &QKeySequenceEdit::keySequenceChanged, this, &PreferencesWindow::emitShortcuts);
+
+    layout->addWidget(table);
+
+    auto *bottom = new QHBoxLayout;
+    bottom->addStretch(1);
+    auto *restore = new QPushButton(QStringLiteral("恢复默认"), page);
+    restore->setCursor(Qt::PointingHandCursor);
+    restore->setStyleSheet(QStringLiteral(
+        "QPushButton { border: none; background: transparent; color: #6A6A6A; padding: 6px 10px; }"
+        "QPushButton:hover { color: #2B2B2B; }"));
+    connect(restore, &QPushButton::clicked, this, [this] {
+        setShortcuts(QKeySequence(QStringLiteral("Ctrl+Alt+1")),
+                     QKeySequence(QStringLiteral("Ctrl+Alt+2")),
+                     QKeySequence(QStringLiteral("Ctrl+Alt+3")));
+        emit restoreDefaultsRequested();
+    });
+    bottom->addWidget(restore);
+    layout->addSpacing(8);
+    layout->addLayout(bottom);
+    layout->addStretch(1);
+    return page;
+}
+
+QWidget *PreferencesWindow::buildDataPage()
+{
+    auto *page = new QWidget;
+    page->setStyleSheet(QStringLiteral("background: transparent;"));
+    auto *layout = new QVBoxLayout(page);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(12);
+
+    auto *card = new QFrame(page);
+    card->setStyleSheet(QStringLiteral(
+        "QFrame { background: #FDFDFC; border: 1px solid rgba(0,0,0,0.09); border-radius: 10px; }"));
+    auto *cardLayout = new QVBoxLayout(card);
+    cardLayout->setContentsMargins(20, 18, 20, 16);
+    cardLayout->setSpacing(10);
+
+    auto *row = new QHBoxLayout;
+    auto *icon = new QLabel(card);
+    icon->setPixmap(IconFactory::make(IconType::Folder, QColor(QStringLiteral("#5B8F6A")), 34).pixmap(34, 34));
+    icon->setFixedSize(44, 44);
+    icon->setAlignment(Qt::AlignCenter);
+    icon->setStyleSheet(QStringLiteral("background: rgba(91,143,106,0.12); border-radius: 10px;"));
+    row->addWidget(icon);
+    auto *texts = new QVBoxLayout;
+    auto *title = new QLabel(QStringLiteral("数据保存在这台电脑"), card);
+    title->setStyleSheet(QStringLiteral("color: #2B2B2B; font-size: 15px; font-weight: 600;"));
+    auto *desc = new QLabel(QStringLiteral("便签内容、图片、提醒和窗口位置不会上传到服务器。"), card);
+    desc->setStyleSheet(QStringLiteral("color: #7A7A7A; font-size: 11px;"));
+    texts->addWidget(title);
+    texts->addWidget(desc);
+    row->addLayout(texts, 1);
+    cardLayout->addLayout(row);
+
+    auto *line = new QFrame(card);
+    line->setFrameShape(QFrame::HLine);
+    line->setStyleSheet(QStringLiteral("QFrame { color: rgba(0,0,0,0.07); }"));
+    cardLayout->addWidget(line);
+
+    auto *bottom = new QHBoxLayout;
+    m_countsLabel = new QLabel(QStringLiteral("0 张使用中 · 0 张已归档"), card);
+    m_countsLabel->setStyleSheet(QStringLiteral("color: #6A6A6A; font-size: 11px;"));
+    bottom->addWidget(m_countsLabel, 1);
+    auto *open = new QPushButton(QStringLiteral("在文件管理器中显示"), card);
+    open->setCursor(Qt::PointingHandCursor);
+    open->setStyleSheet(QStringLiteral(
+        "QPushButton { border: 1px solid rgba(0,0,0,0.10); background: #FDFDFC; border-radius: 7px; padding: 6px 12px; color: #2B2B2B; }"
+        "QPushButton:hover { background: rgba(0,0,0,0.04); }"));
+    connect(open, &QPushButton::clicked, this, &PreferencesWindow::openDataDirRequested);
+    bottom->addWidget(open);
+    cardLayout->addLayout(bottom);
+    layout->addWidget(card);
+
+    auto *note = new QLabel(QStringLiteral("数据文件由 DNote 管理，直接修改或移动可能导致内容无法读取。"), page);
+    note->setStyleSheet(QStringLiteral("color: #8A8A8A; font-size: 10px;"));
+    note->setWordWrap(true);
+    layout->addWidget(note);
+    layout->addStretch(1);
+    return page;
+}
+
+void PreferencesWindow::setShortcuts(const QKeySequence &newShortcut,
+                                     const QKeySequence &showAllShortcut,
+                                     const QKeySequence &hideAllShortcut)
+{
+    m_updating = true;
+    m_newEdit->setKeySequence(newShortcut);
+    m_showAllEdit->setKeySequence(showAllShortcut);
+    m_hideAllEdit->setKeySequence(hideAllShortcut);
+    m_acceptedNew = newShortcut;
+    m_acceptedShowAll = showAllShortcut;
+    m_acceptedHideAll = hideAllShortcut;
+    m_updating = false;
+}
+
+void PreferencesWindow::setDataCounts(int active, int archived)
+{
+    m_countsLabel->setText(QStringLiteral("%1 张使用中 · %2 张已归档").arg(active).arg(archived));
+}
+
+void PreferencesWindow::emitShortcuts()
+{
+    if (m_updating)
+        return;
+    const QKeySequence newShortcut = m_newEdit->keySequence();
+    const QKeySequence showAll = m_showAllEdit->keySequence();
+    const QKeySequence hideAll = m_hideAllEdit->keySequence();
+
+    // One combination can drive only one action: a second XGrabKey on the same
+    // key fails silently, so reject the change instead of losing an action.
+    QKeySequenceEdit *conflict = nullptr;
+    if (!newShortcut.isEmpty() && (newShortcut == showAll || newShortcut == hideAll))
+        conflict = m_newEdit;
+    else if (!showAll.isEmpty() && showAll == hideAll)
+        conflict = m_showAllEdit;
+    if (conflict) {
+        setShortcuts(m_acceptedNew, m_acceptedShowAll, m_acceptedHideAll);
+        QToolTip::showText(conflict->mapToGlobal(QPoint(0, conflict->height())),
+                           QStringLiteral("该快捷键已被其他功能占用"), conflict);
+        return;
+    }
+
+    m_acceptedNew = newShortcut;
+    m_acceptedShowAll = showAll;
+    m_acceptedHideAll = hideAll;
+    emit shortcutsChanged(newShortcut, showAll, hideAll);
+}
+
+void PreferencesWindow::paintEvent(QPaintEvent *)
+{
+    QPainter painter(this);
+    painter.setRenderHint(QPainter::Antialiasing);
+    const QRectF card = rect().adjusted(Theme::ShadowMargin, Theme::ShadowMargin,
+                                        -Theme::ShadowMargin, -Theme::ShadowMargin);
+    for (int i = 8; i >= 1; --i) {
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(QColor(0, 0, 0, 4));
+        painter.drawRoundedRect(card.adjusted(-i, -i + 3, i, i + 3),
+                                Theme::CornerRadius + i, Theme::CornerRadius + i);
+    }
+    painter.setBrush(QColor(250, 250, 249));
+    painter.setPen(QPen(QColor(0, 0, 0, 28), 1));
+    painter.drawRoundedRect(card, Theme::CornerRadius, Theme::CornerRadius);
+}
+
+void PreferencesWindow::showEvent(QShowEvent *event)
+{
+    QWidget::showEvent(event);
+    update();
+    emit visibilityChanged(true);
+    QTimer::singleShot(0, this, [this] {
+        m_newEdit->update();
+        m_showAllEdit->update();
+        m_hideAllEdit->update();
+        m_stack->update();
+    });
+}
+
+void PreferencesWindow::hideEvent(QHideEvent *event)
+{
+    QWidget::hideEvent(event);
+    emit visibilityChanged(false);
+}

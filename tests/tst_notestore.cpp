@@ -1,0 +1,156 @@
+#include <QtTest>
+
+#include "NoteStore.h"
+
+#include <QFile>
+#include <QDir>
+#include <QTemporaryDir>
+#include <QUuid>
+
+class TestNoteStore : public QObject
+{
+    Q_OBJECT
+private slots:
+    void roundTrip()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        NoteStore store(directory.path());
+
+        Note note;
+        note.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        note.color = NoteColor::Pink;
+        note.pinned = false;
+        note.hidden = true;
+        note.geometry = QRect(10, 20, 400, 500);
+        note.createdAt = QDateTime::currentDateTime();
+        note.updatedAt = note.createdAt;
+        note.reminderAt = note.createdAt.addSecs(3600);
+        note.contentHtml = QStringLiteral("<p>你好</p>");
+        note.plainText = QStringLiteral("你好");
+        note.attachments = {QStringLiteral("/tmp/a.png")};
+        note.opacity = 0.7;
+        note.fontPointSize = 16;
+
+        QString error;
+        QVERIFY2(store.save(note, &error), qPrintable(error));
+        const QList<Note> loaded = store.loadAll(&error);
+        QVERIFY2(loaded.size() == 1, qPrintable(error));
+        QCOMPARE(loaded.first().id, note.id);
+        QCOMPARE(loaded.first().color, NoteColor::Pink);
+        QCOMPARE(loaded.first().pinned, false);
+        QCOMPARE(loaded.first().hidden, true);
+        QCOMPARE(loaded.first().geometry, note.geometry);
+        QCOMPARE(loaded.first().contentHtml, note.contentHtml);
+        QCOMPARE(loaded.first().plainText, note.plainText);
+        QCOMPARE(loaded.first().attachments, note.attachments);
+        QCOMPARE(loaded.first().opacity, 0.7);
+        QCOMPARE(loaded.first().fontPointSize, 16);
+    }
+
+    void attachmentLifecycle()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        NoteStore store(directory.path());
+        Note note;
+        note.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        note.createdAt = QDateTime::currentDateTime();
+        note.updatedAt = note.createdAt;
+        QVERIFY(store.save(note));
+
+        const QString source = directory.path() + QStringLiteral("/source.txt");
+        QFile file(source);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("hello");
+        file.close();
+
+        QString error;
+        const QString target = store.addAttachment(note.id, source, &error);
+        QVERIFY2(!target.isEmpty(), qPrintable(error));
+        QVERIFY(QFile::exists(target));
+
+        QVERIFY(store.remove(note, &error));
+        QVERIFY(!QFile::exists(target));
+        QVERIFY(store.loadAll().isEmpty());
+    }
+
+    void rejectsInvalidId()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        NoteStore store(directory.path());
+
+        Note invalid;
+        invalid.id = QStringLiteral("..");
+        QVERIFY(!store.save(invalid));
+        QVERIFY(store.noteFilePath(QStringLiteral("..")).isEmpty());
+        QVERIFY(store.attachmentDir(QStringLiteral("..")).isEmpty());
+
+        const QString sentinel = store.rootPath() + QStringLiteral("/sentinel.txt");
+        QFile sentinelFile(sentinel);
+        QVERIFY(sentinelFile.open(QIODevice::WriteOnly));
+        sentinelFile.write("keep");
+        sentinelFile.close();
+
+        QDir().mkpath(store.notesDir());
+        QFile evil(store.notesDir() + QStringLiteral("/evil.json"));
+        QVERIFY(evil.open(QIODevice::WriteOnly));
+        evil.write("{\"id\":\"..\"}");
+        evil.close();
+
+        QVERIFY(store.loadAll().isEmpty());
+        QVERIFY(!store.remove(invalid));
+        QVERIFY(QFile::exists(sentinel));
+    }
+
+    // A copied backup carries the same id under another file name. Loading it
+    // would create two entries with one id, and deleting the note would leave
+    // the copy behind to reappear on the next start.
+    void ignoresFileNameMismatch()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        NoteStore store(directory.path());
+
+        Note note;
+        note.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        note.createdAt = QDateTime::currentDateTime();
+        note.updatedAt = note.createdAt;
+        QVERIFY(store.save(note));
+
+        const QString copy = store.notesDir() + QStringLiteral("/copy.json");
+        QVERIFY(QFile::copy(store.noteFilePath(note.id), copy));
+
+        QCOMPARE(store.loadAll().size(), 1);
+        QVERIFY(store.remove(note));
+        QVERIFY(store.loadAll().isEmpty());
+    }
+
+    void removeAttachmentStaysInsideNoteDirectory()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        NoteStore store(directory.path());
+        const QString id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+
+        const QString source = directory.path() + QStringLiteral("/source.txt");
+        QFile file(source);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("hello");
+        file.close();
+
+        QString error;
+        const QString target = store.addAttachment(id, source, &error);
+        QVERIFY2(!target.isEmpty(), qPrintable(error));
+        QVERIFY(store.removeAttachment(id, target, &error));
+        QVERIFY(!QFile::exists(target));
+
+        // A path outside the note's own attachment directory must be refused.
+        QVERIFY(!store.removeAttachment(id, source, &error));
+        QVERIFY(QFile::exists(source));
+    }
+};
+
+QTEST_MAIN(TestNoteStore)
+#include "tst_notestore.moc"

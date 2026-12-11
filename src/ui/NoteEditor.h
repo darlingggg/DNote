@@ -1,0 +1,422 @@
+#pragma once
+
+#include "model/Note.h"
+
+#include <QImage>
+#include <QTextCursor>
+#include <QTextEdit>
+
+#include <functional>
+
+class SlashMenu;
+
+/**
+ * @brief Rich-text note editor with slash commands, Markdown shortcuts and block styles.
+ */
+class NoteEditor : public QTextEdit
+{
+    Q_OBJECT
+public:
+    /**
+     * @brief Creates an empty editor.
+     */
+    explicit NoteEditor(QWidget *parent = nullptr);
+
+    /**
+     * @brief Updates selection colors for the note palette.
+     */
+    void setNoteColor(NoteColor color);
+
+    /**
+     * @brief Replaces the document with saved HTML.
+     */
+    void loadHtml(const QString &html);
+
+    /**
+     * @brief Serializes the document back to HTML.
+     */
+    QString noteHtml() const;
+
+    /**
+     * @brief Shows/hides scrollbars for focus mode.
+     */
+    void setChromeVisible(bool visible);
+
+    /**
+     * @brief Switches between read-only view and editable mode.
+     */
+    void setEditing(bool editing);
+
+    /**
+     * @brief Applies a base font size to body paragraphs.
+     */
+    void setBaseFontPointSize(int pointSize);
+
+    /**
+     * @brief Replaces the last image selected through the context menu.
+     */
+    void replaceImagePath(const QString &path);
+
+    /**
+     * @brief Applies a paragraph style (0 = body, 1-3 = headings).
+     */
+    void setHeadingLevel(int level);
+
+    /**
+     * @brief Toggles bold on the current selection.
+     */
+    void toggleBold();
+
+    /**
+     * @brief Toggles italic on the current selection.
+     */
+    void toggleItalic();
+
+    /**
+     * @brief Toggles underline on the current selection.
+     */
+    void toggleUnderline();
+
+    /**
+     * @brief Toggles strikethrough on the current selection.
+     */
+    void toggleStrike();
+
+    /**
+     * @brief Toggles an unordered list.
+     */
+    void toggleBulletList();
+
+    /**
+     * @brief Toggles an ordered list.
+     */
+    void toggleNumberList();
+
+    /**
+     * @brief Toggles a todo marker on the current paragraph.
+     */
+    void toggleTodo();
+
+    /**
+     * @brief Toggles inline-code formatting.
+     */
+    void toggleInlineCode();
+
+    /**
+     * @brief Toggles a code-block background on the current paragraph.
+     */
+    void toggleCodeBlock();
+
+    /**
+     * @brief Toggles a quote block on the current paragraph.
+     */
+    void toggleQuote();
+
+    /**
+     * @brief Prompts for a URL and applies a link.
+     */
+    void insertLink();
+
+    /**
+     * @brief Inserts a local image scaled to the editor width.
+     */
+    void insertImagePath(const QString &path);
+
+    /**
+     * @brief Inserts a horizontal rule paragraph.
+     */
+    void insertHorizontalRule();
+
+    /**
+     * @brief Clears character and block formatting at the cursor.
+     */
+    void clearFormatting();
+
+    /**
+     * @brief Applies a highlight background color.
+     */
+    void setHighlight(const QColor &color);
+
+    /**
+     * @brief Returns whether the cursor is bold.
+     */
+    bool bold() const;
+
+    /**
+     * @brief Returns whether the cursor is italic.
+     */
+    bool italic() const;
+
+    /**
+     * @brief Returns whether the cursor is underlined.
+     */
+    bool underline() const;
+
+    /**
+     * @brief Returns whether the cursor is struck through.
+     */
+    bool strike() const;
+
+    /**
+     * @brief Returns whether the cursor is inside a list.
+     */
+    bool inList() const;
+
+    /**
+     * @brief Returns whether the cursor is on a todo paragraph.
+     */
+    bool inTodo() const;
+
+    /**
+     * @brief Returns whether the cursor is on a code block.
+     */
+    bool inCodeBlock() const;
+
+    /**
+     * @brief Returns whether the cursor is on a quote block.
+     */
+    bool inQuote() const;
+
+    /**
+     * @brief Returns whether the command palette is currently shown.
+     */
+    bool isSlashMenuVisible() const;
+
+    /**
+     * @brief Returns whether the placeholder would be painted right now.
+     *
+     * The placeholder only belongs on an empty plain paragraph: after a
+     * Markdown prefix turns the line into a list, quote or code block, the
+     * line is empty but no longer a place for the hint.
+     */
+    bool showsPlaceholder() const;
+
+    /**
+     * @brief Returns how many commands the palette currently lists.
+     */
+    int slashMenuRowCount() const;
+
+    /**
+     * @brief Returns the current heading level (0 for body).
+     */
+    int headingLevel() const;
+
+    /**
+     * @brief Returns the current QTextList style, or 0 when not in a list.
+     */
+    int listStyle() const;
+
+signals:
+    /**
+     * @brief Emitted after the document changes.
+     */
+    void contentChanged();
+
+    /**
+     * @brief Emitted when the cursor char format changes.
+     */
+    void formatStateChanged();
+
+    /**
+     * @brief Requests copying an image file into managed storage.
+     */
+    void imageFileRequested(const QString &path);
+
+    /**
+     * @brief Requests saving a pasted image into managed storage.
+     */
+    void imagePasted(const QImage &image);
+
+    /**
+     * @brief Requests replacing the selected image.
+     */
+    void imageReplaceRequested();
+
+    /**
+     * @brief Reports that an image was removed from the document.
+     * @param path Attachment URL of the removed image.
+     */
+    void imageRemoved(const QString &path);
+
+    /**
+     * @brief Requests opening the image file chooser.
+     */
+    void imageInsertRequested();
+
+    /**
+     * @brief Emitted when the user clicks a read-only note to edit it.
+     */
+    void editRequested();
+
+    /**
+     * @brief Emitted when Esc leaves edit mode.
+     */
+    void editFinished();
+
+protected:
+    /**
+     * @brief Handles slash commands, Markdown shortcuts, Tab indentation and Esc.
+     */
+    void keyPressEvent(QKeyEvent *event) override;
+
+    /**
+     * @brief Enters edit mode, toggles todos or opens links from view mode.
+     */
+    void mousePressEvent(QMouseEvent *event) override;
+
+    /**
+     * @brief Shows image width/replace/delete actions.
+     */
+    void contextMenuEvent(QContextMenuEvent *event) override;
+
+    /**
+     * @brief Draws the quote bar over the document.
+     */
+    void paintEvent(QPaintEvent *event) override;
+
+    /**
+     * @brief Closes the command palette when the editor loses focus.
+     */
+    void focusOutEvent(QFocusEvent *event) override;
+
+    /**
+     * @brief Closes the command palette when the editor is hidden.
+     */
+    void hideEvent(QHideEvent *event) override;
+
+    /**
+     * @brief Routes pasted images and image files to the controller.
+     */
+    void insertFromMimeData(const QMimeData *source) override;
+
+    /**
+     * @brief Accepts image and URL drops.
+     */
+    bool canInsertFromMimeData(const QMimeData *source) const override;
+
+private:
+    /**
+     * @brief Applies heading fonts to one block.
+     */
+    void applyParagraphFont(int level, const QTextBlock &block);
+
+    /**
+     * @brief Opens the link under a position when its scheme is allowed.
+     * @return true when a link was opened.
+     */
+    bool openAnchorAt(const QPoint &position);
+
+    /**
+     * @brief Returns a cursor on the image under a position, or a null cursor.
+     */
+    QTextCursor imageCursorAt(const QPoint &position);
+
+    /**
+     * @brief Applies or removes the code-block paragraph style.
+     */
+    void applyCodeBlockFormat();
+
+    /**
+     * @brief Creates/removes a QTextList of the given style.
+     */
+    void toggleList(int style);
+
+    /**
+     * @brief Applies inline Markdown markers after typing.
+     */
+    bool tryInlineMarkdownAfterTyping(const QString &marker, const std::function<void()> &apply);
+
+    /**
+     * @brief Toggles the checkbox of one todo paragraph.
+     */
+    void toggleTodoAtBlock(const QTextBlock &block);
+
+    /**
+     * @brief Returns whether a block starts with a todo checkbox.
+     */
+    bool isTodoBlock(const QTextBlock &block) const;
+
+    /**
+     * @brief Resizes the selected image to a width percentage.
+     */
+    void setImageWidth(int percent);
+
+    /**
+     * @brief Applies or removes the quote paragraph style.
+     */
+    void applyQuoteFormat(bool on);
+
+    /**
+     * @brief Returns whether a block carries the quote style.
+     */
+    bool isQuoteBlock(const QTextBlock &block) const;
+
+    /**
+     * @brief Resets the current paragraph to plain body text.
+     */
+    void convertBlockToBody();
+
+    /**
+     * @brief Shows the highlight colour chooser at the cursor.
+     */
+    void showHighlightMenu();
+
+    /**
+     * @brief Opens the command palette at the cursor.
+     */
+    void openSlashMenu();
+
+    /**
+     * @brief Places the palette next to the cursor inside the viewport.
+     */
+    void repositionSlashMenu();
+
+    /**
+     * @brief Clears leftover indentation from an emptied plain paragraph.
+     *
+     * Deleting the text of an indented paragraph leaves the margin behind,
+     * which pushes the cursor away from the start of the note.
+     */
+    void normalizeEmptyDocument();
+
+    /**
+     * @brief Inserts plain text, converting Markdown blocks and inline marks.
+     */
+    void insertMarkdownText(const QString &text);
+
+    /**
+     * @brief Inserts one line's text, applying inline Markdown marks.
+     */
+    void insertMarkdownInline(QTextCursor &cursor, const QString &text,
+                              const QTextCharFormat &base);
+
+    /**
+     * @brief Rebuilds the palette rows from the text typed after "/".
+     */
+    void updateSlashFilter();
+
+    /**
+     * @brief Hides the command palette and clears its state.
+     */
+    void closeSlashMenu();
+
+    /**
+     * @brief Handles the keys that drive an open command palette.
+     * @return true when the key was consumed by the palette.
+     */
+    bool handleSlashKey(QKeyEvent *event);
+
+    /**
+     * @brief Removes the typed command and applies the chosen one.
+     */
+    void applySlashCommand(int row);
+
+    NoteColor m_color = NoteColor::Yellow;
+    bool m_codeBlockMode = false;
+    int m_baseFontPointSize = 13;
+    QTextCursor m_imageCursor;
+    SlashMenu *m_slashMenu = nullptr;
+    int m_slashStart = -1;
+    QList<int> m_slashMatches;
+    QString m_placeholder;
+};

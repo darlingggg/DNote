@@ -1,0 +1,185 @@
+#include "NoteTopBar.h"
+
+#include "ColorDot.h"
+#include "IconButton.h"
+#include "IconFactory.h"
+#include "Theme.h"
+
+#include <QFrame>
+#include <QHBoxLayout>
+#include <QLabel>
+#include <QMouseEvent>
+#include <QPainter>
+#include <QPainterPath>
+#include <QSignalBlocker>
+
+#include <algorithm>
+
+NoteTopBar::NoteTopBar(QWidget *parent)
+    : QWidget(parent)
+{
+    setFixedHeight(Theme::TopBarHeight);
+    setMouseTracking(true);
+    setCursor(Qt::OpenHandCursor);
+    setAttribute(Qt::WA_TranslucentBackground);
+
+    auto *layout = new QHBoxLayout(this);
+    layout->setContentsMargins(14, 9, 10, 9);
+    layout->setSpacing(2);
+
+    auto *grip = new QLabel(this);
+    grip->setFixedSize(30, 30);
+    grip->setPixmap(IconFactory::make(IconType::Grip, Theme::textSecondary(), 20).pixmap(20, 20));
+    grip->setAlignment(Qt::AlignCenter);
+    grip->setAttribute(Qt::WA_TransparentForMouseEvents);
+    grip->setToolTip(QStringLiteral("拖动便签"));
+    layout->addWidget(grip);
+    layout->addSpacing(4);
+
+    auto *colors = new QWidget(this);
+    auto *colorLayout = new QHBoxLayout(colors);
+    colorLayout->setContentsMargins(0, 0, 0, 0);
+    colorLayout->setSpacing(0);
+    for (int i = 0; i < 4; ++i) {
+        auto *dot = new ColorDot(static_cast<NoteColor>(i), colors);
+        m_dots.append(dot);
+        colorLayout->addWidget(dot);
+        connect(dot, &QAbstractButton::clicked, this, [this, dot] {
+            setNoteColor(dot->noteColor());
+            emit colorSelected(dot->noteColor());
+        });
+    }
+    layout->addWidget(colors);
+    layout->addStretch(1);
+
+    auto *appearanceButton = new IconButton(IconType::Palette, Theme::textPrimary(), 22, this);
+    appearanceButton->setToolTip(QStringLiteral("外观与编辑"));
+    connect(appearanceButton, &QToolButton::clicked, this, &NoteTopBar::appearanceRequested);
+    layout->addWidget(appearanceButton);
+
+    auto *newButton = new IconButton(IconType::Plus, Theme::textPrimary(), 22, this);
+    newButton->setToolTip(QStringLiteral("新建便签"));
+    connect(newButton, &QToolButton::clicked, this, &NoteTopBar::newNoteRequested);
+    layout->addWidget(newButton);
+
+    m_pin = new IconButton(IconType::Pin, Theme::textPrimary(), 22, this);
+    m_pin->setCheckable(true);
+    m_pin->setToolTip(QStringLiteral("置顶"));
+    connect(m_pin, &QToolButton::toggled, this, &NoteTopBar::pinToggled);
+    layout->addWidget(m_pin);
+
+    m_bell = new IconButton(IconType::Bell, Theme::textPrimary(), 22, this);
+    m_bell->setCheckable(true);
+    m_bell->setToolTip(QStringLiteral("设置提醒"));
+    connect(m_bell, &QToolButton::clicked, this, &NoteTopBar::reminderRequested);
+    layout->addWidget(m_bell);
+
+    auto *hideButton = new IconButton(IconType::EyeOff, Theme::textPrimary(), 22, this);
+    hideButton->setToolTip(QStringLiteral("暂时收起"));
+    connect(hideButton, &QToolButton::clicked, this, &NoteTopBar::hideRequested);
+    layout->addWidget(hideButton);
+
+    // DSticky has no divider between hide and archive; a small gap is enough
+    // to keep the two buttons from being mis-clicked.
+    layout->addSpacing(6);
+
+    auto *archiveButton = new IconButton(IconType::CheckCircle, Theme::textPrimary(), 22, this);
+    archiveButton->setToolTip(QStringLiteral("完成并归档"));
+    connect(archiveButton, &QToolButton::clicked, this, &NoteTopBar::archiveRequested);
+    layout->addWidget(archiveButton);
+
+    auto *deleteButton = new IconButton(IconType::Trash, Theme::textPrimary(), 22, this);
+    deleteButton->setToolTip(QStringLiteral("永久删除"));
+    connect(deleteButton, &QToolButton::clicked, this, &NoteTopBar::deleteRequested);
+    layout->addWidget(deleteButton);
+
+    setNoteColor(NoteColor::Yellow);
+    setPinned(true);
+}
+
+void NoteTopBar::setNoteColor(NoteColor color)
+{
+    m_color = color;
+    for (ColorDot *dot : m_dots)
+        dot->setSelected(dot->noteColor() == color);
+    update();
+}
+
+void NoteTopBar::setPinned(bool pinned)
+{
+    QSignalBlocker blocker(m_pin);
+    m_pin->setChecked(pinned);
+    m_pin->setToolTip(pinned ? QStringLiteral("取消置顶") : QStringLiteral("置顶"));
+}
+
+void NoteTopBar::setReminderActive(bool active)
+{
+    QSignalBlocker blocker(m_bell);
+    m_bell->setChecked(active);
+    m_bell->setToolTip(active ? QStringLiteral("修改提醒") : QStringLiteral("设置提醒"));
+}
+
+void NoteTopBar::setNoteOpacity(qreal opacity)
+{
+    m_opacity = std::clamp(opacity, 0.35, 1.0);
+    update();
+}
+
+void NoteTopBar::paintEvent(QPaintEvent *)
+{
+    QPainter painter(this);
+    painter.setRenderHint(QPainter::Antialiasing);
+    QPainterPath path;
+    const QRectF rect = this->rect();
+    const qreal radius = Theme::CornerRadius;
+    path.moveTo(0, radius);
+    path.arcTo(QRectF(0, 0, radius * 2, radius * 2), 180, -90);
+    path.lineTo(rect.width() - radius, 0);
+    path.arcTo(QRectF(rect.width() - radius * 2, 0, radius * 2, radius * 2), 90, -90);
+    path.lineTo(rect.width(), rect.height());
+    path.lineTo(0, rect.height());
+    path.closeSubpath();
+    painter.fillPath(path, [this] {
+        QColor color = Theme::noteTopBar(m_color);
+        color.setAlphaF(m_opacity);
+        return color;
+    }());
+    painter.setPen(Theme::separator());
+    painter.drawLine(QPointF(0, rect.height() - 1), QPointF(rect.width(), rect.height() - 1));
+}
+
+void NoteTopBar::mousePressEvent(QMouseEvent *event)
+{
+    if (event->button() == Qt::LeftButton) {
+        m_dragging = true;
+        grabMouse();
+        setCursor(Qt::ClosedHandCursor);
+        emit dragStarted(event->globalPosition().toPoint());
+        event->accept();
+        return;
+    }
+    QWidget::mousePressEvent(event);
+}
+
+void NoteTopBar::mouseMoveEvent(QMouseEvent *event)
+{
+    if (m_dragging) {
+        emit dragMoved(event->globalPosition().toPoint());
+        event->accept();
+        return;
+    }
+    QWidget::mouseMoveEvent(event);
+}
+
+void NoteTopBar::mouseReleaseEvent(QMouseEvent *event)
+{
+    if (m_dragging && event->button() == Qt::LeftButton) {
+        m_dragging = false;
+        releaseMouse();
+        setCursor(Qt::OpenHandCursor);
+        emit dragFinished();
+        event->accept();
+        return;
+    }
+    QWidget::mouseReleaseEvent(event);
+}

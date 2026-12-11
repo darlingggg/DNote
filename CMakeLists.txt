@@ -1,0 +1,153 @@
+cmake_minimum_required(VERSION 3.21)
+project(DNote VERSION 0.4.7 LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_AUTOMOC ON)
+set(CMAKE_INCLUDE_CURRENT_DIR ON)
+
+find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets Gui Core DBus Network Test)
+find_package(X11 REQUIRED)
+
+set(DNOTE_INCLUDE_DIRS
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/app
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/controller
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/model
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/platform
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/ui
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/util
+)
+
+add_library(dnote_model STATIC
+    src/model/Note.cpp
+    src/model/NoteStore.cpp
+    src/model/Settings.cpp
+    src/controller/ReminderScheduler.cpp
+    src/util/Paths.cpp
+)
+target_include_directories(dnote_model PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(dnote_model PUBLIC Qt6::Core Qt6::Gui)
+
+add_executable(DNote
+    src/main.cpp
+    src/app/AppController.cpp
+    src/app/Notification.cpp
+    src/app/SingleInstance.cpp
+    src/app/SmokeTest.cpp
+    src/app/StatusNotifierItem.cpp
+    src/app/TrayController.cpp
+    src/controller/NoteManager.cpp
+    src/platform/X11Window.cpp
+    src/platform/X11Hotkey.cpp
+    src/ui/ArchiveWindow.cpp
+    src/ui/ColorDot.cpp
+    src/ui/EditorToolBar.cpp
+    src/ui/IconButton.cpp
+    src/ui/IconFactory.cpp
+    src/ui/NoteEditor.cpp
+    src/ui/NoteTopBar.cpp
+    src/ui/NoteWindow.cpp
+    src/ui/PreferencesWindow.cpp
+    src/ui/ReminderPopup.cpp
+    src/ui/SlashMenu.cpp
+    src/ui/Theme.cpp
+    src/ui/Toast.cpp
+)
+target_link_libraries(DNote PRIVATE
+    dnote_model
+    Qt6::Widgets
+    Qt6::Gui
+    Qt6::Core
+    Qt6::DBus
+    Qt6::Network
+    X11::X11
+)
+target_include_directories(DNote PRIVATE ${DNOTE_INCLUDE_DIRS})
+# Single source of truth for the version shown by --version and the About box.
+target_compile_definitions(DNote PRIVATE DNOTE_VERSION=\"${PROJECT_VERSION}\")
+
+enable_testing()
+
+add_executable(tst_notestore tests/tst_notestore.cpp)
+target_link_libraries(tst_notestore PRIVATE dnote_model Qt6::Test)
+target_include_directories(tst_notestore PRIVATE ${DNOTE_INCLUDE_DIRS})
+add_test(NAME tst_notestore COMMAND tst_notestore)
+
+add_executable(tst_settings tests/tst_settings.cpp)
+target_link_libraries(tst_settings PRIVATE dnote_model Qt6::Test)
+target_include_directories(tst_settings PRIVATE ${DNOTE_INCLUDE_DIRS})
+add_test(NAME tst_settings COMMAND tst_settings)
+
+add_executable(tst_reminder tests/tst_reminder.cpp)
+target_link_libraries(tst_reminder PRIVATE dnote_model Qt6::Test)
+target_include_directories(tst_reminder PRIVATE ${DNOTE_INCLUDE_DIRS})
+add_test(NAME tst_reminder COMMAND tst_reminder)
+
+add_executable(tst_editor tests/tst_editor.cpp
+    src/ui/NoteEditor.cpp
+    src/ui/SlashMenu.cpp
+    src/ui/Theme.cpp
+)
+target_link_libraries(tst_editor PRIVATE dnote_model Qt6::Widgets Qt6::Test)
+target_include_directories(tst_editor PRIVATE ${DNOTE_INCLUDE_DIRS})
+add_test(NAME tst_editor COMMAND tst_editor)
+set_tests_properties(tst_editor PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+add_executable(tst_singleinstance tests/tst_singleinstance.cpp
+    src/app/SingleInstance.cpp
+)
+target_link_libraries(tst_singleinstance PRIVATE Qt6::Core Qt6::Network Qt6::Test)
+target_include_directories(tst_singleinstance PRIVATE ${DNOTE_INCLUDE_DIRS})
+add_test(NAME tst_singleinstance COMMAND tst_singleinstance)
+
+add_executable(tst_notemanager tests/tst_notemanager.cpp
+    src/app/Notification.cpp
+    src/controller/NoteManager.cpp
+    src/platform/X11Window.cpp
+    src/ui/ArchiveWindow.cpp
+    src/ui/ColorDot.cpp
+    src/ui/EditorToolBar.cpp
+    src/ui/IconButton.cpp
+    src/ui/IconFactory.cpp
+    src/ui/NoteEditor.cpp
+    src/ui/NoteTopBar.cpp
+    src/ui/NoteWindow.cpp
+    src/ui/PreferencesWindow.cpp
+    src/ui/ReminderPopup.cpp
+    src/ui/SlashMenu.cpp
+    src/ui/Theme.cpp
+    src/ui/Toast.cpp
+)
+target_link_libraries(tst_notemanager PRIVATE
+    dnote_model
+    Qt6::Widgets
+    Qt6::DBus
+    Qt6::Test
+    X11::X11
+)
+target_include_directories(tst_notemanager PRIVATE ${DNOTE_INCLUDE_DIRS})
+add_test(NAME tst_notemanager COMMAND tst_notemanager)
+set_tests_properties(tst_notemanager PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+include(GNUInstallDirs)
+
+install(TARGETS DNote RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+install(FILES data/dnote.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
+install(FILES data/dnote.svg DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)
+install(FILES README.md DESTINATION ${CMAKE_INSTALL_DATADIR}/doc/dnote)
+install(DIRECTORY docs/ DESTINATION ${CMAKE_INSTALL_DATADIR}/doc/dnote)
+
+set(CPACK_PACKAGE_NAME "dnote")
+set(CPACK_PACKAGE_VENDOR "DNote")
+set(CPACK_PACKAGE_VERSION "${PROJECT_VERSION}")
+set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "DNote desktop sticky notes")
+set(CPACK_PACKAGE_CONTACT "wangda <wangda@uniontech.com>")
+set(CPACK_DEBIAN_PACKAGE_MAINTAINER "wangda <wangda@uniontech.com>")
+set(CPACK_DEBIAN_PACKAGE_SECTION "utils")
+set(CPACK_DEBIAN_PACKAGE_PRIORITY "optional")
+set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
+set(CPACK_DEBIAN_FILE_NAME DEB-DEFAULT)
+set(CPACK_PACKAGING_INSTALL_PREFIX "/usr")
+set(CPACK_GENERATOR "DEB")
+include(CPack)

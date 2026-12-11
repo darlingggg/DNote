@@ -1,0 +1,188 @@
+#pragma once
+
+#include "model/Note.h"
+
+#include <QHash>
+#include <QKeySequence>
+#include <QList>
+#include <QObject>
+
+class ArchiveWindow;
+class NoteStore;
+class NoteWindow;
+class PreferencesWindow;
+class ReminderScheduler;
+class Settings;
+class Toast;
+
+/**
+ * @brief Owns note lifetime, windows, archive, preferences and reminders.
+ */
+class NoteManager : public QObject
+{
+    Q_OBJECT
+public:
+    /**
+     * @brief Creates a manager around existing store and settings objects.
+     */
+    NoteManager(NoteStore *store, Settings *settings, QObject *parent = nullptr);
+
+    /**
+     * @brief Loads notes and opens the active note windows.
+     */
+    void load();
+
+    /**
+     * @brief Creates and opens a new note.
+     * @param color Initial background color.
+     */
+    void createNote(NoteColor color = NoteColor::Yellow);
+
+    /**
+     * @brief Shows every non-archived note.
+     */
+    void showAll();
+
+    /**
+     * @brief Hides every non-archived note.
+     */
+    void hideAll();
+
+    /**
+     * @brief Toggles visibility of all non-archived notes.
+     */
+    void toggleNotes();
+
+    /**
+     * @brief Opens or raises the archive window.
+     */
+    void showArchive();
+
+    /**
+     * @brief Opens or raises preferences.
+     */
+    void showPreferences();
+
+    /**
+     * @brief Flushes and closes all windows, then quits the application.
+     */
+    void quit();
+
+    /**
+     * @brief Dispatches one CLI/hotkey command.
+     */
+    void handleCommand(const QString &command);
+
+    /**
+     * @brief Archives a note and shows the undo toast.
+     */
+    void archiveNote(const QString &id);
+
+    /**
+     * @brief Restores an archived note and opens its window.
+     */
+    void restoreNote(const QString &id);
+
+    /**
+     * @brief Permanently deletes a note without asking for confirmation.
+     * @return true when the note file and attachments were removed.
+     */
+    bool deleteNotePermanently(const QString &id);
+
+    /**
+     * @brief Returns all notes, including archived and hidden ones.
+     */
+    QList<Note> notes() const { return m_notes; }
+
+    /**
+     * @brief Returns archived notes sorted by modification time.
+     */
+    QList<Note> archivedNotes() const;
+
+    /**
+     * @brief Returns the number of non-archived notes.
+     */
+    int activeCount() const;
+
+    /**
+     * @brief Returns the number of archived notes.
+     */
+    int archivedCount() const;
+
+signals:
+    /**
+     * @brief Emitted when shortcut preferences change.
+     */
+    void shortcutsChanged(const QKeySequence &newShortcut,
+                          const QKeySequence &showAllShortcut,
+                          const QKeySequence &hideAllShortcut);
+
+    /**
+     * @brief Emitted when active/archived counts change.
+     */
+    void dataCountsChanged(int active, int archived);
+
+    /**
+     * @brief Emitted when the preferences window is shown or hidden.
+     */
+    void preferencesVisibilityChanged(bool visible);
+
+private:
+    /**
+     * @brief Finds a note by ID or returns nullptr.
+     */
+    Note *findNote(const QString &id);
+    const Note *findNote(const QString &id) const;
+
+    /**
+     * @brief Creates or raises the window for a note.
+     */
+    NoteWindow *createWindow(Note &note);
+
+    /**
+     * @brief Refreshes counts and archive/preferences UI.
+     */
+    void updateCounts();
+
+    /**
+     * @brief Refreshes the reminder scheduler snapshot.
+     */
+    void updateReminders();
+
+    /**
+     * @brief Saves one note and logs failures.
+     */
+    void saveNote(Note &note);
+
+    /**
+     * @brief Returns a centered, cascading geometry for the next note.
+     */
+    QRect nextGeometry() const;
+
+    /**
+     * @brief Shows a delete confirmation and performs the removal.
+     */
+    void confirmDelete(const QString &id, QWidget *parent);
+
+    /**
+     * @brief Closes and destroys a note window.
+     */
+    void closeWindow(const QString &id, bool allowClose = true);
+
+    void onSaveRequested(const Note &note);
+    void onHideRequested(const QString &id);
+    void onArchiveRequested(const QString &id);
+    void onDeleteRequested(const QString &id);
+    void onReminderDue(const QString &id);
+
+    NoteStore *m_store = nullptr;
+    Settings *m_settings = nullptr;
+    QList<Note> m_notes;
+    QHash<QString, NoteWindow *> m_windows;
+    ArchiveWindow *m_archiveWindow = nullptr;
+    PreferencesWindow *m_preferencesWindow = nullptr;
+    Toast *m_toast = nullptr;
+    ReminderScheduler *m_reminderScheduler = nullptr;
+    QString m_lastArchivedId;
+    bool m_quitting = false;
+};

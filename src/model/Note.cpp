@@ -1,0 +1,92 @@
+#include "Note.h"
+
+#include <QJsonArray>
+#include <QJsonValue>
+
+#include <algorithm>
+
+QString Note::displayTitle() const
+{
+    const QStringList lines = plainText.split(QLatin1Char('\n'));
+    for (const QString &line : lines) {
+        const QString trimmed = line.trimmed();
+        if (!trimmed.isEmpty()) {
+            QString title = trimmed;
+            if (title.size() > 80)
+                title = title.left(80) + QStringLiteral("…");
+            return title;
+        }
+    }
+    return QStringLiteral("空白便签");
+}
+
+bool Note::isReminderDue(const QDateTime &now) const
+{
+    return reminderAt.isValid() && reminderAt <= now;
+}
+
+QJsonObject Note::toJson() const
+{
+    QJsonObject object;
+    object.insert(QStringLiteral("id"), id);
+    object.insert(QStringLiteral("color"), noteColorToInt(color));
+    object.insert(QStringLiteral("pinned"), pinned);
+    object.insert(QStringLiteral("hidden"), hidden);
+    object.insert(QStringLiteral("archived"), archived);
+    object.insert(QStringLiteral("x"), geometry.x());
+    object.insert(QStringLiteral("y"), geometry.y());
+    object.insert(QStringLiteral("width"), geometry.width());
+    object.insert(QStringLiteral("height"), geometry.height());
+    object.insert(QStringLiteral("createdAt"), createdAt.toString(Qt::ISODateWithMs));
+    object.insert(QStringLiteral("updatedAt"), updatedAt.toString(Qt::ISODateWithMs));
+    object.insert(QStringLiteral("reminderAt"), reminderAt.toString(Qt::ISODateWithMs));
+    object.insert(QStringLiteral("contentHtml"), contentHtml);
+    object.insert(QStringLiteral("plainText"), plainText);
+    object.insert(QStringLiteral("opacity"), opacity);
+    object.insert(QStringLiteral("fontPointSize"), fontPointSize);
+    QJsonArray attachmentArray;
+    for (const QString &path : attachments)
+        attachmentArray.append(path);
+    object.insert(QStringLiteral("attachments"), attachmentArray);
+    return object;
+}
+
+Note Note::fromJson(const QJsonObject &object)
+{
+    Note note;
+    note.id = object.value(QStringLiteral("id")).toString();
+    note.color = noteColorFromInt(object.value(QStringLiteral("color")).toInt());
+    note.pinned = object.value(QStringLiteral("pinned")).toBool(true);
+    note.hidden = object.value(QStringLiteral("hidden")).toBool(false);
+    note.archived = object.value(QStringLiteral("archived")).toBool(false);
+    note.geometry = QRect(object.value(QStringLiteral("x")).toInt(),
+                         object.value(QStringLiteral("y")).toInt(),
+                         object.value(QStringLiteral("width")).toInt(),
+                         object.value(QStringLiteral("height")).toInt());
+    note.createdAt = QDateTime::fromString(object.value(QStringLiteral("createdAt")).toString(), Qt::ISODateWithMs);
+    note.updatedAt = QDateTime::fromString(object.value(QStringLiteral("updatedAt")).toString(), Qt::ISODateWithMs);
+    note.reminderAt = QDateTime::fromString(object.value(QStringLiteral("reminderAt")).toString(), Qt::ISODateWithMs);
+    note.contentHtml = object.value(QStringLiteral("contentHtml")).toString();
+    note.plainText = object.value(QStringLiteral("plainText")).toString();
+    note.opacity = std::clamp(object.value(QStringLiteral("opacity")).toDouble(1.0), 0.35, 1.0);
+    note.fontPointSize = std::clamp(object.value(QStringLiteral("fontPointSize")).toInt(13), 10, 22);
+    const QJsonArray attachmentArray = object.value(QStringLiteral("attachments")).toArray();
+    for (const QJsonValue &value : attachmentArray) {
+        const QString path = value.toString();
+        if (!path.isEmpty())
+            note.attachments.append(path);
+    }
+    return note;
+}
+
+int noteColorToInt(NoteColor color)
+{
+    return static_cast<int>(color);
+}
+
+NoteColor noteColorFromInt(int value)
+{
+    if (value < 0 || value > 3)
+        return NoteColor::Yellow;
+    return static_cast<NoteColor>(value);
+}

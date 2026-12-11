@@ -1,0 +1,101 @@
+#pragma once
+
+#include <QKeySequence>
+#include <QWidget>
+
+class QKeySequenceEdit;
+class QLabel;
+class QPushButton;
+class QStackedWidget;
+
+/**
+ * @brief Preferences window for shortcuts and local data.
+ */
+class PreferencesWindow : public QWidget
+{
+    Q_OBJECT
+public:
+    /**
+     * @brief Builds the preferences UI.
+     */
+    explicit PreferencesWindow(QWidget *parent = nullptr);
+
+    /**
+     * @brief Populates the three shortcut editors.
+     */
+    void setShortcuts(const QKeySequence &newShortcut,
+                      const QKeySequence &showAllShortcut,
+                      const QKeySequence &hideAllShortcut);
+
+    /**
+     * @brief Updates the active/archived counts on the data page.
+     */
+    void setDataCounts(int active, int archived);
+
+signals:
+    /**
+     * @brief Emitted when any shortcut editor changes.
+     */
+    void shortcutsChanged(const QKeySequence &newShortcut,
+                          const QKeySequence &showAllShortcut,
+                          const QKeySequence &hideAllShortcut);
+
+    /**
+     * @brief Emitted when the user asks to restore defaults.
+     */
+    void restoreDefaultsRequested();
+
+    /**
+     * @brief Emitted when the user asks to open the data directory.
+     */
+    void openDataDirRequested();
+
+    /**
+     * @brief Emitted when the preferences window is shown or hidden.
+     */
+    void visibilityChanged(bool visible);
+
+protected:
+    /**
+     * @brief Paints the window shadow and white card.
+     */
+    void paintEvent(QPaintEvent *event) override;
+
+    /**
+     * @brief Emits visibilityChanged(true) and repaints editors.
+     */
+    void showEvent(QShowEvent *event) override;
+
+    /**
+     * @brief Emits visibilityChanged(false).
+     */
+    void hideEvent(QHideEvent *event) override;
+
+private:
+    /**
+     * @brief Builds the shortcuts page.
+     */
+    QWidget *buildShortcutsPage();
+
+    /**
+     * @brief Builds the data page.
+     */
+    QWidget *buildDataPage();
+
+    /**
+     * @brief Emits the current shortcut values.
+     */
+    void emitShortcuts();
+
+    QStackedWidget *m_stack = nullptr;
+    QPushButton *m_shortcutTab = nullptr;
+    QPushButton *m_dataTab = nullptr;
+    QKeySequenceEdit *m_newEdit = nullptr;
+    QKeySequenceEdit *m_showAllEdit = nullptr;
+    QKeySequenceEdit *m_hideAllEdit = nullptr;
+    QLabel *m_countsLabel = nullptr;
+    QKeySequence m_acceptedNew;
+    QKeySequence m_acceptedShowAll;
+    QKeySequence m_acceptedHideAll;
+    bool m_updating = false;
+};

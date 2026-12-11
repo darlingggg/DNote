@@ -1,0 +1,1695 @@
+#include "NoteEditor.h"
+
+#include "SlashMenu.h"
+#include "Theme.h"
+
+#include <QAction>
+#include <QContextMenuEvent>
+#include <QDebug>
+#include <QDesktopServices>
+#include <QFileInfo>
+#include <QFocusEvent>
+#include <QHideEvent>
+#include <QMenu>
+#include <QFontDatabase>
+#include <QImage>
+#include <QInputDialog>
+#include <QKeyEvent>
+#include <QLineEdit>
+#include <QMimeData>
+#include <QMouseEvent>
+#include <QPainter>
+#include <QPalette>
+#include <QRegularExpression>
+#include <QScrollBar>
+#include <QSignalBlocker>
+#include <QTextBlock>
+#include <QTextBlockFormat>
+#include <QTextCharFormat>
+#include <QTextCursor>
+#include <QTextDocument>
+#include <QTextImageFormat>
+#include <QTextList>
+#include <QTextListFormat>
+#include <QUrl>
+
+#include <algorithm>
+
+namespace {
+
+// A quote is the only paragraph indented by this margin without a background,
+// which is what lets the quote bar survive an HTML round trip.
+constexpr qreal QuoteLeftMargin = 16;
+constexpr int QuoteBarWidth = 3;
+constexpr int QuoteBarGap = 10;
+constexpr int MaxSlashFilterLength = 12;
+
+// Heading sizes follow the body size so that enlarging the body never inverts
+// the hierarchy. At the default 13pt body this yields 19 / 17 / 15.
+constexpr qreal HeadingScale1 = 1.46;
+constexpr qreal HeadingScale2 = 1.31;
+constexpr qreal HeadingScale3 = 1.15;
+
+enum class SlashAction {
+    Heading1, Heading2, Heading3, Body, BulletList, NumberList, Todo,
+    CodeBlock, InlineCode, Quote, HorizontalRule, Link, Image, Highlight, ClearFormat,
+};
+
+struct SlashCommand {
+    SlashAction action;
+    QString title;
+    QString hint;     ///< Token typed directly after "/", empty when none.
+    QString keywords; ///< Space separated filter keywords.
+};
+
+const QList<SlashCommand> &slashCommands()
+{
+    static const QList<SlashCommand> commands = {
+        {SlashAction::Heading1, QStringLiteral("标题 1"), QStringLiteral("1"), QStringLiteral("h1 biaoti bt")},
+        {SlashAction::Heading2, QStringLiteral("标题 2"), QStringLiteral("2"), QStringLiteral("h2 biaoti bt")},
+        {SlashAction::Heading3, QStringLiteral("标题 3"), QStringLiteral("3"), QStringLiteral("h3 biaoti bt")},
+        {SlashAction::Body, QStringLiteral("正文"), QStringLiteral("0"), QStringLiteral("zhengwen zw body p")},
+        {SlashAction::BulletList, QStringLiteral("无序列表"), QString(), QStringLiteral("wuxu lb ul list")},
+        {SlashAction::NumberList, QStringLiteral("有序列表"), QString(), QStringLiteral("youxu lb ol number")},
+        {SlashAction::Todo, QStringLiteral("待办"), QString(), QStringLiteral("daiban db todo")},
+        {SlashAction::CodeBlock, QStringLiteral("代码块"), QString(), QStringLiteral("daimakuai dmk code")},
+        {SlashAction::InlineCode, QStringLiteral("行内代码"), QString(), QStringLiteral("hangneidaima hn code inline")},
+        {SlashAction::Quote, QStringLiteral("引用"), QString(), QStringLiteral("yinyong yy quote")},
+        {SlashAction::HorizontalRule, QStringLiteral("分割线"), QString(), QStringLiteral("fengexian fgx hr")},
+        {SlashAction::Link, QStringLiteral("链接"), QString(), QStringLiteral("lianjie lj link")},
+        {SlashAction::Image, QStringLiteral("图片"), QString(), QStringLiteral("tupian tp image")},
+        {SlashAction::Highlight, QStringLiteral("高亮"), QString(), QStringLiteral("gaoliang gl highlight")},
+        {SlashAction::ClearFormat, QStringLiteral("清除格式"), QString(), QStringLiteral("qingchu qc clear")},
+    };
+    return commands;
+}
+
+// QTextFormat::background() returns a null brush whose color() is opaque
+// black, so an alpha test alone reports a background that was never set.
+bool hasVisibleBackground(const QBrush &brush)
+{
+    return brush.style() != Qt::NoBrush && brush.color().alpha() > 0;
+}
+
+bool isSafeLinkUrl(const QUrl &url)
+{
+    const QString scheme = url.scheme();
+    return scheme == QLatin1String("http") || scheme == QLatin1String("https")
+        || scheme == QLatin1String("mailto");
+}
+
+// Only convert when an unambiguous Markdown marker is present, so that ordinary
+// text such as "2*3*4" is pasted untouched.
+bool looksLikeMarkdown(const QString &text)
+{
+    static const QRegularExpression blockMarker(
+        QStringLiteral("(^|\\n)[ \\t]*(#{1,6}\\s|[-*+] |\\d+\\. |\\[[ xX]\\] |> |```|---)"));
+    static const QRegularExpression inlineMarker(
+        QStringLiteral("\\*\\*.+?\\*\\*|~~.+?~~|`[^`\\n]+`|\\[[^\\]\\n]+\\]\\([^)\\n]+\\)"));
+    return blockMarker.match(text).hasMatch() || inlineMarker.match(text).hasMatch();
+}
+
+enum class MarkdownBlock {
+    Body, Heading1, Heading2, Heading3, Bullet, Number, Todo, Quote, Code, Rule,
+};
+
+// Applies one pasted line's block style, reusing the editor's own constants so
+// a pasted block looks exactly like a typed one.
+void applyMarkdownBlock(QTextCursor &cursor, MarkdownBlock kind)
+{
+    const bool wantsList = kind == MarkdownBlock::Bullet || kind == MarkdownBlock::Number;
+    const int style = kind == MarkdownBlock::Number ? QTextListFormat::ListDecimal
+                                                    : QTextListFormat::ListDisc;
+    QTextList *list = cursor.currentList();
+    if (list && (!wantsList || list->format().style() != style)) {
+        // Leave the list first: QTextList::remove() writes the list indent back
+        // into the block, so it has to happen before the format is reset.
+        list->remove(cursor.block());
+        list = nullptr;
+    }
+
+    QTextBlockFormat format = cursor.blockFormat();
+    format.setHeadingLevel(0);
+    format.setLeftMargin(0);
+    format.setRightMargin(0);
+    format.setTopMargin(0);
+    format.setBottomMargin(0);
+    format.setBackground(Qt::transparent);
+    // insertBlock() inherits the previous block's indent, which would otherwise
+    // accumulate down the pasted text.
+    format.setIndent(0);
+    switch (kind) {
+    case MarkdownBlock::Heading1:
+        format.setHeadingLevel(1);
+        break;
+    case MarkdownBlock::Heading2:
+        format.setHeadingLevel(2);
+        break;
+    case MarkdownBlock::Heading3:
+        format.setHeadingLevel(3);
+        break;
+    case MarkdownBlock::Quote:
+        format.setLeftMargin(QuoteLeftMargin);
+        break;
+    case MarkdownBlock::Code:
+        format.setBackground(QColor(0, 0, 0, 16));
+        format.setLeftMargin(10);
+        format.setRightMargin(10);
+        format.setTopMargin(4);
+        format.setBottomMargin(4);
+        break;
+    default:
+        break;
+    }
+    cursor.setBlockFormat(format);
+
+    if (!wantsList || list)
+        return;
+    // Consecutive lines of the same kind must share one list.
+    QTextList *previous = cursor.block().previous().textList();
+    if (previous && previous->format().style() == style) {
+        previous->add(cursor.block());
+        return;
+    }
+    QTextListFormat listFormat;
+    listFormat.setStyle(static_cast<QTextListFormat::Style>(style));
+    listFormat.setIndent(1);
+    cursor.createList(listFormat);
+}
+
+// Drops embedded objects and any href whose scheme is not allowed, so HTML
+// loaded from disk or pasted from another application cannot smuggle in local
+// or unknown protocols. Image sources stay untouched because managed
+// attachments are stored as local file URLs.
+QString sanitizeHtml(const QString &html)
+{
+    static const QRegularExpression blocks(
+        QStringLiteral("<(script|object|embed|iframe)\\b[^>]*>.*?</\\1\\s*>"
+                       "|<(script|object|embed|iframe)\\b[^>]*/?>"),
+        QRegularExpression::DotMatchesEverythingOption | QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression hrefs(
+        QStringLiteral("\\bhref\\s*=\\s*(\"([^\"]*)\"|'([^']*)')"),
+        QRegularExpression::CaseInsensitiveOption);
+
+    QString result = html;
+    result.remove(blocks);
+
+    QString sanitized;
+    int offset = 0;
+    auto matches = hrefs.globalMatch(result);
+    while (matches.hasNext()) {
+        const QRegularExpressionMatch match = matches.next();
+        sanitized += result.mid(offset, match.capturedStart() - offset);
+        const QString value = match.captured(2).isEmpty() ? match.captured(3) : match.captured(2);
+        const QUrl url(value);
+        if (url.isRelative() || isSafeLinkUrl(url))
+            sanitized += match.captured(0);
+        offset = match.capturedEnd();
+    }
+    sanitized += result.mid(offset);
+    return sanitized;
+}
+
+} // namespace
+
+NoteEditor::NoteEditor(QWidget *parent)
+    : QTextEdit(parent)
+{
+    setFrameShape(QFrame::NoFrame);
+    setAcceptRichText(true);
+    setTabChangesFocus(false);
+    setWordWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
+    setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+    setContentsMargins(0, 0, 0, 0);
+    setViewportMargins(0, 0, 0, 0);
+    // The placeholder is painted by paintEvent instead of QTextEdit, so that an
+    // empty list, quote or code block does not show it again.
+    m_placeholder = QStringLiteral("写下就好...");
+    document()->setDocumentMargin(0);
+    document()->setDefaultFont(Theme::editorFont(13));
+    setFont(Theme::editorFont(13));
+    setTextColor(Theme::textPrimary());
+    setStyleSheet(QStringLiteral(
+        "QTextEdit { background: transparent; border: none; padding: 0; }"
+        "QScrollBar:vertical { width: 8px; background: transparent; margin: 2px 0; }"
+        "QScrollBar::handle:vertical { background: rgba(0,0,0,0.16); border-radius: 3px; min-height: 24px; }"
+        "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }"
+        "QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; }"));
+
+    QPalette pal = palette();
+    pal.setColor(QPalette::Base, Qt::transparent);
+    pal.setColor(QPalette::Text, Theme::textPrimary());
+    pal.setColor(QPalette::PlaceholderText, Theme::textMuted());
+    pal.setColor(QPalette::Highlight, QColor(0, 0, 0, 35));
+    pal.setColor(QPalette::HighlightedText, Theme::textPrimary());
+    setPalette(pal);
+    viewport()->setAutoFillBackground(false);
+
+    connect(this, &QTextEdit::textChanged, this, &NoteEditor::contentChanged);
+    connect(this, &QTextEdit::currentCharFormatChanged, this, &NoteEditor::formatStateChanged);
+    connect(this, &QTextEdit::cursorPositionChanged, this, &NoteEditor::formatStateChanged);
+}
+
+void NoteEditor::setNoteColor(NoteColor color)
+{
+    m_color = color;
+    QPalette pal = palette();
+    pal.setColor(QPalette::Highlight, Theme::noteBackground(color).darker(112));
+    pal.setColor(QPalette::HighlightedText, Theme::textPrimary());
+    setPalette(pal);
+}
+
+void NoteEditor::loadHtml(const QString &html)
+{
+    m_imageCursor = QTextCursor();
+    if (html.trimmed().isEmpty()) {
+        clear();
+        return;
+    }
+    const bool previous = document()->isUndoRedoEnabled();
+    document()->setUndoRedoEnabled(false);
+    {
+        // Loading is not an edit: do not report it as a content change.
+        const QSignalBlocker blocker(this);
+        setHtml(sanitizeHtml(html));
+    }
+    document()->setUndoRedoEnabled(previous);
+    document()->clearUndoRedoStacks();
+    document()->setModified(false);
+}
+
+QString NoteEditor::noteHtml() const
+{
+    return toHtml();
+}
+
+void NoteEditor::setChromeVisible(bool visible)
+{
+    setVerticalScrollBarPolicy(visible ? Qt::ScrollBarAsNeeded : Qt::ScrollBarAlwaysOff);
+}
+
+void NoteEditor::setEditing(bool editing)
+{
+    setReadOnly(!editing);
+    viewport()->setCursor(editing ? Qt::IBeamCursor : Qt::ArrowCursor);
+    if (editing)
+        setFocus();
+    else
+        clearFocus();
+}
+
+void NoteEditor::setBaseFontPointSize(int pointSize)
+{
+    m_baseFontPointSize = std::clamp(pointSize, 10, 22);
+    document()->setDefaultFont(Theme::editorFont(m_baseFontPointSize));
+    QTextCursor cursor(document());
+    // One undo step for the whole resize instead of one per paragraph.
+    cursor.beginEditBlock();
+    for (QTextBlock block = document()->firstBlock(); block.isValid(); block = block.next()) {
+        if (block.blockFormat().headingLevel() != 0)
+            continue;
+        if (hasVisibleBackground(block.blockFormat().background()))
+            continue;
+        QTextCursor blockCursor(block);
+        blockCursor.select(QTextCursor::BlockUnderCursor);
+        if (!blockCursor.hasSelection())
+            continue;
+        QTextCharFormat format;
+        format.setFontPointSize(m_baseFontPointSize);
+        blockCursor.mergeCharFormat(format);
+    }
+    cursor.endEditBlock();
+}
+
+void NoteEditor::setHeadingLevel(int level)
+{
+    const int clamped = std::clamp(level, 0, 3);
+    QTextCursor cursor = textCursor();
+    int end = cursor.selectionEnd();
+    if (end > cursor.selectionStart() && document()->findBlock(end).position() == end)
+        --end; // a selection ending at a paragraph start must not touch the next one
+    QTextBlock block = document()->findBlock(cursor.selectionStart());
+    const QTextBlock lastBlock = document()->findBlock(end);
+    for (; block.isValid(); block = block.next()) {
+        QTextCursor blockCursor(block);
+        QTextBlockFormat blockFormat = blockCursor.blockFormat();
+        blockFormat.setHeadingLevel(clamped);
+        blockCursor.setBlockFormat(blockFormat);
+        applyParagraphFont(clamped, block);
+        if (block == lastBlock)
+            break;
+    }
+    emit formatStateChanged();
+}
+
+void NoteEditor::applyParagraphFont(int level, const QTextBlock &block)
+{
+    QTextCharFormat format;
+    switch (level) {
+    case 1:
+        format.setFontPointSize(qRound(m_baseFontPointSize * HeadingScale1));
+        format.setFontWeight(QFont::Bold);
+        break;
+    case 2:
+        format.setFontPointSize(qRound(m_baseFontPointSize * HeadingScale2));
+        format.setFontWeight(QFont::Bold);
+        break;
+    case 3:
+        format.setFontPointSize(qRound(m_baseFontPointSize * HeadingScale3));
+        format.setFontWeight(QFont::Bold);
+        break;
+    default:
+        format.setFontPointSize(m_baseFontPointSize);
+        format.setFontWeight(QFont::Normal);
+        break;
+    }
+    QTextCursor blockCursor(block);
+    blockCursor.select(QTextCursor::BlockUnderCursor);
+    if (blockCursor.hasSelection()) {
+        blockCursor.mergeCharFormat(format);
+        return;
+    }
+    // An empty paragraph has no character to format, so set the format that
+    // the next typed character will use.
+    mergeCurrentCharFormat(format);
+}
+
+void NoteEditor::toggleBold()
+{
+    QTextCharFormat format;
+    format.setFontWeight(bold() ? QFont::Normal : QFont::Bold);
+    mergeCurrentCharFormat(format);
+    emit formatStateChanged();
+}
+
+void NoteEditor::toggleItalic()
+{
+    QTextCharFormat format;
+    format.setFontItalic(!italic());
+    mergeCurrentCharFormat(format);
+    emit formatStateChanged();
+}
+
+void NoteEditor::toggleUnderline()
+{
+    QTextCharFormat format;
+    format.setFontUnderline(!underline());
+    mergeCurrentCharFormat(format);
+    emit formatStateChanged();
+}
+
+void NoteEditor::toggleStrike()
+{
+    QTextCharFormat format;
+    format.setFontStrikeOut(!strike());
+    mergeCurrentCharFormat(format);
+    emit formatStateChanged();
+}
+
+void NoteEditor::toggleList(int style)
+{
+    QTextCursor cursor = textCursor();
+    QTextBlock block = cursor.block();
+    QTextList *current = cursor.currentList();
+    if (current) {
+        const bool sameStyle = current->format().style() == style;
+        current->remove(block);
+        QTextBlockFormat blockFormat = cursor.blockFormat();
+        blockFormat.setIndent(0);
+        cursor.setBlockFormat(blockFormat);
+        if (sameStyle)
+            return;
+    }
+    QTextListFormat listFormat;
+    listFormat.setStyle(static_cast<QTextListFormat::Style>(style));
+    listFormat.setIndent(1);
+    cursor.createList(listFormat);
+    emit formatStateChanged();
+}
+
+void NoteEditor::toggleBulletList()
+{
+    toggleList(QTextListFormat::ListDisc);
+}
+
+void NoteEditor::toggleNumberList()
+{
+    toggleList(QTextListFormat::ListDecimal);
+}
+
+bool NoteEditor::isTodoBlock(const QTextBlock &block) const
+{
+    const QString text = block.text();
+    return text.startsWith(QStringLiteral("☐ ")) || text.startsWith(QStringLiteral("☑ "));
+}
+
+void NoteEditor::toggleTodo()
+{
+    QTextBlock block = textCursor().block();
+    QTextCursor cursor = textCursor();
+    cursor.beginEditBlock();
+    if (isTodoBlock(block)) {
+        cursor.movePosition(QTextCursor::StartOfBlock);
+        cursor.movePosition(QTextCursor::NextCharacter, QTextCursor::KeepAnchor);
+        cursor.removeSelectedText();
+        if (!block.text().isEmpty() && block.text().at(0) == QLatin1Char(' '))
+            cursor.deleteChar();
+        QTextCharFormat reset;
+        reset.setFontStrikeOut(false);
+        reset.setForeground(Theme::textPrimary());
+        cursor.movePosition(QTextCursor::EndOfBlock, QTextCursor::KeepAnchor);
+        cursor.mergeCharFormat(reset);
+    } else {
+        cursor.movePosition(QTextCursor::StartOfBlock);
+        cursor.insertText(QStringLiteral("☐ "));
+    }
+    cursor.endEditBlock();
+    emit formatStateChanged();
+}
+
+void NoteEditor::toggleTodoAtBlock(const QTextBlock &block)
+{
+    const bool nowChecked = block.text().startsWith(QStringLiteral("☐ "));
+    QTextCursor cursor(block);
+    cursor.beginEditBlock();
+    cursor.movePosition(QTextCursor::StartOfBlock);
+    cursor.movePosition(QTextCursor::NextCharacter, QTextCursor::KeepAnchor);
+    // Replace the box glyph only. Inserting "☑ " over a one-character
+    // selection would leave the original space behind on every toggle.
+    cursor.insertText(nowChecked ? QStringLiteral("☑") : QStringLiteral("☐"));
+
+    QTextCursor textCursor(block);
+    textCursor.movePosition(QTextCursor::StartOfBlock);
+    textCursor.movePosition(QTextCursor::NextCharacter);
+    textCursor.movePosition(QTextCursor::EndOfBlock, QTextCursor::KeepAnchor);
+    QTextCharFormat format;
+    format.setFontStrikeOut(nowChecked);
+    format.setForeground(nowChecked ? Theme::textMuted() : Theme::textPrimary());
+    textCursor.mergeCharFormat(format);
+    cursor.endEditBlock();
+}
+
+void NoteEditor::toggleInlineCode()
+{
+    const QTextCharFormat current = currentCharFormat();
+    const QStringList families = current.fontFamilies().toStringList();
+    const bool code = !families.isEmpty()
+        && (families.first().contains(QStringLiteral("Mono"), Qt::CaseInsensitive)
+            || hasVisibleBackground(current.background()));
+    QTextCharFormat format;
+    if (code) {
+        format.setFontFamilies({Theme::editorFont(m_baseFontPointSize).family()});
+        format.setFontPointSize(m_baseFontPointSize);
+        format.setBackground(Qt::transparent);
+    } else {
+        format.setFontFamilies({QStringLiteral("Noto Sans Mono"), QStringLiteral("DejaVu Sans Mono")});
+        format.setFontPointSize(11.5);
+        format.setBackground(QColor(0, 0, 0, 18));
+    }
+    mergeCurrentCharFormat(format);
+    emit formatStateChanged();
+}
+
+void NoteEditor::toggleCodeBlock()
+{
+    const bool enable = !inCodeBlock();
+    m_codeBlockMode = enable;
+    applyCodeBlockFormat();
+    // A toolbar-applied code block styles the current paragraph only. Do not
+    // let every following Enter inherit the grey code-block background; use
+    // the Markdown ``` fence when a multi-line block is intended.
+    m_codeBlockMode = false;
+}
+void NoteEditor::applyCodeBlockFormat()
+{
+    QTextCursor cursor = textCursor();
+    QTextBlockFormat blockFormat = cursor.blockFormat();
+    if (m_codeBlockMode) {
+        blockFormat.setBackground(QColor(0, 0, 0, 16));
+        blockFormat.setLeftMargin(10);
+        blockFormat.setRightMargin(10);
+        blockFormat.setTopMargin(4);
+        blockFormat.setBottomMargin(4);
+    } else {
+        blockFormat.setBackground(Qt::transparent);
+        blockFormat.setLeftMargin(0);
+        blockFormat.setRightMargin(0);
+        blockFormat.setTopMargin(0);
+        blockFormat.setBottomMargin(0);
+    }
+    cursor.setBlockFormat(blockFormat);
+
+    QTextCharFormat charFormat;
+    if (m_codeBlockMode) {
+        charFormat.setFontFamilies({QStringLiteral("Noto Sans Mono"), QStringLiteral("DejaVu Sans Mono")});
+        charFormat.setFontPointSize(11.5);
+        charFormat.setFontFixedPitch(true);
+    } else {
+        charFormat.setFontFamilies({Theme::editorFont(m_baseFontPointSize).family()});
+        charFormat.setFontPointSize(m_baseFontPointSize);
+        charFormat.setFontFixedPitch(false);
+    }
+    QTextCursor blockCursor(cursor.block());
+    blockCursor.select(QTextCursor::BlockUnderCursor);
+    if (blockCursor.hasSelection())
+        blockCursor.mergeCharFormat(charFormat);
+    else
+        mergeCurrentCharFormat(charFormat); // empty paragraph: format the next typed character
+    emit formatStateChanged();
+}
+
+bool NoteEditor::isQuoteBlock(const QTextBlock &block) const
+{
+    const QTextBlockFormat format = block.blockFormat();
+    return qFuzzyCompare(format.leftMargin(), QuoteLeftMargin)
+        && !hasVisibleBackground(format.background());
+}
+
+bool NoteEditor::inQuote() const
+{
+    return isQuoteBlock(textCursor().block());
+}
+
+bool NoteEditor::isSlashMenuVisible() const
+{
+    return m_slashMenu && m_slashMenu->isVisible();
+}
+
+bool NoteEditor::showsPlaceholder() const
+{
+    if (!document()->isEmpty())
+        return false;
+    const QTextBlock block = document()->firstBlock();
+    if (!block.isValid())
+        return false;
+    const QTextBlockFormat format = block.blockFormat();
+    return !block.textList() && format.headingLevel() == 0 && !isQuoteBlock(block)
+        && !hasVisibleBackground(format.background());
+}
+
+int NoteEditor::slashMenuRowCount() const
+{
+    return m_slashMatches.size();
+}
+
+void NoteEditor::normalizeEmptyDocument()
+{
+    if (!document()->isEmpty())
+        return;
+    const QTextBlock block = document()->firstBlock();
+    if (!block.isValid() || block.textList())
+        return;
+    const QTextBlockFormat format = block.blockFormat();
+    // A list, quote, code block or heading is intentional and stays as it is.
+    if (format.headingLevel() != 0 || isQuoteBlock(block) || hasVisibleBackground(format.background()))
+        return;
+    if (format.leftMargin() == 0 && format.rightMargin() == 0 && format.indent() == 0
+        && format.topMargin() == 0 && format.bottomMargin() == 0)
+        return;
+    QTextCursor cursor(block);
+    cursor.setBlockFormat(QTextBlockFormat());
+}
+
+void NoteEditor::applyQuoteFormat(bool on)
+{
+    QTextCursor cursor = textCursor();
+    QTextBlockFormat blockFormat = cursor.blockFormat();
+    blockFormat.setLeftMargin(on ? QuoteLeftMargin : 0);
+    cursor.setBlockFormat(blockFormat);
+
+    QTextCharFormat charFormat;
+    charFormat.setForeground(on ? Theme::textSecondary() : Theme::textPrimary());
+    QTextCursor blockCursor(cursor.block());
+    blockCursor.select(QTextCursor::BlockUnderCursor);
+    if (blockCursor.hasSelection())
+        blockCursor.mergeCharFormat(charFormat);
+    else
+        mergeCurrentCharFormat(charFormat);
+}
+
+void NoteEditor::toggleQuote()
+{
+    applyQuoteFormat(!inQuote());
+    emit formatStateChanged();
+}
+
+void NoteEditor::convertBlockToBody()
+{
+    QTextCursor cursor = textCursor();
+    QTextBlockFormat blockFormat = cursor.blockFormat();
+    blockFormat.setHeadingLevel(0);
+    blockFormat.setLeftMargin(0);
+    blockFormat.setRightMargin(0);
+    blockFormat.setTopMargin(0);
+    blockFormat.setBottomMargin(0);
+    blockFormat.setBackground(Qt::transparent);
+    cursor.setBlockFormat(blockFormat);
+    m_codeBlockMode = false;
+
+    QTextCharFormat charFormat;
+    charFormat.setFontFamilies({Theme::editorFont(m_baseFontPointSize).family()});
+    charFormat.setFontPointSize(m_baseFontPointSize);
+    charFormat.setFontWeight(QFont::Normal);
+    charFormat.setFontFixedPitch(false);
+    charFormat.setForeground(Theme::textPrimary());
+    QTextCursor blockCursor(cursor.block());
+    blockCursor.select(QTextCursor::BlockUnderCursor);
+    if (blockCursor.hasSelection())
+        blockCursor.mergeCharFormat(charFormat);
+    else
+        mergeCurrentCharFormat(charFormat);
+    emit formatStateChanged();
+}
+
+void NoteEditor::showHighlightMenu()
+{
+    QMenu menu(this);
+    menu.setStyleSheet(QStringLiteral(
+        "QMenu { background: #FFFDF7; border: 1px solid rgba(0,0,0,0.12); border-radius: 8px; padding: 5px; }"
+        "QMenu::item { padding: 6px 18px 6px 10px; border-radius: 5px; color: #2B2B2B; }"
+        "QMenu::item:selected { background: rgba(0,0,0,0.07); }"));
+    for (const auto &entry : Theme::highlightColors()) {
+        QAction *action = menu.addAction(entry.first);
+        const QColor color = entry.second;
+        connect(action, &QAction::triggered, this, [this, color] { setHighlight(color); });
+    }
+    menu.exec(mapToGlobal(cursorRect().bottomLeft()));
+}
+
+void NoteEditor::openSlashMenu()
+{
+    if (!m_slashMenu) {
+        // A child of the viewport: it can neither take focus nor grab input,
+        // so the editor keeps receiving the characters that filter the list.
+        m_slashMenu = new SlashMenu(viewport());
+        connect(m_slashMenu, &SlashMenu::activated, this, &NoteEditor::applySlashCommand);
+        connect(verticalScrollBar(), &QScrollBar::valueChanged, this, [this] {
+            if (m_slashStart >= 0)
+                repositionSlashMenu();
+        });
+    }
+
+    const QList<SlashCommand> &commands = slashCommands();
+    m_slashMatches.clear();
+    QStringList titles;
+    QStringList hints;
+    for (int i = 0; i < commands.size(); ++i) {
+        const SlashCommand &command = commands.at(i);
+        m_slashMatches.append(i);
+        titles.append(command.title);
+        hints.append(command.hint.isEmpty() ? QString() : QStringLiteral("/") + command.hint);
+    }
+    m_slashMenu->setItems(titles, hints);
+    repositionSlashMenu();
+}
+
+void NoteEditor::repositionSlashMenu()
+{
+    if (!m_slashMenu)
+        return;
+    const QRect rect = cursorRect();
+    int x = rect.left();
+    if (x + m_slashMenu->width() > viewport()->width())
+        x = viewport()->width() - m_slashMenu->width();
+    int y = rect.bottom() + 4;
+    if (y + m_slashMenu->height() > viewport()->height())
+        y = rect.top() - m_slashMenu->height() - 4;
+    m_slashMenu->showAt(QPoint(qMax(0, x), qMax(0, y)));
+}
+
+void NoteEditor::updateSlashFilter()
+{
+    if (m_slashStart < 0 || !m_slashMenu)
+        return;
+    const QTextCursor cursor = textCursor();
+    if (cursor.position() <= m_slashStart || cursor.hasSelection()
+        || cursor.block() != document()->findBlock(m_slashStart)) {
+        closeSlashMenu();
+        return;
+    }
+    QTextCursor range = cursor;
+    range.setPosition(m_slashStart);
+    range.setPosition(cursor.position(), QTextCursor::KeepAnchor);
+    const QString typed = range.selectedText();
+    if (!typed.startsWith(QLatin1Char('/'))) {
+        closeSlashMenu();
+        return;
+    }
+    const QString filter = typed.mid(1);
+    if (filter.length() > MaxSlashFilterLength || filter.contains(QLatin1Char(' '))
+        || filter.contains(QLatin1Char('\n'))) {
+        closeSlashMenu();
+        return;
+    }
+
+    const QList<SlashCommand> &commands = slashCommands();
+    QList<int> exact;
+    QList<int> prefix;
+    QList<int> partial;
+    for (int i = 0; i < commands.size(); ++i) {
+        const SlashCommand &command = commands.at(i);
+        if (filter.isEmpty())
+            partial.append(i);
+        else if (!command.hint.isEmpty() && command.hint == filter)
+            exact.append(i); // "/1" must not also match the ordered list
+        else if (command.title.startsWith(filter, Qt::CaseInsensitive))
+            prefix.append(i); // "代码" must not also match 行内代码
+        else if (command.title.contains(filter, Qt::CaseInsensitive)
+                 || command.keywords.contains(filter, Qt::CaseInsensitive))
+            partial.append(i);
+    }
+    if (!exact.isEmpty())
+        m_slashMatches = exact;
+    else if (!prefix.isEmpty())
+        m_slashMatches = prefix;
+    else
+        m_slashMatches = partial;
+    if (m_slashMatches.isEmpty()) {
+        closeSlashMenu();
+        return;
+    }
+
+    QStringList titles;
+    QStringList hints;
+    for (int index : m_slashMatches) {
+        const SlashCommand &command = commands.at(index);
+        titles.append(command.title);
+        hints.append(command.hint.isEmpty() ? QString() : QStringLiteral("/") + command.hint);
+    }
+    m_slashMenu->setItems(titles, hints);
+    repositionSlashMenu();
+}
+
+void NoteEditor::closeSlashMenu()
+{
+    m_slashStart = -1;
+    m_slashMatches.clear();
+    if (m_slashMenu && m_slashMenu->isVisible())
+        m_slashMenu->hide();
+}
+
+bool NoteEditor::handleSlashKey(QKeyEvent *event)
+{
+    // Gate on the pending command rather than on visibility: the palette keys
+    // must keep working even when the widget is not laid out yet.
+    if (m_slashStart < 0 || !m_slashMenu)
+        return false;
+    switch (event->key()) {
+    case Qt::Key_Up:
+        m_slashMenu->moveSelection(-1);
+        return true;
+    case Qt::Key_Down:
+        m_slashMenu->moveSelection(1);
+        return true;
+    case Qt::Key_Return:
+    case Qt::Key_Enter:
+        m_slashMenu->activateCurrent();
+        return true;
+    case Qt::Key_Escape:
+        closeSlashMenu();
+        return true;
+    default:
+        return false; // let the character through, then refresh the filter
+    }
+}
+
+void NoteEditor::applySlashCommand(int row)
+{
+    if (m_slashStart < 0 || row < 0 || row >= m_slashMatches.size())
+        return;
+    const SlashAction action = slashCommands().at(m_slashMatches.at(row)).action;
+    const int start = m_slashStart;
+    closeSlashMenu();
+
+    // Commands that open a dialog run after the edit block so that a nested
+    // event loop cannot fold unrelated edits into this undo step.
+    const bool opensDialog = action == SlashAction::Link || action == SlashAction::Image
+        || action == SlashAction::Highlight;
+
+    QTextCursor cursor = textCursor();
+    cursor.beginEditBlock();
+    cursor.setPosition(start);
+    cursor.setPosition(textCursor().position(), QTextCursor::KeepAnchor);
+    cursor.removeSelectedText();
+    setTextCursor(cursor);
+    if (!opensDialog) {
+        switch (action) {
+        case SlashAction::Heading1: setHeadingLevel(1); break;
+        case SlashAction::Heading2: setHeadingLevel(2); break;
+        case SlashAction::Heading3: setHeadingLevel(3); break;
+        case SlashAction::Body: setHeadingLevel(0); break;
+        case SlashAction::BulletList: toggleBulletList(); break;
+        case SlashAction::NumberList: toggleNumberList(); break;
+        case SlashAction::Todo: toggleTodo(); break;
+        case SlashAction::CodeBlock: toggleCodeBlock(); break;
+        case SlashAction::InlineCode: toggleInlineCode(); break;
+        case SlashAction::Quote: toggleQuote(); break;
+        case SlashAction::HorizontalRule: insertHorizontalRule(); break;
+        case SlashAction::ClearFormat: clearFormatting(); break;
+        default: break;
+        }
+    }
+    cursor.endEditBlock();
+
+    switch (action) {
+    case SlashAction::Link: insertLink(); break;
+    case SlashAction::Image: emit imageInsertRequested(); break;
+    case SlashAction::Highlight: showHighlightMenu(); break;
+    default: break;
+    }
+    emit formatStateChanged();
+}
+
+void NoteEditor::paintEvent(QPaintEvent *event)
+{
+    QTextEdit::paintEvent(event);
+
+    QPainter painter(viewport());
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(QColor(0, 0, 0, 46));
+
+    if (showsPlaceholder()) {
+        painter.setPen(Theme::textMuted());
+        // Draw at the first block's text origin so the hint lines up with the
+        // cursor even when the paragraph still carries an indent.
+        painter.drawText(cursorRect(QTextCursor(document()->firstBlock())),
+                         Qt::AlignLeft | Qt::AlignTop, m_placeholder);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(QColor(0, 0, 0, 46));
+    }
+
+    for (QTextBlock block = document()->firstBlock(); block.isValid(); block = block.next()) {
+        if (!isQuoteBlock(block))
+            continue;
+        const QRect top = cursorRect(QTextCursor(block));
+        if (!top.isValid())
+            continue;
+        const qreal height = block.layout() ? block.layout()->boundingRect().height() : top.height();
+        if (top.top() > viewport()->height() || top.top() + height < 0)
+            continue;
+        painter.drawRoundedRect(QRectF(top.left() - QuoteBarGap, top.top(), QuoteBarWidth, height),
+                                1.5, 1.5);
+    }
+}
+
+void NoteEditor::focusOutEvent(QFocusEvent *event)
+{
+    QTextEdit::focusOutEvent(event);
+    closeSlashMenu();
+}
+
+void NoteEditor::hideEvent(QHideEvent *event)
+{
+    QTextEdit::hideEvent(event);
+    closeSlashMenu();
+}
+
+void NoteEditor::insertLink()
+{
+    bool ok = false;
+    QString text = QInputDialog::getText(this, QStringLiteral("添加链接"),
+                                         QStringLiteral("链接地址"), QLineEdit::Normal,
+                                         QStringLiteral("https://"), &ok);
+    if (!ok || text.trimmed().isEmpty())
+        return;
+    text = text.trimmed();
+    QUrl url(text);
+    if (url.scheme().isEmpty())
+        url = QUrl(QStringLiteral("https://") + text);
+    if (url.scheme() != QLatin1String("http") && url.scheme() != QLatin1String("https")
+        && url.scheme() != QLatin1String("mailto")) {
+        QTextCursor cursor = textCursor();
+        cursor.insertText(text);
+        return;
+    }
+    QString label = url.scheme() == QLatin1String("mailto") ? url.path() : url.toString();
+    QTextCursor cursor = textCursor();
+    if (!cursor.hasSelection()) {
+        cursor.insertText(label);
+        // mergeCharFormat without a selection only changes the format of the
+        // next typed character, so select the inserted label first.
+        cursor.movePosition(QTextCursor::Left, QTextCursor::KeepAnchor, label.length());
+    }
+    QTextCharFormat format;
+    format.setAnchor(true);
+    format.setAnchorHref(url.toString());
+    format.setForeground(Theme::link());
+    format.setFontUnderline(true);
+    cursor.mergeCharFormat(format);
+    cursor.clearSelection();
+    setTextCursor(cursor);
+}
+
+void NoteEditor::setImageWidth(int percent)
+{
+    if (m_imageCursor.isNull())
+        return;
+    QTextCursor cursor = m_imageCursor;
+    if (!cursor.movePosition(QTextCursor::Right, QTextCursor::KeepAnchor))
+        return;
+    QTextImageFormat format = cursor.charFormat().toImageFormat();
+    if (!format.isValid())
+        return;
+    qreal ratio = 1.0;
+    if (format.width() > 0 && format.height() > 0) {
+        ratio = format.width() / format.height();
+    } else {
+        const QImage image(QUrl(format.name()).toLocalFile());
+        if (!image.isNull() && image.height() > 0)
+            ratio = qreal(image.width()) / image.height();
+    }
+    const int width = std::max(80, viewport()->width() * percent / 100 - 20);
+    const int height = qRound(width / std::max<qreal>(ratio, 0.01));
+    format.setWidth(width);
+    format.setHeight(height);
+    cursor.setCharFormat(format);
+}
+
+void NoteEditor::replaceImagePath(const QString &path)
+{
+    if (m_imageCursor.isNull())
+        return;
+    QTextCursor cursor = m_imageCursor;
+    if (!cursor.movePosition(QTextCursor::Right, QTextCursor::KeepAnchor))
+        return;
+    const QString previous = cursor.charFormat().toImageFormat().name();
+    cursor.removeSelectedText();
+    setTextCursor(cursor);
+    insertImagePath(path);
+    if (!previous.isEmpty())
+        emit imageRemoved(previous);
+}
+
+void NoteEditor::insertImagePath(const QString &path)
+{
+    const QImage image(path);
+    if (image.isNull())
+        return;
+    const int maxWidth = std::max(120, viewport()->width() - 48);
+    int width = image.width();
+    int height = image.height();
+    if (width > maxWidth) {
+        height = qRound(height * (static_cast<qreal>(maxWidth) / width));
+        width = maxWidth;
+    }
+    QTextImageFormat format;
+    format.setName(QUrl::fromLocalFile(path).toString());
+    format.setWidth(width);
+    format.setHeight(height);
+    QTextCursor cursor = textCursor();
+    cursor.insertImage(format);
+    setTextCursor(cursor); // keep typing after the image, not before it
+}
+
+void NoteEditor::insertHorizontalRule()
+{
+    QTextCursor cursor = textCursor();
+    cursor.insertBlock();
+    QTextBlockFormat blockFormat;
+    blockFormat.setTopMargin(8);
+    blockFormat.setBottomMargin(8);
+    cursor.setBlockFormat(blockFormat);
+    QTextCharFormat format;
+    format.setForeground(QColor(0, 0, 0, 55));
+    cursor.insertText(QStringLiteral("────────────────────────────────"), format);
+    cursor.insertBlock();
+    cursor.setBlockFormat(QTextBlockFormat());
+    setTextCursor(cursor);
+}
+
+void NoteEditor::clearFormatting()
+{
+    QTextBlockFormat blockFormat = textCursor().blockFormat();
+    blockFormat.setBackground(Qt::transparent);
+    blockFormat.setLeftMargin(0);
+    blockFormat.setRightMargin(0);
+    blockFormat.setTopMargin(0);
+    blockFormat.setBottomMargin(0);
+    blockFormat.setHeadingLevel(0);
+    textCursor().setBlockFormat(blockFormat);
+    m_codeBlockMode = false;
+
+    QTextCharFormat format;
+    format.setFontFamilies({Theme::editorFont(m_baseFontPointSize).family()});
+    format.setFontPointSize(m_baseFontPointSize);
+    format.setFontWeight(QFont::Normal);
+    format.setFontItalic(false);
+    format.setFontUnderline(false);
+    format.setFontStrikeOut(false);
+    format.setBackground(Qt::transparent);
+    format.setAnchor(false);
+    format.setAnchorHref(QString());
+    format.setForeground(Theme::textPrimary());
+    mergeCurrentCharFormat(format);
+    if (QTextList *list = textCursor().currentList())
+        list->remove(textCursor().block());
+    setHeadingLevel(0);
+    emit formatStateChanged();
+}
+
+void NoteEditor::setHighlight(const QColor &color)
+{
+    QTextCharFormat format;
+    format.setBackground(color);
+    mergeCurrentCharFormat(format);
+}
+
+bool NoteEditor::bold() const
+{
+    return textCursor().charFormat().fontWeight() >= QFont::Bold;
+}
+
+bool NoteEditor::italic() const
+{
+    return textCursor().charFormat().fontItalic();
+}
+
+bool NoteEditor::underline() const
+{
+    return textCursor().charFormat().fontUnderline();
+}
+
+bool NoteEditor::strike() const
+{
+    return textCursor().charFormat().fontStrikeOut();
+}
+
+bool NoteEditor::inList() const
+{
+    return textCursor().currentList() != nullptr;
+}
+
+bool NoteEditor::inTodo() const
+{
+    return isTodoBlock(textCursor().block());
+}
+
+bool NoteEditor::inCodeBlock() const
+{
+    const QTextBlockFormat blockFormat = textCursor().blockFormat();
+    if (hasVisibleBackground(blockFormat.background()))
+        return true;
+    const QTextCharFormat format = currentCharFormat();
+    return format.fontFixedPitch() && !format.fontFamilies().toStringList().isEmpty();
+}
+
+int NoteEditor::headingLevel() const
+{
+    return textCursor().blockFormat().headingLevel();
+}
+
+int NoteEditor::listStyle() const
+{
+    if (QTextList *list = textCursor().currentList())
+        return static_cast<int>(list->format().style());
+    return 0;
+}
+
+bool NoteEditor::tryInlineMarkdownAfterTyping(const QString &marker, const std::function<void()> &apply)
+{
+    QTextCursor cursor = textCursor();
+    const QTextBlock block = cursor.block();
+    const QString text = block.text();
+    const int position = cursor.positionInBlock();
+    if (position < marker.size() * 2)
+        return false;
+    const int closeStart = position - marker.size();
+    if (text.mid(closeStart, marker.size()) != marker)
+        return false;
+    const int openStart = text.lastIndexOf(marker, closeStart - 1);
+    if (openStart < 0 || openStart + marker.size() >= closeStart)
+        return false;
+    const QString content = text.mid(openStart + marker.size(), closeStart - openStart - marker.size());
+    if (content.isEmpty())
+        return false;
+
+    QTextCursor contentCursor(block);
+    contentCursor.beginEditBlock(); // one undo step for marker removal plus formatting
+    contentCursor.setPosition(block.position() + openStart + marker.size());
+    contentCursor.setPosition(block.position() + closeStart, QTextCursor::KeepAnchor);
+    setTextCursor(contentCursor);
+    apply();
+
+    QTextCursor removeClose(block);
+    removeClose.setPosition(block.position() + closeStart);
+    removeClose.setPosition(block.position() + closeStart + marker.size(), QTextCursor::KeepAnchor);
+    removeClose.removeSelectedText();
+
+    QTextCursor removeOpen(block);
+    removeOpen.setPosition(block.position() + openStart);
+    removeOpen.setPosition(block.position() + openStart + marker.size(), QTextCursor::KeepAnchor);
+    removeOpen.removeSelectedText();
+
+    QTextCursor after(block);
+    after.setPosition(block.position() + openStart + content.size());
+    setTextCursor(after);
+    contentCursor.endEditBlock();
+    return true;
+}
+
+void NoteEditor::keyPressEvent(QKeyEvent *event)
+{
+    if (isReadOnly()) {
+        // View mode must never change the document; the base class still
+        // handles scrolling and copying.
+        QTextEdit::keyPressEvent(event);
+        return;
+    }
+
+    if (handleSlashKey(event))
+        return;
+
+    if (!inCodeBlock())
+        m_codeBlockMode = false;
+
+    if (event->key() == Qt::Key_Escape) {
+        emit editFinished();
+        event->accept();
+        return;
+    }
+
+    if (event->text() == QLatin1String("/") && !textCursor().hasSelection()
+        && m_slashStart < 0) {
+        const QTextCursor cursor = textCursor();
+        const QString before = cursor.block().text().left(cursor.positionInBlock());
+        // Only at the start of a line or after a space, so that typing a URL
+        // never opens the palette.
+        if (before.isEmpty() || before.endsWith(QLatin1Char(' '))) {
+            m_slashStart = cursor.position();
+            openSlashMenu();
+        }
+    }
+
+    if ((event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter)
+        && !textCursor().hasSelection()) {
+        const QTextBlock block = textCursor().block();
+        const QString text = block.text();
+        if (text == QStringLiteral("☐ ") || text == QStringLiteral("☑ ")) {
+            // Enter on an empty todo item ends the list instead of adding one.
+            QTextCursor cursor(block);
+            cursor.movePosition(QTextCursor::StartOfBlock);
+            cursor.movePosition(QTextCursor::EndOfBlock, QTextCursor::KeepAnchor);
+            cursor.removeSelectedText();
+            QTextBlockFormat blockFormat = cursor.blockFormat();
+            blockFormat.setLeftMargin(0);
+            cursor.setBlockFormat(blockFormat);
+            setTextCursor(cursor);
+            event->accept();
+            return;
+        }
+        if (text.isEmpty() && isQuoteBlock(block)) {
+            // Enter on an empty quote line leaves the quote.
+            applyQuoteFormat(false);
+            event->accept();
+            return;
+        }
+    }
+
+    if (event->key() == Qt::Key_Return && event->modifiers().testFlag(Qt::ControlModifier)
+        && inCodeBlock()) {
+        // Ctrl+Enter leaves the code block and starts a body paragraph below it.
+        QTextCursor cursor = textCursor();
+        cursor.movePosition(QTextCursor::EndOfBlock);
+        cursor.insertBlock();
+        setTextCursor(cursor);
+        m_codeBlockMode = false;
+        convertBlockToBody();
+        event->accept();
+        return;
+    }
+
+    if (event->key() == Qt::Key_Backspace && !textCursor().hasSelection()
+        && textCursor().positionInBlock() == 0) {
+        const QTextBlockFormat blockFormat = textCursor().blockFormat();
+        if (blockFormat.headingLevel() != 0 || isQuoteBlock(textCursor().block())
+            || hasVisibleBackground(blockFormat.background())) {
+            // Backspace at the start of a styled block turns it back into body
+            // text instead of merging it into the previous paragraph.
+            convertBlockToBody();
+            event->accept();
+            return;
+        }
+    }
+
+    if (!textCursor().hasSelection() && isTodoBlock(textCursor().block())
+        && (event->key() == Qt::Key_Tab || event->key() == Qt::Key_Backtab)) {
+        QTextBlockFormat blockFormat = textCursor().blockFormat();
+        const int delta = event->key() == Qt::Key_Tab ? 24 : -24;
+        // Cap the indent at six levels so text cannot be pushed out of view.
+        blockFormat.setLeftMargin(std::clamp<qreal>(blockFormat.leftMargin() + delta, 0.0, 6 * 24));
+        textCursor().setBlockFormat(blockFormat);
+        event->accept();
+        return;
+    }
+
+    if (event->modifiers().testFlag(Qt::ControlModifier)) {
+        switch (event->key()) {
+        case Qt::Key_B:
+            toggleBold();
+            event->accept();
+            return;
+        case Qt::Key_I:
+            toggleItalic();
+            event->accept();
+            return;
+        case Qt::Key_U:
+            toggleUnderline();
+            event->accept();
+            return;
+        case Qt::Key_K:
+            insertLink();
+            event->accept();
+            return;
+        default:
+            break;
+        }
+    }
+    if (event->modifiers().testFlag(Qt::ControlModifier) && event->modifiers().testFlag(Qt::ShiftModifier)) {
+        if (event->key() == Qt::Key_7) {
+            toggleNumberList();
+            event->accept();
+            return;
+        }
+        if (event->key() == Qt::Key_8) {
+            toggleBulletList();
+            event->accept();
+            return;
+        }
+        if (event->key() == Qt::Key_9) {
+            toggleTodo();
+            event->accept();
+            return;
+        }
+    }
+
+    if (event->key() == Qt::Key_Space && !textCursor().hasSelection()) {
+        QTextCursor cursor = textCursor();
+        const QTextBlock block = cursor.block();
+        const QString before = block.text().left(cursor.positionInBlock());
+        const QString prefix = before.trimmed();
+        const int prefixStart = before.size() - prefix.size();
+        // Leading indentation must not block the shortcut, and only the prefix
+        // itself may be removed.
+        if (!prefix.isEmpty() && before.mid(prefixStart) == prefix) {
+            enum class Kind { None, H1, H2, H3, Bullet, Number, Todo, Fence, Quote, Rule };
+            Kind kind = Kind::None;
+            if (prefix == QLatin1String("#"))
+                kind = Kind::H1;
+            else if (prefix == QLatin1String("##"))
+                kind = Kind::H2;
+            else if (prefix == QLatin1String("###"))
+                kind = Kind::H3;
+            else if (prefix == QLatin1String("-") || prefix == QLatin1String("*"))
+                kind = Kind::Bullet;
+            else if (prefix == QLatin1String("1."))
+                kind = Kind::Number;
+            else if (prefix == QLatin1String("[ ]") || prefix == QLatin1String("[]"))
+                kind = Kind::Todo;
+            else if (prefix == QLatin1String("```"))
+                kind = Kind::Fence;
+            else if (prefix == QLatin1String(">"))
+                kind = Kind::Quote;
+            else if (prefix == QLatin1String("---"))
+                kind = Kind::Rule;
+
+            if (kind != Kind::None) {
+                QTextCursor remove = cursor;
+                remove.setPosition(block.position() + prefixStart);
+                remove.setPosition(block.position() + before.size(), QTextCursor::KeepAnchor);
+                remove.removeSelectedText();
+                setTextCursor(remove);
+                switch (kind) {
+                case Kind::H1: setHeadingLevel(1); break;
+                case Kind::H2: setHeadingLevel(2); break;
+                case Kind::H3: setHeadingLevel(3); break;
+                case Kind::Bullet: toggleBulletList(); break;
+                case Kind::Number: toggleNumberList(); break;
+                case Kind::Todo: toggleTodo(); break;
+                case Kind::Fence:
+                    m_codeBlockMode = !m_codeBlockMode;
+                    applyCodeBlockFormat();
+                    break;
+                case Kind::Quote: applyQuoteFormat(true); break;
+                case Kind::Rule: insertHorizontalRule(); break;
+                case Kind::None: break;
+                }
+                return;
+            }
+        }
+    }
+
+    const bool wasTodo = isTodoBlock(textCursor().block());
+    const qreal todoMargin = textCursor().blockFormat().leftMargin();
+    const bool wasCode = inCodeBlock();
+    const bool wasQuote = inQuote();
+    QTextEdit::keyPressEvent(event);
+
+    if (event->text() == QLatin1String("*")) {
+        if (!tryInlineMarkdownAfterTyping(QStringLiteral("**"), [this] { toggleBold(); }))
+            tryInlineMarkdownAfterTyping(QStringLiteral("*"), [this] { toggleItalic(); });
+    } else if (event->text() == QLatin1String("~"))
+        tryInlineMarkdownAfterTyping(QStringLiteral("~~"), [this] { toggleStrike(); });
+    else if (event->text() == QLatin1String("`"))
+        tryInlineMarkdownAfterTyping(QStringLiteral("`"), [this] { toggleInlineCode(); });
+
+    if (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter) {
+        // Qt already starts a clean body paragraph after a heading, so only the
+        // block styles that must continue are re-applied here.
+        if (wasTodo) {
+            QTextCursor cursor = textCursor();
+            cursor.insertText(QStringLiteral("☐ "));
+            QTextBlockFormat blockFormat = cursor.blockFormat();
+            blockFormat.setLeftMargin(todoMargin);
+            cursor.setBlockFormat(blockFormat);
+            // A new item must not inherit the completed styling of the previous one.
+            QTextCharFormat fresh;
+            fresh.setFontStrikeOut(false);
+            fresh.setForeground(Theme::textPrimary());
+            cursor.movePosition(QTextCursor::StartOfBlock);
+            cursor.movePosition(QTextCursor::EndOfBlock, QTextCursor::KeepAnchor);
+            cursor.mergeCharFormat(fresh);
+        }
+        if (wasQuote) {
+            // Continue the quote on the new paragraph.
+            applyQuoteFormat(true);
+        }
+        if (wasCode && m_codeBlockMode) {
+            applyCodeBlockFormat();
+        } else {
+            // A new paragraph should not inherit a code-block-like background
+            // or highlight fill from the previous line.
+            QTextCursor cursor = textCursor();
+            QTextBlockFormat blockFormat = cursor.blockFormat();
+            blockFormat.setBackground(Qt::transparent);
+            cursor.setBlockFormat(blockFormat);
+            QTextCharFormat charFormat;
+            charFormat.setBackground(Qt::transparent);
+            cursor.mergeCharFormat(charFormat);
+        }
+    }
+
+    normalizeEmptyDocument();
+    updateSlashFilter();
+}
+
+void NoteEditor::mousePressEvent(QMouseEvent *event)
+{
+    closeSlashMenu();
+    if (event->button() == Qt::LeftButton) {
+        const QTextCursor cursor = cursorForPosition(event->pos());
+        const QTextBlock block = cursor.block();
+        if (isReadOnly()) {
+            if (isTodoBlock(block)) {
+                QTextCursor blockStart(block);
+                const QRect rect = cursorRect(blockStart);
+                if (event->pos().x() <= rect.left() + 24) {
+                    toggleTodoAtBlock(block);
+                    return;
+                }
+            }
+            if (event->modifiers().testFlag(Qt::ControlModifier) && openAnchorAt(event->pos()))
+                return;
+            emit editRequested();
+            return;
+        }
+        if (isTodoBlock(block)) {
+            QTextCursor blockStart(block);
+            const QRect rect = cursorRect(blockStart);
+            if (event->pos().x() <= rect.left() + 24) {
+                toggleTodoAtBlock(block);
+                return;
+            }
+        }
+        if (event->modifiers().testFlag(Qt::ControlModifier) && openAnchorAt(event->pos()))
+            return;
+    }
+    QTextEdit::mousePressEvent(event);
+}
+
+bool NoteEditor::openAnchorAt(const QPoint &position)
+{
+    const QString anchor = anchorAt(position);
+    if (anchor.isEmpty())
+        return false;
+    const QUrl url(anchor);
+    if (!isSafeLinkUrl(url)) {
+        qWarning() << "DNote: refusing to open link with scheme" << url.scheme();
+        return false;
+    }
+    QDesktopServices::openUrl(url);
+    return true;
+}
+
+QTextCursor NoteEditor::imageCursorAt(const QPoint &position)
+{
+    const QTextCursor hit = cursorForPosition(position);
+    // QTextCursor::charFormat() reads the character before the cursor, and
+    // cursorForPosition() may land either on the image or one past it, so
+    // probe both candidates with a one-character selection.
+    for (int delta : {0, -1}) {
+        QTextCursor candidate = hit;
+        if (delta != 0 && !candidate.movePosition(QTextCursor::Left))
+            continue;
+        QTextCursor probe = candidate;
+        if (!probe.movePosition(QTextCursor::Right, QTextCursor::KeepAnchor))
+            continue;
+        if (probe.charFormat().isImageFormat())
+            return candidate;
+    }
+    return QTextCursor();
+}
+
+void NoteEditor::contextMenuEvent(QContextMenuEvent *event)
+{
+    m_imageCursor = imageCursorAt(event->pos());
+    if (m_imageCursor.isNull()) {
+        QTextEdit::contextMenuEvent(event);
+        return;
+    }
+    QMenu menu(this);
+    menu.setStyleSheet(QStringLiteral(
+        "QMenu { background: #FFFDF7; border: 1px solid rgba(0,0,0,0.12); border-radius: 8px; padding: 5px; }"
+        "QMenu::item { padding: 6px 18px 6px 10px; border-radius: 5px; color: #2B2B2B; }"
+        "QMenu::item:selected { background: rgba(0,0,0,0.07); }"));
+    QMenu *sizeMenu = menu.addMenu(QStringLiteral("图片宽度"));
+    sizeMenu->setStyleSheet(menu.styleSheet());
+    for (int percent : {25, 50, 75, 100}) {
+        QAction *action = sizeMenu->addAction(QStringLiteral("%1%").arg(percent));
+        connect(action, &QAction::triggered, this, [this, percent] { setImageWidth(percent); });
+    }
+    menu.addSeparator();
+    QAction *replace = menu.addAction(QStringLiteral("替换图片..."));
+    connect(replace, &QAction::triggered, this, &NoteEditor::imageReplaceRequested);
+    QAction *remove = menu.addAction(QStringLiteral("删除图片"));
+    connect(remove, &QAction::triggered, this, [this] {
+        if (m_imageCursor.isNull())
+            return;
+        QTextCursor cursor = m_imageCursor;
+        if (!cursor.movePosition(QTextCursor::Right, QTextCursor::KeepAnchor))
+            return;
+        const QString removed = cursor.charFormat().toImageFormat().name();
+        cursor.removeSelectedText();
+        normalizeEmptyDocument();
+        if (!removed.isEmpty())
+            emit imageRemoved(removed);
+    });
+    menu.exec(event->globalPos());
+}
+
+void NoteEditor::insertFromMimeData(const QMimeData *source)
+{
+    if (source->hasImage()) {
+        const QImage image = qvariant_cast<QImage>(source->imageData());
+        if (!image.isNull()) {
+            emit imagePasted(image);
+            return;
+        }
+    }
+    if (source->hasUrls()) {
+        bool inserted = false;
+        for (const QUrl &url : source->urls()) {
+            if (!url.isLocalFile())
+                continue;
+            const QString path = url.toLocalFile();
+            const QString suffix = QFileInfo(path).suffix().toLower();
+            if (suffix == QLatin1String("png") || suffix == QLatin1String("jpg")
+                || suffix == QLatin1String("jpeg") || suffix == QLatin1String("webp")
+                || suffix == QLatin1String("gif")) {
+                emit imageFileRequested(path); // every dropped image, not just the first
+                inserted = true;
+            }
+        }
+        if (inserted)
+            return;
+    }
+    if (source->hasHtml()) {
+        // Rich-text paste: drop scripts, embedded objects and unsafe protocols.
+        QMimeData sanitized;
+        sanitized.setHtml(sanitizeHtml(source->html()));
+        if (source->hasText())
+            sanitized.setText(source->text());
+        QTextEdit::insertFromMimeData(&sanitized);
+        return;
+    }
+    if (source->hasText() && looksLikeMarkdown(source->text())) {
+        insertMarkdownText(source->text());
+        return;
+    }
+    QTextEdit::insertFromMimeData(source);
+}
+
+void NoteEditor::insertMarkdownText(const QString &text)
+{
+    static const QRegularExpression numberPrefix(QStringLiteral("^\\d+\\. "));
+    static const QRegularExpression headingPrefix(QStringLiteral("^(#{1,6})\\s+"));
+
+    QTextCursor cursor = textCursor();
+    cursor.beginEditBlock();
+
+    bool inFence = false;
+    bool first = true;
+    for (const QString &raw : text.split(QLatin1Char('\n'))) {
+        const QString line = raw.trimmed();
+        if (line.isEmpty() && !inFence)
+            continue; // a blank line separates blocks; it is not a paragraph
+        if (line.startsWith(QStringLiteral("```"))) {
+            inFence = !inFence;
+            continue; // the fence line itself produces no paragraph
+        }
+        if (!first)
+            cursor.insertBlock();
+        first = false;
+
+        MarkdownBlock kind = MarkdownBlock::Body;
+        QString content = raw;
+        if (inFence) {
+            kind = MarkdownBlock::Code;
+        } else if (const QRegularExpressionMatch match = headingPrefix.match(line); match.hasMatch()) {
+            // The editor models three heading levels; deeper ones use the deepest.
+            const int level = match.captured(1).size();
+            kind = level <= 1 ? MarkdownBlock::Heading1
+                              : level == 2 ? MarkdownBlock::Heading2 : MarkdownBlock::Heading3;
+            content = line.mid(match.capturedLength());
+        } else if (line.startsWith(QStringLiteral("- ")) || line.startsWith(QStringLiteral("* "))
+                   || line.startsWith(QStringLiteral("+ "))) {
+            kind = MarkdownBlock::Bullet;
+            content = line.mid(2);
+        } else if (const QRegularExpressionMatch match = numberPrefix.match(line); match.hasMatch()) {
+            kind = MarkdownBlock::Number;
+            content = line.mid(match.capturedLength());
+        } else if (line.startsWith(QStringLiteral("[ ] ")) || line.startsWith(QStringLiteral("[x] "))
+                   || line.startsWith(QStringLiteral("[X] "))) {
+            kind = MarkdownBlock::Todo;
+            content = line.mid(4);
+        } else if (line.startsWith(QStringLiteral("> "))) {
+            kind = MarkdownBlock::Quote;
+            content = line.mid(2);
+        } else if (line == QStringLiteral("---") || line == QStringLiteral("***")) {
+            kind = MarkdownBlock::Rule;
+            content.clear();
+        }
+
+        applyMarkdownBlock(cursor, kind);
+
+        QTextCharFormat base;
+        base.setFontFamilies({Theme::editorFont(m_baseFontPointSize).family()});
+        base.setFontPointSize(m_baseFontPointSize);
+        base.setForeground(Theme::textPrimary());
+        switch (kind) {
+        case MarkdownBlock::Heading1:
+            base.setFontPointSize(qRound(m_baseFontPointSize * HeadingScale1));
+            base.setFontWeight(QFont::Bold);
+            break;
+        case MarkdownBlock::Heading2:
+            base.setFontPointSize(qRound(m_baseFontPointSize * HeadingScale2));
+            base.setFontWeight(QFont::Bold);
+            break;
+        case MarkdownBlock::Heading3:
+            base.setFontPointSize(qRound(m_baseFontPointSize * HeadingScale3));
+            base.setFontWeight(QFont::Bold);
+            break;
+        case MarkdownBlock::Quote:
+            base.setForeground(Theme::textSecondary());
+            break;
+        case MarkdownBlock::Code:
+            base.setFontFamilies({QStringLiteral("Noto Sans Mono"), QStringLiteral("DejaVu Sans Mono")});
+            base.setFontPointSize(11.5);
+            base.setFontFixedPitch(true);
+            break;
+        default:
+            break;
+        }
+
+        if (kind == MarkdownBlock::Code) {
+            cursor.insertText(content, base); // code is literal, no inline marks
+        } else if (kind == MarkdownBlock::Rule) {
+            QTextCharFormat rule = base;
+            rule.setForeground(QColor(0, 0, 0, 55));
+            cursor.insertText(QStringLiteral("────────────────────────────────"), rule);
+        } else {
+            if (kind == MarkdownBlock::Todo)
+                cursor.insertText(QStringLiteral("☐ "), base);
+            insertMarkdownInline(cursor, content, base);
+        }
+    }
+
+    cursor.endEditBlock();
+    setTextCursor(cursor);
+    normalizeEmptyDocument();
+}
+
+void NoteEditor::insertMarkdownInline(QTextCursor &cursor, const QString &text,
+                                      const QTextCharFormat &base)
+{
+    static const QRegularExpression pattern(QStringLiteral(
+        "(\\*\\*(.+?)\\*\\*)"                      // 1,2 bold
+        "|(\\*(.+?)\\*)"                           // 3,4 italic
+        "|(~~(.+?)~~)"                             // 5,6 strikethrough
+        "|(`([^`\\n]+)`)"                          // 7,8 inline code
+        "|(\\[([^\\]\\n]+)\\]\\(([^)\\n]+)\\))")); // 9,10,11 link
+
+    int offset = 0;
+    auto matches = pattern.globalMatch(text);
+    while (matches.hasNext()) {
+        const QRegularExpressionMatch match = matches.next();
+        if (match.capturedStart() > offset)
+            cursor.insertText(text.mid(offset, match.capturedStart() - offset), base);
+
+        QTextCharFormat format = base;
+        if (!match.captured(2).isEmpty()) {
+            format.setFontWeight(QFont::Bold);
+            cursor.insertText(match.captured(2), format);
+        } else if (!match.captured(4).isEmpty()) {
+            format.setFontItalic(true);
+            cursor.insertText(match.captured(4), format);
+        } else if (!match.captured(6).isEmpty()) {
+            format.setFontStrikeOut(true);
+            cursor.insertText(match.captured(6), format);
+        } else if (!match.captured(8).isEmpty()) {
+            format.setFontFamilies({QStringLiteral("Noto Sans Mono"), QStringLiteral("DejaVu Sans Mono")});
+            format.setFontPointSize(11.5);
+            format.setBackground(QColor(0, 0, 0, 18));
+            cursor.insertText(match.captured(8), format);
+        } else if (!match.captured(10).isEmpty()) {
+            const QUrl url(match.captured(11));
+            if (isSafeLinkUrl(url)) {
+                format.setAnchor(true);
+                format.setAnchorHref(url.toString());
+                format.setForeground(Theme::link());
+                format.setFontUnderline(true);
+                cursor.insertText(match.captured(10), format);
+            } else {
+                cursor.insertText(match.captured(0), base); // unsafe scheme stays literal
+            }
+        }
+        offset = match.capturedEnd();
+    }
+    if (offset < text.size())
+        cursor.insertText(text.mid(offset), base);
+}
+
+bool NoteEditor::canInsertFromMimeData(const QMimeData *source) const
+{
+    return source->hasImage() || source->hasUrls() || QTextEdit::canInsertFromMimeData(source);
+}

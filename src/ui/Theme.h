@@ -1,0 +1,92 @@
+#pragma once
+
+#include "model/Note.h"
+
+#include <QColor>
+#include <QFont>
+
+/**
+ * @brief Shared visual constants and colors for DNote.
+ */
+namespace Theme {
+
+constexpr int NoteDefaultWidth = 520;   ///< Default window width.
+constexpr int NoteDefaultHeight = 620;  ///< Default window height.
+constexpr int NoteMinWidth = 440;       ///< Minimum content width.
+constexpr int NoteMinHeight = 380;      ///< Minimum content height.
+constexpr int ShadowMargin = 14;        ///< Transparent shadow border.
+constexpr int CornerRadius = 16;        ///< Card corner radius.
+constexpr int TopBarHeight = 60;        ///< Note top bar height.
+constexpr int ToolBarHeight = 50;       ///< Editor toolbar height.
+
+/**
+ * @brief Returns the note card background for a palette color.
+ */
+QColor noteBackground(NoteColor color);
+
+/**
+ * @brief Returns the slightly darker top-bar background.
+ */
+QColor noteTopBar(NoteColor color);
+
+/**
+ * @brief Returns the primary text color.
+ */
+QColor textPrimary();
+
+/**
+ * @brief Returns the secondary text color.
+ */
+QColor textSecondary();
+
+/**
+ * @brief Returns the muted/placeholder text color.
+ */
+QColor textMuted();
+
+/**
+ * @brief Returns the separator line color.
+ */
+QColor separator();
+
+/**
+ * @brief Returns the hyperlink color.
+ */
+QColor link();
+
+/**
+ * @brief Returns the window shadow color.
+ */
+QColor shadow();
+
+/**
+ * @brief Returns a highlight color matching a note palette.
+ */
+QColor highlight(NoteColor color);
+
+/**
+ * @brief Returns the highlight choices, the last one clearing the highlight.
+ */
+QList<QPair<QString, QColor>> highlightColors();
+
+/**
+ * @brief Returns the UI font at the requested point size.
+ */
+QFont uiFont(int pointSize = 11);
+
+/**
+ * @brief Returns the editor font at the requested point size.
+ */
+QFont editorFont(int pointSize = 13);
+
+/**
+ * @brief Returns a heading font for level 1-3.
+ */
+QFont titleFont(int level);
+
+/**
+ * @brief Returns the localized display name of a note color.
+ */
+QString colorName(NoteColor color);
+
+} // namespace Theme

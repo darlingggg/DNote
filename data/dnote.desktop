@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=DNote
+Name[zh_CN]=DNote 便签
+Comment=Desktop sticky notes
+Comment[zh_CN]=桌面便签
+Exec=DNote
+Icon=dnote
+Terminal=false
+Categories=Utility;
+StartupNotify=true
+StartupWMClass=DNote
+Keywords=note;sticky;memo;便签;便笺;

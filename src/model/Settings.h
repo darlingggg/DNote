@@ -1,0 +1,87 @@
+#pragma once
+
+#include <QKeySequence>
+#include <QSettings>
+#include <QString>
+
+/**
+ * @brief Application settings backed by an INI file.
+ */
+class Settings
+{
+public:
+    /**
+     * @brief Opens settings at filePath, or the default config path.
+     * @param filePath Optional custom INI path used by tests.
+     */
+    explicit Settings(const QString &filePath = QString());
+
+    /**
+     * @brief Returns the INI file currently in use.
+     */
+    QString filePath() const { return m_filePath; }
+
+    /**
+     * @brief Returns the shortcut for creating a note.
+     */
+    QKeySequence newShortcut() const;
+
+    /**
+     * @brief Returns the shortcut for showing all notes.
+     */
+    QKeySequence showAllShortcut() const;
+
+    /**
+     * @brief Returns the shortcut for hiding all notes.
+     */
+    QKeySequence hideAllShortcut() const;
+
+    /**
+     * @brief Stores the shortcut for creating a note.
+     */
+    void setNewShortcut(const QKeySequence &sequence);
+
+    /**
+     * @brief Stores the shortcut for showing all notes.
+     */
+    void setShowAllShortcut(const QKeySequence &sequence);
+
+    /**
+     * @brief Stores the shortcut for hiding all notes.
+     */
+    void setHideAllShortcut(const QKeySequence &sequence);
+
+    /**
+     * @brief Restores all shortcuts to their factory defaults.
+     */
+    void restoreShortcutDefaults();
+
+    /**
+     * @brief Returns true until the welcome note has been created.
+     */
+    bool firstRun() const;
+
+    /**
+     * @brief Marks the welcome note as created.
+     */
+    void setFirstRun(bool firstRun);
+
+    /**
+     * @brief Flushes pending settings changes.
+     */
+    void sync();
+
+private:
+    /**
+     * @brief Reads one shortcut with a fallback.
+     */
+    QKeySequence readShortcut(const QString &key, const QKeySequence &fallback) const;
+
+    /**
+     * @brief Writes one shortcut and syncs the file.
+     */
+    void writeShortcut(const QString &key, const QKeySequence &sequence);
+
+    QString m_filePath;
+    mutable QSettings m_settings;
+};

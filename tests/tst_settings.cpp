@@ -1,0 +1,58 @@
+#include <QtTest>
+
+#include "Settings.h"
+
+#include <QTemporaryDir>
+
+class TestSettings : public QObject
+{
+    Q_OBJECT
+private slots:
+    void defaultsAndPersistence()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const QString path = directory.path() + QStringLiteral("/DNote.conf");
+        Settings settings(path);
+        QCOMPARE(settings.newShortcut(), QKeySequence(QStringLiteral("Ctrl+Alt+1")));
+        QCOMPARE(settings.showAllShortcut(), QKeySequence(QStringLiteral("Ctrl+Alt+2")));
+        QCOMPARE(settings.hideAllShortcut(), QKeySequence(QStringLiteral("Ctrl+Alt+3")));
+        QCOMPARE(settings.firstRun(), true);
+
+        settings.setNewShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+N")));
+        settings.setShowAllShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+S")));
+        settings.setHideAllShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+H")));
+        settings.setFirstRun(false);
+        settings.sync();
+
+        Settings reloaded(path);
+        QCOMPARE(reloaded.newShortcut(), QKeySequence(QStringLiteral("Ctrl+Shift+N")));
+        QCOMPARE(reloaded.showAllShortcut(), QKeySequence(QStringLiteral("Ctrl+Shift+S")));
+        QCOMPARE(reloaded.hideAllShortcut(), QKeySequence(QStringLiteral("Ctrl+Shift+H")));
+        QCOMPARE(reloaded.firstRun(), false);
+
+        reloaded.restoreShortcutDefaults();
+        QCOMPARE(reloaded.newShortcut(), QKeySequence(QStringLiteral("Ctrl+Alt+1")));
+        QCOMPARE(reloaded.showAllShortcut(), QKeySequence(QStringLiteral("Ctrl+Alt+2")));
+        QCOMPARE(reloaded.hideAllShortcut(), QKeySequence(QStringLiteral("Ctrl+Alt+3")));
+    }
+
+    // Clearing a shortcut must survive a restart; only a missing key may fall
+    // back to the default.
+    void clearedShortcutStaysCleared()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const QString path = directory.path() + QStringLiteral("/DNote.conf");
+        Settings settings(path);
+        settings.setNewShortcut(QKeySequence());
+        settings.sync();
+
+        Settings reloaded(path);
+        QVERIFY(reloaded.newShortcut().isEmpty());
+        QCOMPARE(reloaded.showAllShortcut(), QKeySequence(QStringLiteral("Ctrl+Alt+2")));
+    }
+};
+
+QTEST_MAIN(TestSettings)
+#include "tst_settings.moc"

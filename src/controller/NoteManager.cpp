@@ -1,0 +1,577 @@
+#include "NoteManager.h"
+
+#include "ArchiveWindow.h"
+#include "Notification.h"
+#include "NoteStore.h"
+#include "NoteWindow.h"
+#include "PreferencesWindow.h"
+#include "ReminderScheduler.h"
+#include "Settings.h"
+#include "Theme.h"
+#include "Toast.h"
+#include "util/Paths.h"
+
+#include <QApplication>
+#include <QCursor>
+#include <QDateTime>
+#include <QDebug>
+#include <QDesktopServices>
+#include <QGuiApplication>
+#include <QImage>
+#include <QMessageBox>
+#include <QPointer>
+#include <QScreen>
+#include <QUuid>
+#include <QUrl>
+
+#include <algorithm>
+
+NoteManager::NoteManager(NoteStore *store, Settings *settings, QObject *parent)
+    : QObject(parent)
+    , m_store(store)
+    , m_settings(settings)
+{
+}
+
+void NoteManager::load()
+{
+    QString loadError;
+    m_notes = m_store->loadAll(&loadError);
+    if (!loadError.isEmpty())
+        qWarning() << "DNote: some notes could not be loaded:" << loadError;
+    if (m_notes.isEmpty()) {
+        Note note;
+        if (m_settings->firstRun()) {
+            note.contentHtml = QStringLiteral(
+                "<h1>欢迎使用 DNote 👋</h1>"
+                "<p>让重要的事，始终留在眼前。</p>"
+                "<h2>常用操作</h2>"
+                "<ul>"
+                "<li>顶栏：拖动、换色、新建、置顶、提醒、隐藏、归档</li>"
+                "<li>托盘菜单：显示/隐藏全部、归档、偏好设置、退出</li>"
+                "<li>全局快捷键：Ctrl+Alt+1 新建，Ctrl+Alt+2 显示全部，Ctrl+Alt+3 隐藏全部</li>"
+                "</ul>"
+                "<h2>编辑</h2>"
+                "<ul>"
+                "<li>直接输入，内容会自动保存</li>"
+                "<li>Ctrl+B / Ctrl+I / Ctrl+U 加粗、斜体、下划线</li>"
+                "<li>底部工具栏可切换标题、列表、待办、链接和图片</li>"
+                "</ul>"
+                "<p>完成后点顶栏 ✓ 归档，4 秒内可以撤销。</p>");
+            note.plainText = QStringLiteral(
+                "欢迎使用 DNote\n"
+                "让重要的事，始终留在眼前。\n"
+                "常用操作：顶栏拖动、换色、新建、置顶、提醒、隐藏、归档。\n"
+                "托盘菜单：显示/隐藏全部、归档、偏好设置、退出。\n"
+                "全局快捷键：Ctrl+Alt+1 新建，Ctrl+Alt+2 显示全部，Ctrl+Alt+3 隐藏全部。\n"
+                "编辑：直接输入自动保存；Ctrl+B/I/U 加粗、斜体、下划线；底部工具栏可切换标题、列表、待办、链接和图片。\n"
+                "完成后点顶栏 ✓ 归档，4 秒内可以撤销。");
+        }
+        note.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        note.color = NoteColor::Yellow;
+        note.pinned = true;
+        note.createdAt = QDateTime::currentDateTime();
+        note.updatedAt = note.createdAt;
+        note.geometry = nextGeometry();
+        m_notes.append(note);
+        saveNote(m_notes.last());
+    }
+    m_settings->setFirstRun(false);
+
+    m_toast = new Toast;
+    connect(m_toast, &Toast::undoClicked, this, [this] {
+        if (!m_lastArchivedId.isEmpty()) {
+            const QString id = m_lastArchivedId;
+            m_lastArchivedId.clear();
+            restoreNote(id);
+        }
+    });
+
+    m_reminderScheduler = new ReminderScheduler(this);
+    connect(m_reminderScheduler, &ReminderScheduler::reminderDue, this, &NoteManager::onReminderDue);
+
+    for (Note &note : m_notes) {
+        if (!note.archived && !note.hidden)
+            createWindow(note);
+    }
+    // DSticky shows one note when everything was hidden, so that starting the
+    // application never leaves the desktop without a visible entry point.
+    if (m_windows.isEmpty()) {
+        for (Note &note : m_notes) {
+            if (note.archived)
+                continue;
+            note.hidden = false;
+            saveNote(note);
+            createWindow(note);
+            break;
+        }
+    }
+    updateCounts();
+    updateReminders();
+}
+
+Note *NoteManager::findNote(const QString &id)
+{
+    for (Note &note : m_notes) {
+        if (note.id == id)
+            return &note;
+    }
+    return nullptr;
+}
+
+const Note *NoteManager::findNote(const QString &id) const
+{
+    for (const Note &note : m_notes) {
+        if (note.id == id)
+            return &note;
+    }
+    return nullptr;
+}
+
+QList<Note> NoteManager::archivedNotes() const
+{
+    QList<Note> archived;
+    for (const Note &note : m_notes) {
+        if (note.archived)
+            archived.append(note);
+    }
+    std::sort(archived.begin(), archived.end(), [](const Note &a, const Note &b) {
+        return a.updatedAt > b.updatedAt;
+    });
+    return archived;
+}
+
+int NoteManager::activeCount() const
+{
+    int count = 0;
+    for (const Note &note : m_notes) {
+        if (!note.archived)
+            ++count;
+    }
+    return count;
+}
+
+int NoteManager::archivedCount() const
+{
+    int count = 0;
+    for (const Note &note : m_notes) {
+        if (note.archived)
+            ++count;
+    }
+    return count;
+}
+
+QRect NoteManager::nextGeometry() const
+{
+    QRect available;
+    if (QScreen *screen = QGuiApplication::screenAt(QCursor::pos()))
+        available = screen->availableGeometry();
+    else if (QScreen *screen = QGuiApplication::primaryScreen())
+        available = screen->availableGeometry();
+    const QSize size(Theme::NoteDefaultWidth, Theme::NoteDefaultHeight);
+    const int offset = (m_windows.size() % 8) * 24;
+    QRect geometry(QPoint(0, 0), size);
+    geometry.moveCenter(available.center() + QPoint(offset, offset));
+    const int margin = 20;
+    const int x = std::clamp(geometry.left(), available.left() + margin,
+                             std::max(available.left() + margin,
+                                      available.right() - geometry.width() - margin));
+    const int y = std::clamp(geometry.top(), available.top() + margin,
+                             std::max(available.top() + margin,
+                                      available.bottom() - geometry.height() - margin));
+    geometry.moveTopLeft(QPoint(x, y));
+    return geometry;
+}
+
+void NoteManager::createNote(NoteColor color)
+{
+    Note note;
+    note.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    note.color = color;
+    note.pinned = true;
+    note.createdAt = QDateTime::currentDateTime();
+    note.updatedAt = note.createdAt;
+    note.geometry = nextGeometry();
+    m_notes.append(note);
+    saveNote(m_notes.last());
+    NoteWindow *window = createWindow(m_notes.last());
+    window->show();
+    window->raise();
+    window->activateWindow();
+    window->setEditing(true);
+    updateCounts();
+    updateReminders();
+}
+
+NoteWindow *NoteManager::createWindow(Note &note)
+{
+    if (NoteWindow *existing = m_windows.value(note.id)) {
+        existing->show();
+        existing->raise();
+        return existing;
+    }
+    auto *window = new NoteWindow(note);
+    const QString noteId = note.id;
+    window->setAttachmentFileSaver([this, noteId](const QString &path) {
+        QString error;
+        const QString saved = m_store->addAttachment(noteId, path, &error);
+        if (!saved.isEmpty()) {
+            if (Note *stored = findNote(noteId))
+                stored->attachments.append(saved);
+        } else {
+            qWarning() << "DNote: attachment failed:" << error;
+        }
+        return saved;
+    });
+    window->setImageSaver([this, noteId](const QImage &image) {
+        QString error;
+        const QString saved = m_store->addImageAttachment(noteId, image, &error);
+        if (!saved.isEmpty()) {
+            if (Note *stored = findNote(noteId))
+                stored->attachments.append(saved);
+        } else {
+            qWarning() << "DNote: image save failed:" << error;
+        }
+        return saved;
+    });
+    connect(window, &NoteWindow::saveRequested, this, &NoteManager::onSaveRequested);
+    connect(window, &NoteWindow::hideRequested, this, &NoteManager::onHideRequested);
+    connect(window, &NoteWindow::archiveRequested, this, &NoteManager::onArchiveRequested);
+    connect(window, &NoteWindow::deleteRequested, this, &NoteManager::onDeleteRequested);
+    connect(window, &NoteWindow::attachmentRemoved, this, [this, noteId](const QString &path) {
+        const QString local = QUrl(path).toLocalFile();
+        if (local.isEmpty())
+            return;
+        // The store refuses paths outside this note's attachment directory.
+        QString error;
+        if (!m_store->removeAttachment(noteId, local, &error))
+            qWarning() << "DNote: attachment cleanup failed:" << error;
+        if (Note *stored = findNote(noteId))
+            stored->attachments.removeAll(local);
+    });
+    connect(window, &NoteWindow::newNoteRequested, this, [this] { createNote(); });
+    connect(window, &NoteWindow::reminderChanged, this, [this](const QString &id, const QDateTime &dateTime) {
+        if (Note *stored = findNote(id)) {
+            stored->reminderAt = dateTime;
+            saveNote(*stored);
+            updateReminders();
+        }
+    });
+    m_windows.insert(note.id, window);
+    window->show();
+    return window;
+}
+
+void NoteManager::onSaveRequested(const Note &note)
+{
+    Note *stored = findNote(note.id);
+    if (!stored)
+        return;
+    stored->color = note.color;
+    stored->pinned = note.pinned;
+    // NoteManager owns the hidden/archived lifecycle state. A window may hold a
+    // stale copy after "show all" or a reminder reopens it, so never write the
+    // window's hidden flag back into the stored note here.
+    stored->geometry = note.geometry;
+    stored->reminderAt = note.reminderAt;
+    stored->contentHtml = note.contentHtml;
+    stored->plainText = note.plainText;
+    stored->opacity = note.opacity;
+    stored->fontPointSize = note.fontPointSize;
+    stored->updatedAt = QDateTime::currentDateTime();
+    QString error;
+    const bool saved = m_store->save(*stored, &error);
+    if (!saved)
+        qWarning() << "DNote: save failed:" << error;
+    if (NoteWindow *window = m_windows.value(note.id))
+        window->setSaveState(saved ? QStringLiteral("已保存") : QStringLiteral("保存失败"));
+    updateCounts();
+    updateReminders();
+}
+
+void NoteManager::onHideRequested(const QString &id)
+{
+    if (Note *note = findNote(id)) {
+        note->hidden = true;
+        saveNote(*note);
+        updateCounts();
+    }
+}
+
+void NoteManager::onArchiveRequested(const QString &id)
+{
+    archiveNote(id);
+}
+
+void NoteManager::archiveNote(const QString &id)
+{
+    Note *note = findNote(id);
+    if (!note)
+        return;
+    if (NoteWindow *window = m_windows.value(id))
+        window->flushSave();
+    closeWindow(id);
+    // Re-find: the window flush above may have rewritten the stored note.
+    note = findNote(id);
+    if (!note)
+        return;
+    note->archived = true;
+    note->hidden = false;
+    // Archiving completes the note, so a pending reminder must not fire later
+    // when the note is restored.
+    note->reminderAt = QDateTime();
+    saveNote(*note);
+    m_lastArchivedId = id;
+    updateCounts();
+    updateReminders();
+    if (m_archiveWindow && m_archiveWindow->isVisible())
+        m_archiveWindow->setNotes(archivedNotes());
+    if (m_toast)
+        m_toast->showMessage(QStringLiteral("便签已归档"));
+}
+
+void NoteManager::restoreNote(const QString &id)
+{
+    Note *note = findNote(id);
+    if (!note)
+        return;
+    note->archived = false;
+    note->hidden = false;
+    saveNote(*note);
+    createWindow(*note)->show();
+    updateCounts();
+    updateReminders();
+    if (m_archiveWindow && m_archiveWindow->isVisible())
+        m_archiveWindow->setNotes(archivedNotes());
+}
+
+void NoteManager::onDeleteRequested(const QString &id)
+{
+    confirmDelete(id, m_windows.value(id));
+}
+
+bool NoteManager::deleteNotePermanently(const QString &id)
+{
+    Note *note = findNote(id);
+    if (!note)
+        return false;
+    const Note snapshot = *note;
+    QString error;
+    if (!m_store->remove(snapshot, &error)) {
+        qWarning() << "DNote: delete failed:" << error;
+        return false;
+    }
+    closeWindow(id, false);
+    for (int i = 0; i < m_notes.size(); ++i) {
+        if (m_notes.at(i).id == id) {
+            m_notes.removeAt(i);
+            break;
+        }
+    }
+    updateCounts();
+    updateReminders();
+    if (m_archiveWindow && m_archiveWindow->isVisible())
+        m_archiveWindow->setNotes(archivedNotes());
+    return true;
+}
+
+void NoteManager::confirmDelete(const QString &id, QWidget *parent)
+{
+    const Note *note = findNote(id);
+    if (!note)
+        return;
+    QPointer<QWidget> parentGuard(parent);
+    const auto result = QMessageBox::question(parentGuard ? parentGuard.data() : nullptr,
+                                              QStringLiteral("删除便签"),
+                                              QStringLiteral("删除后无法恢复，确定删除这张便签吗？"),
+                                              QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
+    if (result != QMessageBox::Yes)
+        return;
+
+    if (!deleteNotePermanently(id)) {
+        QMessageBox::warning(parentGuard ? parentGuard.data() : nullptr,
+                             QStringLiteral("删除失败"),
+                             QStringLiteral("便签文件无法删除，请检查磁盘权限或空间。"));
+    }
+}
+
+void NoteManager::closeWindow(const QString &id, bool allowClose)
+{
+    NoteWindow *window = m_windows.take(id);
+    if (!window)
+        return;
+    window->setAllowClose(allowClose);
+    if (allowClose)
+        window->flushSave();
+    window->hide();
+    window->deleteLater();
+}
+
+void NoteManager::showAll()
+{
+    for (Note &note : m_notes) {
+        if (note.archived)
+            continue;
+        const bool wasHidden = note.hidden;
+        note.hidden = false;
+        if (wasHidden)
+            saveNote(note);
+        createWindow(note)->show();
+    }
+    updateCounts();
+}
+
+void NoteManager::hideAll()
+{
+    for (Note &note : m_notes) {
+        if (note.archived)
+            continue;
+        if (!note.hidden) {
+            note.hidden = true;
+            saveNote(note);
+        }
+        if (NoteWindow *window = m_windows.value(note.id))
+            window->hide();
+    }
+    updateCounts();
+}
+
+void NoteManager::toggleNotes()
+{
+    bool anyVisible = false;
+    for (NoteWindow *window : m_windows) {
+        if (window->isVisible()) {
+            anyVisible = true;
+            break;
+        }
+    }
+    if (anyVisible)
+        hideAll();
+    else
+        showAll();
+}
+
+void NoteManager::showArchive()
+{
+    if (!m_archiveWindow) {
+        m_archiveWindow = new ArchiveWindow;
+        connect(m_archiveWindow, &ArchiveWindow::restoreRequested, this, [this](const QString &id) {
+            restoreNote(id);
+        });
+        connect(m_archiveWindow, &ArchiveWindow::deleteRequested, this, [this](const QString &id) {
+            confirmDelete(id, m_archiveWindow);
+        });
+    }
+    m_archiveWindow->setNotes(archivedNotes());
+    m_archiveWindow->show();
+    m_archiveWindow->raise();
+    m_archiveWindow->activateWindow();
+}
+
+void NoteManager::showPreferences()
+{
+    if (!m_preferencesWindow) {
+        m_preferencesWindow = new PreferencesWindow;
+        m_preferencesWindow->setShortcuts(m_settings->newShortcut(),
+                                          m_settings->showAllShortcut(),
+                                          m_settings->hideAllShortcut());
+        connect(m_preferencesWindow, &PreferencesWindow::shortcutsChanged, this,
+                [this](const QKeySequence &newShortcut, const QKeySequence &showAll, const QKeySequence &hideAll) {
+                    m_settings->setNewShortcut(newShortcut);
+                    m_settings->setShowAllShortcut(showAll);
+                    m_settings->setHideAllShortcut(hideAll);
+                    emit shortcutsChanged(newShortcut, showAll, hideAll);
+                });
+        connect(m_preferencesWindow, &PreferencesWindow::restoreDefaultsRequested, this, [this] {
+            m_settings->restoreShortcutDefaults();
+            const QKeySequence newShortcut(QStringLiteral("Ctrl+Alt+1"));
+            const QKeySequence showAll(QStringLiteral("Ctrl+Alt+2"));
+            const QKeySequence hideAll(QStringLiteral("Ctrl+Alt+3"));
+            emit shortcutsChanged(newShortcut, showAll, hideAll);
+        });
+        connect(m_preferencesWindow, &PreferencesWindow::openDataDirRequested, this, [] {
+            QDesktopServices::openUrl(QUrl::fromLocalFile(Paths::dataRoot()));
+        });
+        connect(m_preferencesWindow, &PreferencesWindow::visibilityChanged, this,
+                &NoteManager::preferencesVisibilityChanged);
+    }
+    m_preferencesWindow->setShortcuts(m_settings->newShortcut(),
+                                      m_settings->showAllShortcut(),
+                                      m_settings->hideAllShortcut());
+    m_preferencesWindow->setDataCounts(activeCount(), archivedCount());
+    m_preferencesWindow->show();
+    m_preferencesWindow->raise();
+    m_preferencesWindow->activateWindow();
+}
+
+void NoteManager::saveNote(Note &note)
+{
+    QString error;
+    if (!m_store->save(note, &error))
+        qWarning() << "DNote: save failed:" << error;
+}
+
+void NoteManager::updateCounts()
+{
+    const int active = activeCount();
+    const int archived = archivedCount();
+    if (m_preferencesWindow)
+        m_preferencesWindow->setDataCounts(active, archived);
+    emit dataCountsChanged(active, archived);
+}
+
+void NoteManager::updateReminders()
+{
+    if (m_reminderScheduler)
+        m_reminderScheduler->setNotes(m_notes);
+}
+
+void NoteManager::onReminderDue(const QString &id)
+{
+    Note *note = findNote(id);
+    if (!note || note->archived)
+        return;
+    note->hidden = false;
+    note->reminderAt = QDateTime();
+    NoteWindow *window = createWindow(*note);
+    window->setReminder(QDateTime());
+    window->show();
+    window->raise();
+    window->activateWindow();
+    saveNote(*note);
+    updateCounts();
+    updateReminders();
+    Notification::send(QStringLiteral("DNote 提醒"), note->displayTitle());
+}
+
+void NoteManager::quit()
+{
+    if (m_quitting)
+        return;
+    m_quitting = true;
+    for (NoteWindow *window : m_windows) {
+        window->setAllowClose(true);
+        window->flushSave();
+        window->close();
+    }
+    m_windows.clear();
+    qApp->quit();
+}
+
+void NoteManager::handleCommand(const QString &command)
+{
+    if (command == QLatin1String("new"))
+        createNote();
+    else if (command == QLatin1String("show-all"))
+        showAll();
+    else if (command == QLatin1String("hide-all"))
+        hideAll();
+    else if (command == QLatin1String("toggle"))
+        toggleNotes();
+    else if (command == QLatin1String("archive"))
+        showArchive();
+    else if (command == QLatin1String("preferences"))
+        showPreferences();
+    else if (command == QLatin1String("quit"))
+        quit();
+}

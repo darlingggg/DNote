@@ -1,0 +1,126 @@
+#pragma once
+
+#include "model/Note.h"
+
+#include <QWidget>
+
+class ColorDot;
+class IconButton;
+
+/**
+ * @brief Top bar with drag handle, color dots and note actions.
+ */
+class NoteTopBar : public QWidget
+{
+    Q_OBJECT
+public:
+    /**
+     * @brief Builds the top bar controls.
+     */
+    explicit NoteTopBar(QWidget *parent = nullptr);
+
+    /**
+     * @brief Selects the active color dot.
+     */
+    void setNoteColor(NoteColor color);
+
+    /**
+     * @brief Updates the pin button state and tooltip.
+     */
+    void setPinned(bool pinned);
+
+    /**
+     * @brief Updates the reminder button state.
+     */
+    void setReminderActive(bool active);
+
+    /**
+     * @brief Sets the background opacity used by the top bar.
+     */
+    void setNoteOpacity(qreal opacity);
+
+signals:
+    /**
+     * @brief Emitted when a color dot is clicked.
+     */
+    void colorSelected(NoteColor color);
+
+    /**
+     * @brief Emitted when the new-note button is clicked.
+     */
+    void newNoteRequested();
+
+    /**
+     * @brief Emitted when the pin button is toggled.
+     */
+    void pinToggled(bool pinned);
+
+    /**
+     * @brief Emitted when the reminder button is clicked.
+     */
+    void reminderRequested();
+
+    /**
+     * @brief Emitted when the hide button is clicked.
+     */
+    void hideRequested();
+
+    /**
+     * @brief Emitted when the archive button is clicked.
+     */
+    void archiveRequested();
+
+    /**
+     * @brief Emitted when the delete button is clicked.
+     */
+    void deleteRequested();
+
+    /**
+     * @brief Emitted when the appearance button is clicked.
+     */
+    void appearanceRequested();
+
+    /**
+     * @brief Begins a window drag at a global position.
+     */
+    void dragStarted(const QPoint &globalPosition);
+
+    /**
+     * @brief Continues a window drag at a global position.
+     */
+    void dragMoved(const QPoint &globalPosition);
+
+    /**
+     * @brief Ends a window drag.
+     */
+    void dragFinished();
+
+protected:
+    /**
+     * @brief Paints the rounded top-bar background and separator.
+     */
+    void paintEvent(QPaintEvent *event) override;
+
+    /**
+     * @brief Starts window dragging.
+     */
+    void mousePressEvent(QMouseEvent *event) override;
+
+    /**
+     * @brief Continues window dragging.
+     */
+    void mouseMoveEvent(QMouseEvent *event) override;
+
+    /**
+     * @brief Ends window dragging.
+     */
+    void mouseReleaseEvent(QMouseEvent *event) override;
+
+private:
+    NoteColor m_color = NoteColor::Yellow;
+    qreal m_opacity = 1.0;
+    bool m_dragging = false;
+    QList<ColorDot *> m_dots;
+    IconButton *m_pin = nullptr;
+    IconButton *m_bell = nullptr;
+};
