@@ -4,7 +4,7 @@ import { emitTo, listen } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow'
 import { EditorContent, useEditor } from '@tiptap/react'
-import { Bell, CircleCheck, EyeOff, Grip, Palette, Pin, PinOff, Plus, SlidersHorizontal, Trash2 } from 'lucide-react'
+import { Bell, CircleCheck, Ellipsis, EyeOff, Grip, Palette, Pin, PinOff, Plus, SlidersHorizontal, Trash2 } from 'lucide-react'
 import { appAction, colors, customColorStyle, errorText, formatDate, hasNoteContent, noteAction } from './api'
 import type { Change, Note } from './api'
 import { extensions, followLink, linkHref, selectedImage, stripPastedMarkup } from './editor'
@@ -12,7 +12,7 @@ import { pasteMarkdown } from './markdown'
 import { FormatBar } from './format'
 import { FontPicker, noteFontStack } from './fonts'
 import { Reminder } from './reminder'
-import { Confirm, ResizeHandles, ToolButton } from './ui'
+import { Confirm, NoteActions, ResizeHandles, ToolButton } from './ui'
 import { animateSurface, MotionLayer } from './motion'
 
 type LinkForm = { href: string; text: string; from: number; to: number }
@@ -298,25 +298,23 @@ export function StickyNote({ initial }: { initial: Note }) {
         }
       }}><Grip /></div>
       <div className="top-tools" onMouseDown={event => event.preventDefault()}>
-        <div className="colors">{Object.entries(colors).map(([key, label]) =>
-          <button key={key} type="button" className="swatch" data-color={key} data-selected={!note.customColor && note.color === key}
-            data-tip={label} aria-label={`便签颜色 · ${label}`} onClick={() => void change({ kind: 'color', value: key as Note['color'] })} />
-        )}</div>
-        <ToolButton label="换色与透明度" data-top="palette" onClick={openAppearance}><Palette /></ToolButton>
         <ToolButton label="新建便签" onClick={() => void perform('new')}><Plus /></ToolButton>
         <ToolButton label={note.pinned ? '取消置顶' : '置顶便签'} active={note.pinned}
           onClick={() => void change({ kind: 'pinned', value: !note.pinned })}>{note.pinned ? <Pin /> : <PinOff />}</ToolButton>
-        <ToolButton label="设置提醒" active={!!note.reminderAt} onClick={() => toggle('reminder')}><Bell /></ToolButton>
-        <ToolButton label="暂时收起" onClick={() => void perform('hide')}><EyeOff /></ToolButton>
-        <i className="divider" />
         <ToolButton label="完成并归档" onClick={() => void perform('archive')}><CircleCheck /></ToolButton>
-        <ToolButton label="永久删除" data-top="trash" onClick={() => {
+        <ToolButton label="更多便签操作" aria-haspopup="dialog" aria-expanded={menu === 'actions'} onClick={() => toggle('actions')}><Ellipsis /></ToolButton>
+      </div>
+    </header>
+    {menu === 'actions' && <NoteActions close={() => setMenu(null)}>
+      <button onClick={openAppearance}><Palette />换色与透明度</button>
+      <button onClick={() => setMenu('reminder')}><Bell />{note.reminderAt ? '编辑提醒' : '设置提醒'}</button>
+      <button onClick={() => void perform('hide')}><EyeOff />暂时收起</button>
+      <button className="sheet-delete" onClick={() => {
           setMenu(null)
           if (hasNoteContent(editor?.getJSON() ?? note.doc)) setConfirm(true)
           else void perform('delete')
-        }}><Trash2 /></ToolButton>
-      </div>
-    </header>
+      }}><Trash2 />永久删除</button>
+    </NoteActions>}
     {editor && <FormatBar editor={editor} menu={menu} toggle={toggle} close={() => setMenu(null)}
       overlaysEnabled={focused && !link && !confirm && !error}
       editLink={showLinkForm} selectImage={selectImage} status={status}

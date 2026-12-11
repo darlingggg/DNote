@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { autoUpdate, computePosition, flip, offset, shift } from '@floating-ui/dom'
 import type { ButtonHTMLAttributes, ReactNode } from 'react'
 import { getCurrentWindow } from '@tauri-apps/api/window'
-import { Trash2, X } from 'lucide-react'
+import { ChevronLeft, Trash2, X } from 'lucide-react'
 import { animateSurface } from './motion'
 
 export function ToolButton({ label, active, children, ...props }: ButtonHTMLAttributes<HTMLButtonElement> & {
@@ -69,6 +69,25 @@ export function ResizeHandles() {
   )}</>
 }
 
+export function NoteActions({ children, close }: { children: ReactNode; close: () => void }) {
+  const sheet = useRef<HTMLDialogElement>(null)
+  useLayoutEffect(() => {
+    const dialog = sheet.current!
+    dialog.showModal()
+    return () => dialog.close()
+  }, [])
+  return <dialog ref={sheet} className="note-sheet" aria-label="便签操作"
+    onCancel={event => { event.preventDefault(); close() }}
+    onPointerDown={event => {
+      if (event.target !== event.currentTarget) return
+      const rect = event.currentTarget.getBoundingClientRect()
+      if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) close()
+    }}>
+    <div className="sheet-rows">{children}</div>
+    <button className="sheet-cancel" onClick={close}>取消</button>
+  </dialog>
+}
+
 export function Confirm({ title, children, confirm, cancel }: {
   title: string
   children: ReactNode
@@ -95,7 +114,7 @@ export function Confirm({ title, children, confirm, cancel }: {
   </div>
 }
 
-export function Panel({ title, children }: { title: string; children: ReactNode }) {
+export function Panel({ title, children, back }: { title: string; children: ReactNode; back?: () => void }) {
   const panel = useRef<HTMLElement>(null)
   const closing = useRef(false)
   async function close() {
@@ -113,7 +132,8 @@ export function Panel({ title, children }: { title: string; children: ReactNode 
   return <main ref={panel} className="system-panel" onKeyDown={event => {
     if (event.key === 'Escape' && !event.defaultPrevented && !panel.current?.querySelector('[aria-modal=true]')) {
       event.preventDefault()
-      void close().catch(console.error)
+      if (back) back()
+      else void close().catch(console.error)
     }
   }}>
     <header className="system-title" onPointerDown={event => {
@@ -121,6 +141,7 @@ export function Panel({ title, children }: { title: string; children: ReactNode 
         void getCurrentWindow().startDragging().catch(console.error)
       }
     }}>
+      {back && <button type="button" autoFocus className="nav-back" onClick={back} aria-label="返回偏好设置"><ChevronLeft />返回</button>}
       <strong>{title}</strong>
       <ToolButton label="关闭窗口" onClick={() => void close().catch(console.error)}><X /></ToolButton>
     </header>

@@ -101,7 +101,10 @@
 .tray-counts small, .tray-recent h3 { color: #c0c1c5; font-size: 11px; font-weight: 500; }
 .tray-counts strong { display: block; margin-top: 3px; font-size: 19px; font-variant-numeric: tabular-nums; }
 .tray-recent { margin: 7px 0; padding: 7px; }
-.tray-recent h3 { margin: 0 0 3px 5px; }
+.tray-disclosure { display: flex; align-items: center; justify-content: space-between; width: 100%; padding: 3px 6px; border: 0; border-radius: 6px; color: #d6d7dc; font-size: 12px; background: transparent; }
+.tray-disclosure svg { transition: transform 150ms var(--ease-out); }
+.tray-disclosure[aria-expanded="false"] svg { transform: rotate(-90deg); }
+.tray-disclosure:focus-visible { outline: 2px solid #8ec8ff; outline-offset: -2px; }
 .tray-recent i { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--paper); }
 .tray-recent span { overflow: hidden; text-overflow: ellipsis; }
 .tray-recent small { margin-left: 5px; color: var(--tray-muted); }

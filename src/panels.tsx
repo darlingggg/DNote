@@ -4,7 +4,7 @@ import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { FontPicker } from './fonts'
-import { Archive, FolderOpen, Keyboard, RotateCcw, Settings2, Trash2, X } from 'lucide-react'
+import { Archive, ChevronRight, FolderOpen, Keyboard, RotateCcw, Settings2, Trash2, X } from 'lucide-react'
 import { appAction, customColorStyle, errorText, formatDate, hasNoteContent, noteAction } from './api'
 import type { Note, Overview, Preferences } from './api'
 import { Confirm, Panel, ToolButton } from './ui'
@@ -61,6 +61,11 @@ export function ArchivePanel() {
 }
 
 const shortcutLabels = ['新建便签', '显示所有便签', '隐藏所有便签']
+const settingsPages = [
+  { id: 'general', label: '通用', Icon: Settings2 },
+  { id: 'shortcuts', label: '快捷键', Icon: Keyboard },
+  { id: 'data', label: '数据', Icon: FolderOpen },
+]
 const defaultShortcuts: Preferences['shortcuts'] = ['Alt+1', 'Alt+2', 'Alt+3']
 
 function captureShortcut(event: KeyboardEvent<HTMLButtonElement>) {
@@ -75,7 +80,9 @@ function captureShortcut(event: KeyboardEvent<HTMLButtonElement>) {
 
 export function SettingsPanel() {
   const { data, setData, error, setError } = useOverview()
-  const [tab, setTab] = useState('shortcuts')
+  const [tab, setTab] = useState('')
+  const previousPage = useRef('')
+  const page = settingsPages.find(item => item.id === tab)
   const [recording, setRecording] = useState<number>()
   const [modifiers, setModifiers] = useState<string[]>(['Ctrl'])
   const [saving, setSaving] = useState(false)
@@ -106,14 +113,19 @@ export function SettingsPanel() {
     shortcuts[index] = key
     void save({ ...data.preferences, shortcuts }, [index])
   }
-  return <Panel title="偏好设置">
-    <nav className="tabs" aria-label="偏好设置">
-      {[{ id: 'shortcuts', label: '快捷键', Icon: Keyboard }, { id: 'general', label: '通用', Icon: Settings2 }, { id: 'data', label: '数据', Icon: FolderOpen }]
-        .map(({ id, label, Icon }) =>
-          <button key={id} data-current={tab === id} onClick={() => { setTab(id); setFontPicker(false); setRecording(undefined); setError('') }}>
-            <Icon />{label}</button>)}
-    </nav>
-    {data && <div key={tab} className="panel-body settings-body surface-content">
+  function back() {
+    previousPage.current = tab
+    setTab('')
+    setFontPicker(false)
+    setRecording(undefined)
+  }
+  return <Panel title={page?.label ?? '偏好设置'} back={page ? back : undefined}>
+    {!page && <div className="panel-body settings-body"><nav className="settings-index" aria-label="偏好设置">
+      {settingsPages.map(({ id, label, Icon }) =>
+        <button key={id} autoFocus={previousPage.current === id} onClick={() => { setTab(id); setError('') }}>
+          <span className={'settings-icon ' + id}><Icon /></span>{label}<ChevronRight /></button>)}
+    </nav></div>}
+    {data && page && <div key={tab} className="panel-body settings-body settings-detail">
       {tab === 'shortcuts' && <>
         <div className="settings-group">{shortcutLabels.map((label, index) =>
           <div key={label} className="setting-row">
@@ -127,7 +139,7 @@ export function SettingsPanel() {
               onKeyDown={event => {
                 if (recording !== index || event.repeat || event.key === 'Tab') return
                 event.preventDefault()
-                if (event.key === 'Escape') { setRecording(undefined); return }
+                if (event.key === 'Escape') { event.stopPropagation(); setRecording(undefined); return }
                 const key = captureShortcut(event)
                 if (key) setShortcut(index, key)
                 else if (modifiers.length && /^(Key[A-Z]|Digit[0-9]|F(?:[1-9]|1[0-9]|2[0-4]))$/.test(event.code)) {
@@ -159,10 +171,10 @@ export function SettingsPanel() {
           }} />}
         </div>
         <label className="setting-row"><span>拖到屏幕边缘时收纳便签</span>
-          <input type="checkbox" disabled={saving} checked={data.preferences.dockAtEdges}
+          <input type="checkbox" role="switch" disabled={saving} checked={data.preferences.dockAtEdges}
             onChange={event => void save({ ...data.preferences, dockAtEdges: event.target.checked })} /></label>
         <label className="setting-row"><span>便签跟随当前虚拟桌面</span>
-          <input type="checkbox" disabled={saving} checked={data.preferences.followDesktop}
+          <input type="checkbox" role="switch" disabled={saving} checked={data.preferences.followDesktop}
             onChange={event => void save({ ...data.preferences, followDesktop: event.target.checked })} /></label>
       </div>}
       {tab === 'data' && <>
@@ -185,7 +197,7 @@ export function SettingsPanel() {
       </>}
       {error && <p className="error" role="alert">{error}</p>}
     </div>}
-    {!data && error && <p className="panel-body error">{error}</p>}
+    {(!data || !page) && error && <p className="panel-body error">{error}</p>}
   </Panel>
 }
 
