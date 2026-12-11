@@ -15,6 +15,7 @@ const TAB_THICKNESS: f64 = 23.0;
 
 #[derive(Default)]
 pub struct Desktop {
+    taskbar_window: Mutex<Option<String>>,
     dragging: Mutex<Option<String>>,
     docks: Mutex<BTreeMap<String, DockGroup>>,
     presenting: Mutex<BTreeMap<String, (Edge, Option<Bounds>)>>,
@@ -175,7 +176,7 @@ pub fn show(app: &AppHandle, note: &Note, focus: bool) -> Result<()> {
     .shadow(false)
     .visible(false)
     .focused(false)
-    .skip_taskbar(false)
+    .skip_taskbar(true)
     .always_on_top(note.pinned)
     .maximizable(false)
     .drag_and_drop(false)
@@ -216,6 +217,7 @@ pub fn show_panel(app: &AppHandle, label: &str) -> Result<()> {
         .title(title)
         .inner_size(width, height)
         .min_inner_size(310.0, 220.0)
+        .skip_taskbar(true)
         .decorations(false)
         .transparent(true)
         .shadow(false)
@@ -858,17 +860,54 @@ fn finish_drag(window: &WebviewWindow, id: &str, cursor: PhysicalPosition<i32>) 
     emit_note(window, &note)
 }
 
+fn sync_taskbar(app: &AppHandle, recent: Option<String>) {
+    let next = recent
+        .and_then(|id| window_for(app, &id))
+        .filter(|win| win.is_visible().unwrap_or(false))
+        .or_else(|| {
+            ["settings", "archive", "about"]
+                .iter()
+                .filter_map(|label| app.get_webview_window(label))
+                .find(|win| win.is_visible().unwrap_or(false))
+        });
+    let desktop = app.state::<Desktop>();
+    let mut owner = desktop.taskbar_window.lock().unwrap();
+    if owner.as_deref() == next.as_ref().map(|win| win.label()) {
+        return;
+    }
+    if let Some(old) = owner
+        .as_ref()
+        .and_then(|label| app.get_webview_window(label))
+    {
+        if old.set_skip_taskbar(true).is_err() {
+            return;
+        }
+    }
+    *owner = next.and_then(|win| {
+        win.set_skip_taskbar(false)
+            .ok()
+            .map(|_| win.label().to_owned())
+    });
+}
+
 pub fn sample_windows(app: &AppHandle) {
     let store = app.state::<Store>();
-    let (notes, follow) = store.read(|data| {
+    let (notes, follow, recent) = store.read(|data| {
         let notes = data
             .notes
             .iter()
             .filter(|note| !note.hidden && note.archived_at.is_none())
             .map(|note| (note.id.clone(), note.bounds, note.edge))
             .collect::<Vec<_>>();
-        (notes, data.preferences.follow_desktop)
+        let recent = data
+            .notes
+            .iter()
+            .filter(|n| !n.hidden && n.archived_at.is_none() && n.edge.is_none())
+            .max_by_key(|n| n.last_used)
+            .map(|n| n.id.clone());
+        (notes, data.preferences.follow_desktop, recent)
     });
+    sync_taskbar(app, recent);
     let desktop = app.state::<Desktop>();
     let dragging = desktop.dragging.lock().unwrap().clone();
     let mut updates = Vec::new();

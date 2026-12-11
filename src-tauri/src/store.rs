@@ -2,7 +2,7 @@ use std::{
     fs,
     io::Write,
     path::{Path, PathBuf},
-    sync::Mutex,
+    sync::{Mutex, RwLock},
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -52,6 +52,7 @@ pub enum Edge {
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Note {
+    pub last_used: u64,
     pub id: String,
     pub color: Color,
     pub custom_color: Option<String>,
@@ -71,6 +72,7 @@ pub struct Note {
 impl Default for Note {
     fn default() -> Self {
         Self {
+            last_used: 0,
             id: Uuid::new_v4().to_string(),
             color: Color::Yellow,
             custom_color: None,
@@ -96,6 +98,7 @@ pub fn default_shortcuts() -> [String; 3] {
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Preferences {
+    pub font_family: Option<String>,
     pub shortcuts: [String; 3],
     pub dock_at_edges: bool,
     pub follow_desktop: bool,
@@ -104,6 +107,7 @@ pub struct Preferences {
 impl Default for Preferences {
     fn default() -> Self {
         Self {
+            font_family: None,
             shortcuts: default_shortcuts(),
             dock_at_edges: true,
             follow_desktop: true,
@@ -135,20 +139,32 @@ impl Data {
 }
 
 pub struct Store {
-    pub root: PathBuf,
+    locator: PathBuf,
+    pub root: RwLock<PathBuf>,
     pub data: Mutex<Data>,
 }
 
 impl Store {
     pub fn open(root: PathBuf) -> Result<Self> {
         fs::create_dir_all(&root).map_err(err)?;
+        let locator = root.join("storage-location.json");
+        let redirected = match fs::read(&locator) {
+            Ok(bytes) => Some(serde_json::from_slice::<PathBuf>(&bytes).map_err(err)?),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => return Err(err(e)),
+        };
+        let custom = redirected.is_some();
+        let root = redirected.unwrap_or(root);
         let data = match fs::read(root.join("notes.json")) {
             Ok(bytes) => serde_json::from_slice(&bytes).map_err(err)?,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Data::default(),
-            Err(error) => return Err(err(error)),
+            Err(error) if !custom && error.kind() == std::io::ErrorKind::NotFound => {
+                Data::default()
+            }
+            Err(error) => return Err(format!("无法读取便签目录 {}：{error}", root.display())),
         };
         Ok(Self {
-            root,
+            locator,
+            root: RwLock::new(root),
             data: Mutex::new(data),
         })
     }
@@ -162,11 +178,133 @@ impl Store {
         let mut changed = data.clone();
         let result = edit(&mut changed)?;
         atomic_write(
-            &self.root.join("notes.json"),
+            &self.root.read().unwrap().join("notes.json"),
             &serde_json::to_vec(&changed).map_err(err)?,
         )?;
         *data = changed;
         Ok(result)
+    }
+
+    pub fn relocate(&self, folder: &Path) -> Result<PathBuf> {
+        let data = self.data.lock().unwrap();
+        let mut root = self.root.write().unwrap();
+        let target = folder.join("DNote 便签");
+        if target == *root {
+            return Ok(target);
+        }
+        let source = root.canonicalize().map_err(err)?;
+        if folder.canonicalize().map_err(err)?.starts_with(&source) {
+            return Err("请选择当前数据目录以外的文件夹".into());
+        }
+        if target.try_exists().map_err(err)? {
+            return Err("所选位置已有「DNote 便签」文件夹，请选择其他位置以保留原有文件。".into());
+        }
+        let staging = tempfile::Builder::new()
+            .prefix(".dsticky-")
+            .tempdir_in(folder)
+            .map_err(err)?;
+        atomic_write(
+            &staging.path().join("notes.json"),
+            &serde_json::to_vec(&*data).map_err(err)?,
+        )?;
+        let attachments = root.join("attachments");
+        if attachments.try_exists().map_err(err)? {
+            copy_attachments(&attachments, &staging.path().join("attachments"))?;
+        }
+        fs::rename(staging.path(), &target).map_err(err)?;
+        if let Err(e) = atomic_write(&self.locator, &serde_json::to_vec(&target).map_err(err)?) {
+            let _ = fs::rename(&target, staging.path());
+            return Err(e);
+        }
+        let previous = std::mem::replace(&mut *root, target.clone());
+        for result in [
+            fs::remove_file(previous.join("notes.json")),
+            fs::remove_dir_all(attachments),
+        ] {
+            if let Err(e) = result {
+                if e.kind() != std::io::ErrorKind::NotFound {
+                    return Err(format!(
+                        "已切换到 {}，旧目录有文件未能清理：{e}",
+                        target.display()
+                    ));
+                }
+            }
+        }
+        Ok(target)
+    }
+}
+
+fn copy_attachments(source: &Path, destination: &Path) -> Result<()> {
+    use std::os::windows::fs::MetadataExt;
+    let metadata = fs::symlink_metadata(source).map_err(err)?;
+    if metadata.file_attributes() & 0x400 != 0 {
+        return Err(format!("附件目录包含重解析点：{}", source.display()));
+    }
+    if metadata.is_dir() {
+        fs::create_dir(destination).map_err(err)?;
+        for entry in fs::read_dir(source).map_err(err)? {
+            let entry = entry.map_err(err)?;
+            copy_attachments(&entry.path(), &destination.join(entry.file_name()))?;
+        }
+    } else {
+        fs::copy(source, destination).map_err(err)?;
+        fs::OpenOptions::new()
+            .write(true)
+            .open(destination)
+            .and_then(|file| file.sync_all())
+            .map_err(err)?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn migration_preserves_documents_and_images_after_restart() {
+        let old = tempfile::tempdir().unwrap();
+        let volume = std::env::var_os("DSTICKY_TEST_VOLUME")
+            .map(PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir);
+        let parent = tempfile::tempdir_in(volume).unwrap();
+        let store = Store::open(old.path().to_owned()).unwrap();
+        let note = Note {
+            preview: "迁移验证".into(),
+            ..Default::default()
+        };
+        let image = PathBuf::from("attachments")
+            .join(&note.id)
+            .join("example.png");
+        fs::create_dir_all(old.path().join(&image).parent().unwrap()).unwrap();
+        fs::write(old.path().join(&image), b"image content").unwrap();
+        store
+            .update(|data| {
+                data.notes.push(note.clone());
+                Ok(())
+            })
+            .unwrap();
+        assert!(store.relocate(old.path()).is_err());
+        let root = store.relocate(parent.path()).unwrap();
+        assert_eq!(fs::read(root.join(&image)).unwrap(), b"image content");
+        assert!(!old.path().join("notes.json").exists());
+        drop(store);
+        let reopened = Store::open(old.path().to_owned()).unwrap();
+        reopened
+            .update(|data| {
+                assert_eq!(data.note(&note.id)?.preview, "迁移验证");
+                data.note_mut(&note.id)?.preview = "再次保存".into();
+                Ok(())
+            })
+            .unwrap();
+        assert!(fs::read_to_string(root.join("notes.json"))
+            .unwrap()
+            .contains("再次保存"));
+        let occupied = tempfile::tempdir().unwrap();
+        fs::create_dir(occupied.path().join("DNote 便签")).unwrap();
+        assert!(reopened.relocate(occupied.path()).is_err());
+        fs::remove_file(root.join("notes.json")).unwrap();
+        assert!(Store::open(old.path().to_owned()).is_err());
     }
 }
 

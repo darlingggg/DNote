@@ -1,17 +1,19 @@
 import { useLayoutEffect, useRef } from 'react'
 import { useEditorState } from '@tiptap/react'
 import type { Editor } from '@tiptap/core'
+import { TextSelection } from '@tiptap/pm/state'
 import {
-  Bold, ChevronDown, Code, CodeXml, Ellipsis, Eraser, Highlighter, ImagePlus, Italic,
+  AlignCenter, AlignLeft, AlignRight, Bold, ChevronDown, Code, CodeXml, Ellipsis, Eraser, Highlighter, ImagePlus, Italic, Plus, Table2,
   Link2, List, ListChecks, ListOrdered, Minus, Palette, Redo2, Strikethrough, Type, Underline, Undo2, CaseSensitive,
 } from 'lucide-react'
-import { clearStyle, selectedImage } from './editor'
+import { clearStyle, selectedImage, slashKey } from './editor'
+import { AtSelection, InsertMenu } from './editor-menus'
 import { ToolButton } from './ui'
 import { MotionLayer } from './motion'
 
-export type FormatMenu = 'paragraph' | 'highlight' | 'more' | 'ink' | 'size' | 'font'
+export type FormatMenu = 'paragraph' | 'highlight' | 'more' | 'ink' | 'size' | 'font' | 'insert' | 'table'
 
-export function FormatBar({ editor, menu, toggle, close, editLink, selectImage, status, reminder }: {
+export function FormatBar({ editor, menu, toggle, close, editLink, selectImage, status, reminder, overlaysEnabled }: {
   editor: Editor
   menu: string | null
   toggle: (menu: FormatMenu) => void
@@ -20,10 +22,16 @@ export function FormatBar({ editor, menu, toggle, close, editLink, selectImage, 
   selectImage: (replace?: boolean) => void
   status: string
   reminder: React.ReactNode
+  overlaysEnabled: boolean
 }) {
   const state = useEditorState({
     editor,
     selector: ({ editor }) => ({
+      from: editor.state.selection.from,
+      to: editor.state.selection.to,
+      selectedText: editor.isFocused && editor.state.selection instanceof TextSelection && !editor.state.selection.empty,
+      slash: editor.isFocused && slashKey.getState(editor.state)?.active ? slashKey.getState(editor.state) : null,
+      table: editor.isActive('table'),
       heading: [1, 2, 3].find(level => editor.isActive('heading', { level })),
       active: ['bold', 'italic', 'underline', 'strike', 'taskList', 'bulletList', 'orderedList', 'code', 'codeBlock', 'highlight', 'link']
         .filter(name => editor.isActive(name)),
@@ -32,13 +40,13 @@ export function FormatBar({ editor, menu, toggle, close, editLink, selectImage, 
       redo: editor.can().redo(),
     }),
   })
-  const footer = useRef<HTMLElement>(null)
+  const bar = useRef<HTMLElement>(null)
   useLayoutEffect(() => {
-    if (!footer.current) return
+    if (!bar.current) return
     const observer = new ResizeObserver(([entry]) => {
       entry.target.setAttribute('data-width', entry.contentRect.width > 440 ? 'wide' : entry.contentRect.width > 302 ? 'medium' : 'small')
     })
-    observer.observe(footer.current)
+    observer.observe(bar.current)
     return () => observer.disconnect()
   }, [])
 
@@ -60,6 +68,9 @@ export function FormatBar({ editor, menu, toggle, close, editLink, selectImage, 
     { id: 'code', name: '行内代码 (Ctrl+E)', Icon: Code, run: () => chain().toggleCode().run() },
     { id: 'codeBlock', name: '代码块 (Ctrl+Alt+C)', Icon: CodeXml, run: () => chain().toggleCodeBlock().run() },
     { id: 'separator', name: '分隔线', Icon: Minus, run: () => chain().setHorizontalRule().run() },
+    { id: 'left', name: '左对齐', Icon: AlignLeft, run: () => chain().setTextAlign('left').run() },
+    { id: 'center', name: '居中', Icon: AlignCenter, run: () => chain().setTextAlign('center').run() },
+    { id: 'right', name: '右对齐', Icon: AlignRight, run: () => chain().setTextAlign('right').run() },
     { id: 'undo', name: '撤销 (Ctrl+Z)', Icon: Undo2, run: () => chain().undo().run(), disabled: !state.undo },
     { id: 'redo', name: '重做 (Ctrl+Y)', Icon: Redo2, run: () => chain().redo().run(), disabled: !state.redo },
     { id: 'clear', name: '清除格式', Icon: Eraser, run: () => clearStyle(editor) },
@@ -70,8 +81,10 @@ export function FormatBar({ editor, menu, toggle, close, editLink, selectImage, 
     item.run()
   }
 
-  return <footer ref={footer} className="format-bar">
+  return <section ref={bar} className="format-bar" aria-label="编辑工具栏">
     <div className="format-buttons" onMouseDown={event => event.preventDefault()}>
+      <ToolButton label="插入内容 (Ctrl+/)" active={menu === 'insert'} onClick={() => toggle('insert')}><Plus /></ToolButton>
+      {state.table && <ToolButton label="编辑表格" active={menu === 'table'} onClick={() => toggle('table')}><Table2 /></ToolButton>}
       <ToolButton label="段落样式" data-format="paragraph" onClick={() => toggle('paragraph')}>
         {state.heading ? `H${state.heading}` : '正文'} <ChevronDown />
       </ToolButton>
@@ -82,6 +95,25 @@ export function FormatBar({ editor, menu, toggle, close, editLink, selectImage, 
       <ToolButton label="更多格式" active={menu === 'more'} onClick={() => toggle('more')}><Ellipsis /></ToolButton>
     </div>
     <div className="status"><i className="divider" />{reminder}<span key={status} data-save-status>{status}</span></div>
+    {menu === 'insert' && <InsertMenu editor={editor} manual query="" close={close} editLink={editLink} selectImage={selectImage} />}
+    {overlaysEnabled && !menu && state.slash && <AtSelection editor={editor} from={state.from} to={state.to} below>
+      <InsertMenu editor={editor} manual={false} query={state.slash.query} close={close} editLink={editLink} selectImage={selectImage} />
+    </AtSelection>}
+    {overlaysEnabled && !menu && state.selectedText && <AtSelection editor={editor} from={state.from} to={state.to}>
+      <div className="selection-tools" role="toolbar" aria-label="选区格式" onMouseDown={event => event.preventDefault()}>
+        {items.filter(item => ['bold', 'italic', 'underline', 'highlight', 'ink', 'link', 'code'].includes(item.id)).map(item =>
+          <ToolButton key={item.id} label={item.name} active={state.active.includes(item.id)} onClick={() => run(item)}><item.Icon /></ToolButton>)}
+      </div>
+    </AtSelection>}
+    <MotionLayer>{state.table && menu === 'table' && <div className="popover above paragraph-menu" onMouseDown={event => event.preventDefault()}>
+      {([
+        ['下方插入行', 'addRowAfter'], ['右侧插入列', 'addColumnAfter'], ['切换表头', 'toggleHeaderRow'],
+        ['删除当前行', 'deleteRow'], ['删除当前列', 'deleteColumn'], ['删除表格', 'deleteTable'],
+      ] as const).map(([label, command]) => <button className="menu-row" key={command} onClick={() => {
+        chain()[command]().run()
+        close()
+      }}>{label}</button>)}
+    </div>}</MotionLayer>
     <MotionLayer>{menu === 'paragraph' && <div className="popover above paragraph-menu" onMouseDown={event => event.preventDefault()}>
       {[0, 1, 2, 3].map(level => <button key={level} className="menu-row" data-current={(state.heading ?? 0) === level}
         onClick={() => {
@@ -92,7 +124,7 @@ export function FormatBar({ editor, menu, toggle, close, editLink, selectImage, 
     </div>}</MotionLayer>
     <MotionLayer>{menu === 'more' && <div className="popover above more-menu" onMouseDown={event => event.preventDefault()}>
       {items.map(item => <button key={item.id} data-format-option={item.id} className="menu-row" disabled={item.disabled}
-        data-current={state.active.includes(item.id)} title={item.name} onClick={() => run(item)}>
+        data-current={state.active.includes(item.id)} data-tip={item.name} onClick={() => run(item)}>
         <item.Icon />{item.name.split(' (')[0]}
       </button>)}
       {state.image && <button className="menu-row" onClick={() => selectImage(true)}><ImagePlus />替换图片</button>}
@@ -108,7 +140,7 @@ export function FormatBar({ editor, menu, toggle, close, editLink, selectImage, 
             {(menu === 'highlight'
               ? [['黄色', '#ffdb5d'], ['绿色', '#89d8a3'], ['蓝色', '#91c9f5'], ['粉色', '#f6a9c4']]
               : [['深灰', '#242429'], ['红色', '#a3273a'], ['橙色', '#855100'], ['绿色', '#146648'], ['蓝色', '#1657ad'], ['紫色', '#753797']]
-            ).map(([label, color]) => <button className="swatch" key={color} title={label} aria-label={label}
+            ).map(([label, color]) => <button className="swatch" key={color} data-tip={label} aria-label={label}
               style={{ backgroundColor: color }} onClick={() => {
                 if (menu === 'highlight') chain().setHighlight({ color }).run()
                 else chain().setColor(color).run()
@@ -122,5 +154,5 @@ export function FormatBar({ editor, menu, toggle, close, editLink, selectImage, 
           }}>{menu === 'highlight' ? '清除高亮' : '默认颜色'}</button>
         </>}
       </div>}</MotionLayer>
-  </footer>
+  </section>
 }

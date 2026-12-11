@@ -9,6 +9,7 @@ import { StickyNote } from './note'
 import { AboutPanel, ArchivePanel, ErrorPanel, SettingsPanel, UndoPopup } from './panels'
 import { TrayMenu } from './tray-menu'
 import './style.css'
+import { Tooltips } from './ui'
 
 function NoteWindow({ id }: { id: string }) {
   const [note, setNote] = useState<Note>()
@@ -35,4 +36,4 @@ function App() {
   return <AboutPanel />
 }
 
-createRoot(document.getElementById('root')!).render(<App />)
+createRoot(document.getElementById('root')!).render(<><App /><Tooltips /></>)

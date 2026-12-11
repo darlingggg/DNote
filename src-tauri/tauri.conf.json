@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "DNote 便签",
-  "version": "0.1.0",
+  "version": "../package.json",
   "identifier": "local.dsticky.windows",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -13,6 +13,13 @@
     "windows": [],
     "security": {
       "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; img-src 'self' http://attachment.localhost; style-src 'self' 'unsafe-inline'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'"
+    }
+  },
+  "plugins": {
+    "updater": {
+      "endpoints": ["https://github.com/darlingggg/Sticky/releases/latest/download/latest.json"],
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IERGMDZDRjg0MTVFNjQ1MUIKUldRYlJlWVZoTThHMzlwSXNGT2ZScXFhaXNqWEZqQXNlSmlrc1dERURMODlnK1Azc2xqanlSVzQK",
+      "windows": { "installMode": "passive" }
     }
   },
   "bundle": {

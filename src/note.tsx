@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
-import { listen } from '@tauri-apps/api/event'
+import { emitTo, listen } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow'
 import { EditorContent, useEditor } from '@tiptap/react'
@@ -35,6 +35,14 @@ function afterPaint() {
 
 export function StickyNote({ initial }: { initial: Note }) {
   const [note, setNote] = useState(initial)
+  const [defaultFont, setDefaultFont] = useState<string | null>(null)
+  const family = note.fontFamily || defaultFont
+  useEffect(() => {
+    let changed = false
+    const listener = listen<string | null>('default-font-changed', ({ payload }) => { changed = true; setDefaultFont(payload) })
+    void listener.then(() => invoke<string | null>('default_note_font')).then(font => { if (!changed) setDefaultFont(font) }).catch(report)
+    return () => { changed = true; void listener.then(stop => stop()) }
+  }, [])
   const [menu, setMenu] = useState<string | null>(null)
   const [confirm, setConfirm] = useState(false)
   const [link, setLink] = useState<LinkForm | null>(null)
@@ -55,7 +63,7 @@ export function StickyNote({ initial }: { initial: Note }) {
   const pending = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const queue = useRef(Promise.resolve())
   const editLinkRef = useRef(() => {})
-  const editorExtensions = useMemo(() => extensions(() => editLinkRef.current()), [])
+  const editorExtensions = useMemo(() => extensions(() => editLinkRef.current(), () => setMenu('insert')), [])
   const editor = useEditor({
     content: initial.doc,
     extensions: editorExtensions,
@@ -148,6 +156,16 @@ export function StickyNote({ initial }: { initial: Note }) {
         void afterPaint().then(() => invoke('note_presented')).catch(report)
       }),
       listen('flush-document', () => { void flush().catch(() => {}) }),
+      listen<string>('save-before-update', async ({ payload }) => {
+        const label = getCurrentWindow().label
+        try {
+          await flush()
+        } catch (value) {
+          await emitTo('about', 'update-save-result', { request: payload, label, error: errorText(value) })
+          return
+        }
+        await emitTo('about', 'update-save-result', { request: payload, label })
+      }),
       listen<string>('app-error', event => report(event.payload)),
       getCurrentWebviewWindow().listen<string>('app-error', event => report(event.payload)),
       getCurrentWindow().onFocusChanged(({ payload }) => {
@@ -254,10 +272,17 @@ export function StickyNote({ initial }: { initial: Note }) {
     style={customColorStyle(note.customColor)}
     data-controls={focused || hovered || !!menu || !!link || confirm}
     onAnimationEnd={event => { if (event.animationName === 'unfold-note') setExpandedFrom(null) }}
+    onPointerDownCapture={event => {
+      if (event.altKey && event.button === 0 && !link && !confirm) {
+        event.preventDefault()
+        event.stopPropagation()
+        void getCurrentWindow().startResizeDragging('SouthEast').catch(report)
+      }
+    }}
     onPointerEnter={() => setHovered(true)} onPointerLeave={() => setHovered(false)}>
     <div className="paper-surface" style={{ opacity: (opacity ?? note.opacity) / 100 }} />
     <header className="note-bar">
-      <div className="drag-zone" title="移动便签 · 右键调整外观" onContextMenu={event => {
+      <div className="drag-zone" data-tip="拖动移动 · Alt + 拖动调整大小" onContextMenu={event => {
         event.preventDefault()
         openAppearance()
       }} onPointerDown={event => {
@@ -273,7 +298,7 @@ export function StickyNote({ initial }: { initial: Note }) {
       <div className="top-tools" onMouseDown={event => event.preventDefault()}>
         <div className="colors">{Object.entries(colors).map(([key, label]) =>
           <button key={key} type="button" className="swatch" data-color={key} data-selected={!note.customColor && note.color === key}
-            title={label} aria-label={`便签颜色 · ${label}`} onClick={() => void change({ kind: 'color', value: key as Note['color'] })} />
+            data-tip={label} aria-label={`便签颜色 · ${label}`} onClick={() => void change({ kind: 'color', value: key as Note['color'] })} />
         )}</div>
         <ToolButton label="换色与透明度" data-top="palette" onClick={openAppearance}><Palette /></ToolButton>
         <ToolButton label="新建便签" onClick={() => void perform('new')}><Plus /></ToolButton>
@@ -290,7 +315,12 @@ export function StickyNote({ initial }: { initial: Note }) {
         }}><Trash2 /></ToolButton>
       </div>
     </header>
-    <div className="note-body" style={note.fontFamily ? { fontFamily: noteFontStack(note.fontFamily) } : undefined}
+    {editor && <FormatBar editor={editor} menu={menu} toggle={toggle} close={() => setMenu(null)}
+      overlaysEnabled={focused && !link && !confirm && !error}
+      editLink={showLinkForm} selectImage={selectImage} status={status}
+      reminder={note.reminderAt ? <button className="reminder-status" data-tip={formatDate(note.reminderAt)}
+        onClick={() => toggle('reminder')}><Bell /><span>{note.reminderFired ? '提醒已到' : formatDate(note.reminderAt)}</span></button> : null} />}
+    <div className="note-body" style={family ? { fontFamily: noteFontStack(family) } : undefined}
       onPointerDown={() => setMenu(null)} onContextMenu={event => {
       if (!editor || !(event.target instanceof HTMLImageElement)) return
       const pos = editor.view.posAtDOM(event.target, 0)
@@ -302,20 +332,16 @@ export function StickyNote({ initial }: { initial: Note }) {
     }}>
       <EditorContent editor={editor} />
     </div>
-    {editor && <FormatBar editor={editor} menu={menu} toggle={toggle} close={() => setMenu(null)}
-      editLink={showLinkForm} selectImage={selectImage} status={status}
-      reminder={note.reminderAt ? <button className="reminder-status" title={formatDate(note.reminderAt)}
-        onClick={() => toggle('reminder')}><Bell /><span>{note.reminderFired ? '提醒已到' : formatDate(note.reminderAt)}</span></button> : null} />}
-    <MotionLayer>{menu === 'font' && <FontPicker selected={note.fontFamily}
+    <MotionLayer>{menu === 'font' && <FontPicker selected={note.fontFamily} defaultLabel={`跟随偏好设置 · ${defaultFont || 'JetBrains Mono'}`}
       select={value => void change({ kind: 'fontFamily', value })} />}</MotionLayer>
     <MotionLayer>{menu === 'reminder' && <Reminder at={note.reminderAt} fired={note.reminderFired}
       apply={value => void change({ kind: 'reminder', value })} close={() => setMenu(null)} />}</MotionLayer>
     <MotionLayer>{menu === 'appearance' && <div className="popover appearance">
       <div className="palette">{Object.entries(colors).map(([key, label]) =>
         <button key={key} type="button" className="swatch" data-color={key} data-selected={!note.customColor && note.color === key}
-          title={label} aria-label={label} onClick={() => void change({ kind: 'color', value: key as Note['color'] })} />)}
+          data-tip={label} aria-label={label} onClick={() => void change({ kind: 'color', value: key as Note['color'] })} />)}
         {extraColors.map(color => <button key={color} type="button" className="swatch" style={{ backgroundColor: color }}
-          data-selected={note.customColor === color} aria-label={color} title={color}
+          data-selected={note.customColor === color} aria-label={color} data-tip={color}
           onClick={() => void change({ kind: 'customColor', value: color })} />)}
       </div>
       <form className="custom-color" onSubmit={event => {
@@ -361,7 +387,7 @@ export function StickyNote({ initial }: { initial: Note }) {
     <MotionLayer>{confirm && <Confirm title="永久删除这张便签？" confirm={() => void perform('delete')} cancel={() => setConfirm(false)}>
       便签及其图片将被永久删除。
     </Confirm>}</MotionLayer>
-    <MotionLayer>{error ? <button className="error-toast" onClick={() => setError('')} title="关闭提示">{error} <span>×</span></button> : null}</MotionLayer>
+    <MotionLayer>{error ? <button className="error-toast" onClick={() => setError('')} data-tip="关闭提示">{error} <span>×</span></button> : null}</MotionLayer>
     <input ref={file} type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden onChange={event => {
       const files = Array.from(event.target.files || [])
       if (files.length) void insertImages(replaceImage.current ? files.slice(0, 1) : files, replaceImage.current)

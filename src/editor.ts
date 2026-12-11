@@ -7,7 +7,10 @@ import Placeholder from '@tiptap/extension-placeholder'
 import TaskItem from '@tiptap/extension-task-item'
 import TaskList from '@tiptap/extension-task-list'
 import { Color, FontSize, TextStyle } from '@tiptap/extension-text-style'
-import { NodeSelection } from '@tiptap/pm/state'
+import { NodeSelection, PluginKey } from '@tiptap/pm/state'
+import { Suggestion } from '@tiptap/suggestion'
+import { TableKit } from '@tiptap/extension-table'
+import TextAlign from '@tiptap/extension-text-align'
 import { openLink } from './api'
 
 const localImage = /^http:\/\/attachment\.localhost\/[a-f0-9-]+\/[a-f0-9-]+\.(?:png|jpg|webp|gif)$/
@@ -38,7 +41,9 @@ export function clearStyle(editor: Editor) {
   return editor.chain().focus().unsetAllMarks().clearNodes().run()
 }
 
-export function extensions(editLink: () => void) {
+export const slashKey = new PluginKey<{ active: boolean; query: string; range: { from: number; to: number } }>('insertBlock')
+
+export function extensions(editLink: () => void, openInsert: () => void) {
   return [
     StarterKit.configure({
       heading: { levels: [1, 2, 3] },
@@ -49,14 +54,23 @@ export function extensions(editLink: () => void) {
       },
     }),
     LocalImage, Highlight.configure({ multicolor: true }),
-    Placeholder.configure({ placeholder: '写下就好…' }),
+    Placeholder.configure({ placeholder: '写点什么，或输入 / 插入内容' }),
     TaskList, TaskItem.configure({ nested: true, HTMLAttributes: { 'data-type': 'taskItem' } }),
     TextStyle, Color, FontSize,
+    TableKit, TextAlign.configure({ types: ['heading', 'paragraph'] }),
     Extension.create({
       name: 'stickyKeys',
       priority: 1000,
+      addProseMirrorPlugins() {
+        return [Suggestion({
+          editor: this.editor, pluginKey: slashKey, char: '/', startOfLine: true,
+          allow: ({ state, range }) => state.selection.$from.parent.type.name === 'paragraph'
+            && state.selection.$from.start() === range.from,
+        })]
+      },
       addKeyboardShortcuts() {
         return {
+          'Mod-/': () => { openInsert(); return true },
           'Mod-k': () => { editLink(); return true },
           'Mod-\\': () => clearStyle(this.editor),
           'Shift-Mod-s': () => this.editor.commands.toggleStrike(),

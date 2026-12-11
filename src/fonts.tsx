@@ -10,9 +10,10 @@ export function noteFontStack(family: string) {
   return `"${quoted}", var(--default-font)`
 }
 
-export function FontPicker({ selected, select }: {
+export function FontPicker({ selected, select, defaultLabel = 'JetBrains Mono（内置）' }: {
   selected: string | null
   select: (font: string | null) => void
+  defaultLabel?: string
 }) {
   const [fonts, setFonts] = useState<LocalFont[]>()
   const [search, setSearch] = useState('')
@@ -35,16 +36,16 @@ export function FontPicker({ selected, select }: {
         value={search} onChange={event => setSearch(event.target.value)} />
     </label>
     <div className="font-options">
-      {!query && <button className="menu-row" data-current={!selected} onClick={() => select(null)}>
-        <span>系统默认</span>{!selected && <Check />}
+      {defaultLabel.toLocaleLowerCase().includes(query) && <button className="menu-row" data-current={!selected} onClick={() => select(null)}>
+        <span>{defaultLabel}</span>{!selected && <Check />}
       </button>}
       {choices?.map(({ name, family }) => <button key={family} className="menu-row"
         data-current={selected === family} style={{ fontFamily: noteFontStack(family) }}
-        title={name === family ? name : `${name} (${family})`}
+        data-tip={name === family ? name : `${name} (${family})`}
         onClick={() => select(family)}><span>{name}</span>{selected === family && <Check />}</button>)}
       {error && <p className="font-message error">{error}</p>}
       {!fonts && !error && <p className="font-message" role="status">正在读取字体…</p>}
-      {choices?.length === 0 && <p className="font-message" role="status">未找到匹配的字体</p>}
+      {choices?.length === 0 && !defaultLabel.toLocaleLowerCase().includes(query) && <p className="font-message" role="status">未找到匹配的字体</p>}
     </div>
   </section>
 }

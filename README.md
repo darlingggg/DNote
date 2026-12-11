@@ -14,13 +14,17 @@
 
 顶部可拖动、选色、新建、置顶、设置提醒、隐藏、归档或删除。拖到屏幕左侧、右侧或顶部可收纳，点击边缘标签展开。每张便签记住位置、尺寸、颜色和透明度。
 
-便签窗口会出现在 Windows 任务栏。取消置顶后可点击任务栏里的便签切回。通过底部「更多格式 → 便签字体」可搜索并选择当前电脑安装的字体，选择会随便签保存。
+便签共用一个托盘图标和一个任务栏入口。左键单击托盘图标打开最近使用的便签，右键打开便签概览和操作菜单。按住 Alt 在正文内拖动，或拖动右下角的斜纹手柄，都可以调整窗口大小。
 
-底部工具栏支持标题、文字样式、颜色、字号、高亮、三类列表、代码、图片、链接及撤销重做。缩窄便签时，工具仍可在「更多格式」中使用。可选择、粘贴或拖入 PNG、JPEG、WebP 和 GIF，单张最多 10 MB。编辑时按 Ctrl+点击打开链接。
+正文和代码默认使用随安装包分发的 JetBrains Mono，中文由本机中文字体补齐。「偏好设置 → 通用」可更改默认正文字体。也可通过「更多格式 → 便签字体」单独设置一张便签。
+
+在正文段首输入 `/`，接着输入“表格”“待办”等关键词，用方向键选择、回车插入。Esc 收起菜单并保留输入的文字。顶部工具栏的「＋」和 Ctrl+/ 也可以打开插入菜单。点进表格后，工具栏会出现「编辑表格」，可以增删行列或切换表头。
+
+选中文字后，可以在选区旁加粗、高亮、改色或添加链接。顶部工具栏提供段落样式，缩窄窗口时可从「更多格式」调整字号、对齐或撤销重做。图片支持选择、粘贴或拖入 PNG、JPEG、WebP 和 GIF，单张最多 10 MB。Ctrl+点击可打开链接。
 
 提醒到点会重新显示对应的便签，系统允许通知时还会发送 Windows 通知。点击完成后可在四秒内撤销，也可以随时在归档窗口恢复。
 
-内容和图片存放于 `%LOCALAPPDATA%\local.dsticky.windows`，也可通过「偏好设置 → 数据」打开目录。
+内容和图片默认存放于 `%LOCALAPPDATA%\local.dsticky.windows`。在「偏好设置 → 数据」选择「迁移到其他文件夹」，可以把现有便签和图片迁移到其他盘。应用在选定位置创建「DNote 便签」子目录，并记住位置。
 
 ## 开发和打包
 
@@ -31,9 +35,17 @@
 ```powershell
 npm ci
 npm run tauri dev
-npm run tauri build
+npm run package:win
 ```
 
-x64 安装包输出到 `src-tauri/target/release/bundle/nsis/`。安装器会在需要时下载 WebView2。
+x64 安装包默认输出到 `src-tauri/target/release/bundle/nsis/`。双击 `DNote_版本号_x64-setup.exe` 即可安装。安装器会在需要时下载 WebView2。只生成普通安装包也可运行 `npm run tauri build`。
+
+## 检查和发布更新
+
+从 0.2.0 起，可以在托盘的「关于 DNote 便签 → 检查更新」查看新版。点击「更新并重启」后，应用下载并验证安装包签名，等待已打开的便签保存，再启动安装程序。
+
+1. 后续发版时，在 `win` 分支运行 `npm version patch --no-git-tag-version` 递增应用版本，也可以将 `patch` 换成指定版本号。应用和安装器从 `package.json` 读取版本。
+2. 运行 `npm run package:win`。脚本默认读取发布机上的 `%USERPROFILE%\.tauri\dsticky-windows.key`，生成安装包、同名的 `.exe.sig` 和 `latest.json`。在其他发布机上可通过 `TAURI_SIGNING_PRIVATE_KEY` 指定同一份私钥，加密密钥的密码使用 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`。请单独备份私钥，仅公钥随仓库分发。
+3. 在 [GitHub Releases](https://github.com/darlingggg/Sticky/releases) 创建与版本一致的标签，例如 `v0.2.0`，目标选择本次发布的 Windows 提交。上传同一次打包的三个文件，保留原文件名，发布为正式版并设为 Latest。应用读取 Latest 的 `latest.json`，从对应版本标签下载其中指定的安装包。
 
 点击 Windows 托盘图标可管理便签和偏好设置。虚拟桌面跟随调用 Windows 的虚拟桌面接口，依赖当前桌面的前台窗口可识别。置顶支持普通窗口和一般的无边框全屏，独占全屏和系统安全桌面由 Windows 控制。

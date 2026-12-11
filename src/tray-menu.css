@@ -5,21 +5,21 @@
   padding: 8px 9px 12px;
 }
 .tray-menu {
-  --tray-background: #fcfbf7;
-  --tray-ink: #242524;
-  --tray-muted: #65645f;
-  --tray-line: #302d261a;
-  --tray-hover: #4e46300d;
-  --tray-accent: #f7e9b7;
-  --tray-accent-text: #573f13;
-  --tray-exit: #a9373c;
-  --tray-exit-bg: #a9373c11;
+  --tray-background: #252623;
+  --tray-ink: #f1eee7;
+  --tray-muted: #bdbab0;
+  --tray-line: #e7ddc421;
+  --tray-hover: #eeead214;
+  --tray-accent: #564b2a;
+  --tray-accent-text: #f6dc94;
+  --tray-exit: #f0a29f;
+  --tray-exit-bg: #f0a29f1b;
   position: relative;
   align-self: start;
   padding: 6px;
   min-height: 0;
   overflow: auto;
-  scrollbar-width: thin;
+  color-scheme: dark;
   color: var(--tray-ink);
   background: var(--tray-background);
   border: 1px solid var(--tray-line);
@@ -93,19 +93,18 @@
 .tray-menu[data-keyboard="false"] .tray-menu-item[data-action="quit"]:hover,
 .tray-menu[data-keyboard="true"] .tray-menu-item[data-action="quit"]:focus { background: var(--tray-exit-bg); }
 .tray-menu-error { padding: 5px 8px; font-size: 11px; color: var(--tray-exit); }
-@media (prefers-color-scheme: dark) {
-  .tray-menu {
-    --tray-background: #252623;
-    --tray-ink: #f1eee7;
-    --tray-muted: #bdbab0;
-    --tray-line: #e7ddc421;
-    --tray-hover: #eeead214;
-    --tray-accent: #564b2a;
-    --tray-accent-text: #f6dc94;
-    --tray-exit: #f0a29f;
-    --tray-exit-bg: #f0a29f1b;
-  }
-}
+.tray-menu { background: #25262a; padding: 10px; align-self: start; }
+.tray-menu-title { padding: 0 2px 8px; }
+.tray-menu-title .tool { margin-left: auto; color: #c7c9ca; }
+.tray-counts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; }
+.tray-counts > div, .tray-recent { background: #323338; border-radius: 9px; padding: 8px 10px; }
+.tray-counts small, .tray-recent h3 { color: #c0c1c5; font-size: 11px; font-weight: 500; }
+.tray-counts strong { display: block; margin-top: 3px; font-size: 19px; font-variant-numeric: tabular-nums; }
+.tray-recent { margin: 7px 0; padding: 7px; }
+.tray-recent h3 { margin: 0 0 3px 5px; }
+.tray-recent i { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--paper); }
+.tray-recent span { overflow: hidden; text-overflow: ellipsis; }
+.tray-recent small { margin-left: 5px; color: var(--tray-muted); }
 @media (forced-colors: active) {
   .tray-menu { border-color: CanvasText; }
   .tray-menu-item:is(:hover, :focus) { outline: 1px solid Highlight; outline-offset: -1px; }

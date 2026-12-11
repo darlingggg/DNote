@@ -1,14 +1,13 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { KeyboardEvent } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow'
 import { Archive, Eye, EyeOff, Info, LogOut, Plus, Settings2 } from 'lucide-react'
-import { appAction, errorText } from './api'
+import { appAction, customColorStyle, errorText, type Note } from './api'
 import icon from '../src-tauri/icons/icon.png?no-inline'
 import './tray-menu.css'
 
 const groups = [
-  [{ id: 'settings', title: '偏好设置', icon: Settings2 }],
   [
     { id: 'new', title: '新建便签', icon: Plus, shortcut: 0 },
     { id: 'show', title: '显示所有便签', icon: Eye, shortcut: 1 },
@@ -22,7 +21,9 @@ const groups = [
 ]
 
 export function TrayMenu() {
-  const [shortcuts, setShortcuts] = useState<string[]>([])
+  type Summary = { active: number; archived: number; reminders: number; shortcuts: string[]; recent: Pick<Note, 'id' | 'preview' | 'color' | 'customColor'>[] }
+  const [summary, setSummary] = useState<Summary>({ active: 0, archived: 0, reminders: 0, recent: [], shortcuts: [] })
+  const { shortcuts } = summary
   const [error, setError] = useState('')
   const [keyboard, setKeyboard] = useState(false)
   const [visible, setVisible] = useState(false)
@@ -32,9 +33,9 @@ export function TrayMenu() {
     const window = getCurrentWebviewWindow()
     let hide: ReturnType<typeof setTimeout> | undefined
     const listeners = [
-      window.listen<string[]>('tray-menu-opened', ({ payload }) => {
+      window.listen<Summary>('tray-menu-opened', ({ payload }) => {
         clearTimeout(hide)
-        setShortcuts(payload)
+        setSummary(payload)
         setKeyboard(false)
         setError('')
         setVisible(true)
@@ -49,6 +50,15 @@ export function TrayMenu() {
     void Promise.all(listeners).then(() => invoke('tray_menu_ready')).catch(value => setError(errorText(value)))
     return () => { clearTimeout(hide); listeners.forEach(listener => void listener.then(stop => stop())) }
   }, [])
+
+  useLayoutEffect(() => {
+    const panel = menu.current
+    if (!visible || !panel) return
+    const frame = getComputedStyle(panel.parentElement!)
+    const padding = parseFloat(frame.paddingTop) + parseFloat(frame.paddingBottom)
+    const logicalHeight = panel.scrollHeight + panel.offsetHeight - panel.clientHeight + padding
+    void invoke('present_tray_menu', { logicalHeight }).catch(value => setError(errorText(value)))
+  }, [visible, summary])
 
   function navigate(event: KeyboardEvent<HTMLDivElement>) {
     if (event.key === 'Escape') {
@@ -80,7 +90,19 @@ export function TrayMenu() {
   }}>
     <div className="tray-menu" role="menu" aria-label="DNote 便签" tabIndex={-1} ref={menu}
       data-visible={visible} data-keyboard={keyboard} onKeyDown={navigate} onPointerMove={() => setKeyboard(false)}>
-      <div className="tray-menu-title" aria-hidden="true"><img src={icon} alt="" /><span>DNote 便签</span></div>
+      <div className="tray-menu-title"><img src={icon} alt="" /><span>DNote 便签</span>
+        <button className="tool" aria-label="偏好设置" data-tip="偏好设置" onClick={() => void getCurrentWebviewWindow().close().then(() => appAction('settings'))}><Settings2 /></button>
+      </div>
+      <div className="tray-counts">
+        {([['使用中', summary.active], ['待提醒', summary.reminders], ['已归档', summary.archived]] as const).map(([name, value]) =>
+          <div key={name}><small>{name}</small><strong>{value}</strong></div>)}
+      </div>
+      <section className="tray-recent"><h3>最近便签</h3>
+        {summary.recent.map(note => <button key={note.id} className="tray-menu-item" onClick={() => {
+          void invoke('open_tray_note', { id: note.id }).then(() => getCurrentWebviewWindow().close()).catch(value => setError(errorText(value)))
+        }}><i data-color={note.color} style={customColorStyle(note.customColor)} /><span>{note.preview || '空白便签'}</span></button>)}
+        {!summary.recent.length && <small>暂无使用中的便签</small>}
+      </section>
       {groups.map(group => <div key={group[0].id} className="tray-menu-group" role="group">
         {group.map(({ id, title, icon: Icon, shortcut }) => <button key={id} type="button"
           role="menuitem" className="tray-menu-item" data-action={id} onClick={() => {

@@ -2,6 +2,7 @@
 
 mod desktop;
 mod fonts;
+mod shortcut_capture;
 mod store;
 mod tray_menu;
 
@@ -29,6 +30,7 @@ struct Shortcuts(Mutex<Vec<(usize, Shortcut)>>);
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Overview {
+    unavailable_shortcuts: Vec<usize>,
     preferences: Preferences,
     archived: Vec<Note>,
     active: usize,
@@ -52,10 +54,21 @@ fn overview(app: AppHandle) -> Overview {
             .collect();
         archived.sort_by_key(|note| std::cmp::Reverse(note.archived_at));
         Overview {
+            unavailable_shortcuts: {
+                let state = app.state::<Shortcuts>();
+                let active = state.0.lock().unwrap();
+                data.preferences
+                    .shortcuts
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, key)| !key.is_empty() && !active.iter().any(|(j, _)| j == i))
+                    .map(|(i, _)| i)
+                    .collect()
+            },
             active: data.notes.len() - archived.len(),
             archived,
             preferences: data.preferences.clone(),
-            data_path: store.root.to_string_lossy().into_owned(),
+            data_path: store.root.read().unwrap().to_string_lossy().into_owned(),
         }
     })
 }
@@ -242,7 +255,7 @@ async fn add_image(app: AppHandle, id: String, payload: String) -> Result<String
     let store = app.state::<Store>();
     let data = store.data.lock().unwrap();
     data.note(&id)?;
-    let path = store.root.join("attachments").join(&id);
+    let path = store.root.read().unwrap().join("attachments").join(&id);
     fs::create_dir_all(&path).map_err(err)?;
     let name = format!("{}.{ext}", Uuid::new_v4());
     store::atomic_write(&path.join(&name), &bytes)?;
@@ -267,16 +280,51 @@ fn open_link(app: AppHandle, url: String) -> Result<()> {
 #[tauri::command]
 fn open_data_folder(app: AppHandle) -> Result<()> {
     app.opener()
-        .open_path(app.state::<Store>().root.to_string_lossy(), None::<&str>)
+        .open_path(
+            app.state::<Store>().root.read().unwrap().to_string_lossy(),
+            None::<&str>,
+        )
         .map_err(err)
 }
 
 #[tauri::command]
-async fn set_preferences(app: AppHandle, preferences: Preferences) -> Result<Preferences> {
+async fn choose_data_folder(app: AppHandle, window: WebviewWindow) -> Result<Option<String>> {
+    if window.label() != "settings" {
+        return Err("请在偏好设置中更改存储位置".into());
+    }
+    let Some(folder) = rfd::AsyncFileDialog::new()
+        .set_parent(&window)
+        .set_title("选择 DNote 便签的数据文件夹位置")
+        .pick_folder()
+        .await
+    else {
+        return Ok(None);
+    };
+    let result = app.state::<Store>().relocate(folder.path());
+    let _ = app.emit("desktop-changed", ());
+    result.map(|path| Some(path.to_string_lossy().into_owned()))
+}
+
+#[tauri::command]
+fn default_note_font(app: AppHandle) -> Option<String> {
+    app.state::<Store>()
+        .read(|data| data.preferences.font_family.clone())
+}
+
+#[tauri::command]
+async fn set_preferences(
+    app: AppHandle,
+    preferences: Preferences,
+    shortcut_indices: Option<Vec<usize>>,
+) -> Result<Preferences> {
     let (send, mut receive) = tauri::async_runtime::channel(1);
     let handle = app.clone();
     app.run_on_main_thread(move || {
-        let _ = send.try_send(update_preferences(&handle, preferences));
+        let _ = send.try_send(update_preferences(
+            &handle,
+            preferences,
+            shortcut_indices.unwrap_or_default(),
+        ));
     })
     .map_err(err)?;
     receive
@@ -285,24 +333,34 @@ async fn set_preferences(app: AppHandle, preferences: Preferences) -> Result<Pre
         .ok_or_else(|| "无法保存偏好设置".to_owned())?
 }
 
-fn update_preferences(app: &AppHandle, preferences: Preferences) -> Result<Preferences> {
-    apply_shortcuts(app, &preferences.shortcuts, true)?;
+fn update_preferences(
+    app: &AppHandle,
+    preferences: Preferences,
+    mut indices: Vec<usize>,
+) -> Result<Preferences> {
     let store = app.state::<Store>();
+    let previous = store.read(|data| data.preferences.clone());
+    indices.extend((0..3).filter(|&i| preferences.shortcuts[i] != previous.shortcuts[i]));
+    if !indices.is_empty() {
+        apply_shortcuts(app, &preferences.shortcuts, &indices)?;
+    }
     let result = store.update(|data| {
         data.preferences = preferences.clone();
         Ok(preferences)
     });
-    if result.is_err() {
+    if let Ok(saved) = &result {
+        let _ = app.emit("default-font-changed", &saved.font_family);
+    } else {
         let _ = apply_shortcuts(
             app,
             &store.read(|data| data.preferences.shortcuts.clone()),
-            false,
+            &[],
         );
     }
     result
 }
 
-fn apply_shortcuts(app: &AppHandle, values: &[String; 3], strict: bool) -> Result<()> {
+fn apply_shortcuts(app: &AppHandle, values: &[String; 3], required: &[usize]) -> Result<()> {
     let mut requested = Vec::new();
     let mut seen = HashSet::new();
     let manager = app.global_shortcut();
@@ -325,12 +383,15 @@ fn apply_shortcuts(app: &AppHandle, values: &[String; 3], strict: bool) -> Resul
     let mut added = Vec::new();
     for (index, key) in requested {
         if !active.iter().any(|(_, existing)| existing == &key) {
-            if let Err(error) = manager.register(key) {
-                if strict {
+            if manager.register(key).is_err() {
+                if required.contains(&index) {
                     for key in added {
                         let _ = manager.unregister(key);
                     }
-                    return Err(format!("无法注册 {}：{error}", values[index]));
+                    return Err(format!(
+                        "{} 已被占用或由系统保留，请换一组键。",
+                        values[index]
+                    ));
                 }
                 continue;
             }
@@ -392,7 +453,8 @@ async fn note_action(app: AppHandle, id: String, action: String) -> Result<()> {
             if action == "archive" {
                 let _ = desktop::undo_popup(&app, &id, note.bounds);
             } else if let Ok(id) = Uuid::parse_str(&id) {
-                let path = store.root.join("attachments").join(id.to_string());
+                let root = store.root.read().unwrap();
+                let path = root.join("attachments").join(id.to_string());
                 if let Err(error) = fs::remove_dir_all(path) {
                     if error.kind() != std::io::ErrorKind::NotFound {
                         let _ = app.emit("app-error", err(error));
@@ -412,7 +474,10 @@ fn desktop_changed(app: &AppHandle) {
 }
 
 fn add_note(app: &AppHandle) -> Result<()> {
-    let note = Note::default();
+    let note = Note {
+        last_used: now(),
+        ..Default::default()
+    };
     app.state::<Store>().update(|data| {
         data.notes.push(note.clone());
         Ok(())
@@ -485,6 +550,20 @@ fn set_visibility(app: &AppHandle, show: bool) -> Result<()> {
 #[tauri::command]
 async fn app_action(app: AppHandle, action: String) -> Result<()> {
     match action.as_str() {
+        "recent" => {
+            let recent = app.state::<Store>().read(|data| {
+                data.notes
+                    .iter()
+                    .filter(|n| n.archived_at.is_none())
+                    .max_by_key(|n| n.last_used)
+                    .map(|n| n.id.clone())
+            });
+            if let Some(id) = recent {
+                open_tray_note(app, id).await
+            } else {
+                add_note(&app)
+            }
+        }
         "new" => add_note(&app),
         "show" => set_visibility(&app, true),
         "hide" => set_visibility(&app, false),
@@ -498,6 +577,24 @@ async fn app_action(app: AppHandle, action: String) -> Result<()> {
             Ok(())
         }
         _ => Err("未知操作".into()),
+    }
+}
+
+#[tauri::command]
+async fn open_tray_note(app: AppHandle, id: String) -> Result<()> {
+    let note = app.state::<Store>().update(|data| {
+        let note = data.note_mut(&id)?;
+        if note.archived_at.is_some() {
+            return Err("便签已归档".into());
+        }
+        note.hidden = false;
+        note.last_used = now();
+        Ok(note.clone())
+    })?;
+    if note.edge.is_some() {
+        expand_note(app, id).await
+    } else {
+        desktop::show(&app, &note, true)
     }
 }
 
@@ -573,6 +670,7 @@ fn start(app: &AppHandle) -> Result<()> {
     if notes.is_empty() && app.state::<Store>().read(|data| data.notes.is_empty()) {
         return add_note(app);
     }
+    notes.sort_by_key(|note| note.last_used);
     if !notes.is_empty() && notes.iter().all(|note| note.hidden) {
         let id = notes.last().unwrap().id.clone();
         let note = app.state::<Store>().update(|data| {
@@ -599,11 +697,12 @@ fn main() {
             }
         }))
         .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_opener::init())
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(|app, shortcut, event| {
-                    if event.state == ShortcutState::Pressed {
+                    if event.state == ShortcutState::Pressed && !shortcut_capture::active() {
                         let index = app
                             .state::<Shortcuts>()
                             .0
@@ -622,7 +721,8 @@ fn main() {
         .manage(desktop::Desktop::default())
         .register_uri_scheme_protocol("attachment", |context, request| {
             let store = context.app_handle().state::<Store>();
-            if let Some((path, kind)) = store::attachment_path(&store.root, request.uri().path()) {
+            let root = store.root.read().unwrap();
+            if let Some((path, kind)) = store::attachment_path(&root, request.uri().path()) {
                 if let Ok(bytes) = fs::read(path) {
                     return Response::builder()
                         .header("Content-Type", kind)
@@ -639,7 +739,7 @@ fn main() {
             let shortcuts = app
                 .state::<Store>()
                 .read(|data| data.preferences.shortcuts.clone());
-            let _ = apply_shortcuts(app.handle(), &shortcuts, false);
+            let _ = apply_shortcuts(app.handle(), &shortcuts, &[]);
             tray_menu::install(app.handle())?;
             start(app.handle()).map_err(std::io::Error::other)?;
             let app = app.handle().clone();
@@ -659,6 +759,27 @@ fn main() {
             Ok(())
         })
         .on_window_event(|window, event| {
+            if let (Some(id), WindowEvent::Focused(true)) =
+                (window.label().strip_prefix("note-"), event)
+            {
+                let _ = window.state::<Store>().update(|data| {
+                    data.note_mut(id)?.last_used = now();
+                    Ok(())
+                });
+            }
+            if window.label() == "settings" {
+                match event {
+                    WindowEvent::Destroyed => {
+                        let _ = shortcut_capture::stop();
+                    }
+                    WindowEvent::Focused(focused) => {
+                        if let Err(error) = shortcut_capture::focus_changed(*focused) {
+                            let _ = window.emit("app-error", error);
+                        }
+                    }
+                    _ => {}
+                }
+            }
             if let WindowEvent::CloseRequested { api, .. } = event {
                 if let Some(id) = window
                     .label()
@@ -677,6 +798,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             tray_menu::tray_menu_ready,
+            tray_menu::present_tray_menu,
             tray_menu::tray_menu_hidden,
             get_note,
             overview,
@@ -695,9 +817,13 @@ fn main() {
             expand_note,
             note_action,
             app_action,
+            open_tray_note,
             add_image,
             open_link,
             open_data_folder,
+            choose_data_folder,
+            default_note_font,
+            shortcut_capture::set_shortcut_capture,
             set_preferences,
             fonts::local_fonts
         ])

@@ -3,10 +3,12 @@ import type { KeyboardEvent } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
+import { FontPicker } from './fonts'
 import { Archive, FolderOpen, Keyboard, RotateCcw, Settings2, Trash2, X } from 'lucide-react'
 import { appAction, customColorStyle, errorText, formatDate, hasNoteContent, noteAction } from './api'
 import type { Note, Overview, Preferences } from './api'
 import { Confirm, Panel, ToolButton } from './ui'
+import { SoftwareUpdate } from './update'
 import { animateSurface, MotionLayer } from './motion'
 import icon from '../src-tauri/icons/icon.png?no-inline'
 
@@ -76,14 +78,25 @@ export function SettingsPanel() {
   const { data, setData, error, setError } = useOverview()
   const [tab, setTab] = useState('shortcuts')
   const [recording, setRecording] = useState<number>()
+  const [modifiers, setModifiers] = useState<string[]>(['Ctrl'])
   const [saving, setSaving] = useState(false)
-  const save = async (preferences: Preferences) => {
+  const [fontPicker, setFontPicker] = useState(false)
+  const [moving, setMoving] = useState(false)
+  useEffect(() => {
+    if (tab !== 'shortcuts') return
+    const enable = () => void invoke('set_shortcut_capture', { enabled: true }).catch(value => setError(errorText(value)))
+    enable()
+    return () => {
+      void invoke('set_shortcut_capture', { enabled: false }).catch(() => {})
+    }
+  }, [tab])
+  const save = async (preferences: Preferences, shortcutIndices?: number[]) => {
     if (!data || saving) return
     setSaving(true)
     setError('')
     try {
-      const saved = await invoke<Preferences>('set_preferences', { preferences })
-      setData(current => current && { ...current, preferences: saved })
+      await invoke<Preferences>('set_preferences', { preferences, shortcutIndices })
+      setData(await invoke<Overview>('overview'))
       setRecording(undefined)
     } catch (error) { setError(errorText(error)) }
     finally { setSaving(false) }
@@ -92,37 +105,60 @@ export function SettingsPanel() {
     if (!data) return
     const shortcuts = [...data.preferences.shortcuts] as Preferences['shortcuts']
     shortcuts[index] = key
-    void save({ ...data.preferences, shortcuts })
+    void save({ ...data.preferences, shortcuts }, [index])
   }
   return <Panel title="偏好设置">
     <nav className="tabs" aria-label="偏好设置">
       {[{ id: 'shortcuts', label: '快捷键', Icon: Keyboard }, { id: 'general', label: '通用', Icon: Settings2 }, { id: 'data', label: '数据', Icon: FolderOpen }]
         .map(({ id, label, Icon }) =>
-          <button key={id} data-current={tab === id} onClick={() => { setTab(id); setRecording(undefined); setError('') }}>
+          <button key={id} data-current={tab === id} onClick={() => { setTab(id); setFontPicker(false); setRecording(undefined); setError('') }}>
             <Icon />{label}</button>)}
     </nav>
     {data && <div key={tab} className="panel-body settings-body surface-content">
       {tab === 'shortcuts' && <>
         <div className="settings-group">{shortcutLabels.map((label, index) =>
           <div key={label} className="setting-row">
-            <span>{label}</span>
+            <span>{label} {data.unavailableShortcuts?.includes(index) && <small className="error">快捷键被占用</small>}</span>
             <button className="shortcut" disabled={saving} data-recording={recording === index}
-              aria-label={`录制${label}快捷键`} onClick={() => setRecording(index)}
-              onBlur={() => setRecording(current => current === index ? undefined : current)}
+              aria-label={`录制${label}快捷键`} onClick={() => {
+                setRecording(index)
+                const parts = data.preferences.shortcuts[index].split('+').slice(0, -1)
+                setModifiers(parts.length ? parts : ['Ctrl'])
+              }}
               onKeyDown={event => {
-                if (recording !== index || event.key === 'Tab') return
+                if (recording !== index || event.repeat || event.key === 'Tab') return
                 event.preventDefault()
                 if (event.key === 'Escape') { setRecording(undefined); return }
                 const key = captureShortcut(event)
                 if (key) setShortcut(index, key)
+                else if (modifiers.length && /^(Key[A-Z]|Digit[0-9]|F(?:[1-9]|1[0-9]|2[0-4]))$/.test(event.code)) {
+                  setShortcut(index, [...modifiers, event.code.replace(/^(Key|Digit)/, '')].join('+'))
+                }
               }}>{recording === index ? '请按下快捷键…' : data.preferences.shortcuts[index] || '未设置'}</button>
             <ToolButton label={`清空${label}快捷键`} disabled={saving || !data.preferences.shortcuts[index]}
               onClick={() => setShortcut(index, '')}><X /></ToolButton>
           </div>)}</div>
-        <button className="system-button" disabled={saving}
-          onClick={() => void save({ ...data.preferences, shortcuts: defaultShortcuts })}>恢复默认快捷键</button>
+        <div className="chord-picker">
+          {recording !== undefined && <small>可直接按组合键，或点选修饰键后单按一个键。</small>}
+          <div className="shortcut-actions">
+            {recording !== undefined && <div className="modifier-keys">{['Ctrl', 'Alt', 'Shift', 'Super'].map(key => <button key={key} aria-pressed={modifiers.includes(key)}
+            onMouseDown={event => event.preventDefault()} onClick={() => {
+              setModifiers(current => current.includes(key) ? current.filter(m => m !== key) : [...current, key])
+              document.querySelector<HTMLButtonElement>('[data-recording="true"]')?.focus()
+            }}>{key === 'Super' ? 'Win' : key}</button>)}</div>}
+            <button className="system-button restore-shortcuts" disabled={saving}
+              onClick={() => void save({ ...data.preferences, shortcuts: defaultShortcuts }, [0, 1, 2])}>恢复默认快捷键</button>
+          </div>
+        </div>
       </>}
       {tab === 'general' && <div className="settings-group">
+        <div className="setting-row font-setting"><span>便签正文字体</span>
+          <button className="shortcut" onClick={() => setFontPicker(!fontPicker)}>{data.preferences.fontFamily || 'JetBrains Mono（内置）'} ▾</button>
+          {fontPicker && <FontPicker selected={data.preferences.fontFamily} select={fontFamily => {
+            setFontPicker(false)
+            void save({ ...data.preferences, fontFamily })
+          }} />}
+        </div>
         <label className="setting-row"><span>拖到屏幕边缘时收纳便签</span>
           <input type="checkbox" disabled={saving} checked={data.preferences.dockAtEdges}
             onChange={event => void save({ ...data.preferences, dockAtEdges: event.target.checked })} /></label>
@@ -136,10 +172,19 @@ export function SettingsPanel() {
           <div className="setting-row"><span>已归档</span><strong>{data.archived.length} 张</strong></div>
         </div>
         <p className="data-path">{data.dataPath}</p>
+        <button className="system-button" disabled={moving} onClick={async () => {
+          setMoving(true)
+          setError('')
+          try {
+            const dataPath = await invoke<string | null>('choose_data_folder')
+            if (dataPath) setData(current => current && { ...current, dataPath })
+          } catch (value) { setError(errorText(value)) }
+          finally { setMoving(false) }
+        }}>{moving ? '正在选择或迁移…' : '迁移到其他文件夹'}</button>
         <button className="system-button" onClick={() => void invoke('open_data_folder').catch(error => setError(errorText(error)))}>
           <FolderOpen /> 在资源管理器中显示</button>
       </>}
-      {error && <p className="error">{error}</p>}
+      {error && <p className="error" role="alert">{error}</p>}
     </div>}
     {!data && error && <p className="panel-body error">{error}</p>}
   </Panel>
@@ -150,7 +195,7 @@ export function AboutPanel() {
     <div className="about-body">
       <img src={icon} alt="" width="68" height="68" />
       <strong>DNote 便签</strong>
-      <p>Windows 版 · 0.1.0</p>
+      <SoftwareUpdate />
     </div>
   </Panel>
 }

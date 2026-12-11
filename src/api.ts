@@ -20,12 +20,13 @@ export type Note = {
 }
 
 export type Preferences = {
+  fontFamily: string | null
   shortcuts: [string, string, string]
   dockAtEdges: boolean
   followDesktop: boolean
 }
 
-export type Overview = { active: number; archived: Note[]; preferences: Preferences; dataPath: string }
+export type Overview = { active: number; archived: Note[]; preferences: Preferences; dataPath: string; unavailableShortcuts: number[] }
 export type Change =
   | { kind: 'color'; value: Color }
   | { kind: 'customColor'; value: string }
@@ -49,7 +50,7 @@ export function customColorStyle(color: string | null) {
 }
 
 export function hasNoteContent(doc: JSONContent): boolean {
-  return !!doc.text?.trim() || doc.type === 'image' || doc.type === 'horizontalRule'
+  return !!doc.text?.trim() || doc.type === 'image' || doc.type === 'horizontalRule' || doc.type === 'table'
     || (doc.type === 'taskItem' && doc.attrs?.checked === true)
     || (doc.content?.some(hasNoteContent) ?? false)
 }
