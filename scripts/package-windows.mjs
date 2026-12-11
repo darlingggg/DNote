@@ -5,13 +5,14 @@ import { join, resolve } from 'node:path'
 
 const { version } = JSON.parse(readFileSync('package.json', 'utf8'))
 const config = JSON.parse(readFileSync('src-tauri/tauri.conf.json', 'utf8'))
+const cargoBin = join(process.env.CARGO_HOME || join(homedir(), '.cargo'), 'bin')
+// Windows resolves PATH case-insensitively on process.env, including Git Bash's uppercase spelling.
+process.env.PATH = [cargoBin, process.env.PATH].filter(Boolean).join(';')
 const env = { ...process.env }
 env.TAURI_SIGNING_PRIVATE_KEY ||= join(homedir(), '.tauri', 'dsticky-windows.key')
 if (!process.env.TAURI_SIGNING_PRIVATE_KEY && !existsSync(env.TAURI_SIGNING_PRIVATE_KEY)) {
   throw new Error('请通过 TAURI_SIGNING_PRIVATE_KEY 指定 DNote 便签的发布签名私钥。')
 }
-const cargoBin = join(env.CARGO_HOME || join(homedir(), '.cargo'), 'bin')
-env.Path = [cargoBin, process.env.Path].join(';')
 const target = 'x86_64-pc-windows-msvc'
 const host = execFileSync('rustc', ['-vV'], { env, encoding: 'utf8' })
 const targetArgs = host.includes('host: ' + target) && !env.CARGO_BUILD_TARGET ? [] : ['--target', target]
