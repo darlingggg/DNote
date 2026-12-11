@@ -17,6 +17,26 @@ enum class NoteColor {
 };
 
 /**
+ * @brief Screen edge a note can be docked to.
+ */
+enum class DockEdge {
+    None = 0, ///< Not docked.
+    Left,     ///< Docked to the left edge.
+    Right,    ///< Docked to the right edge.
+    Top,      ///< Docked to the top edge.
+};
+
+/**
+ * @brief Converts a dock edge to its stored string value.
+ */
+QString dockEdgeToKey(DockEdge edge);
+
+/**
+ * @brief Converts a stored string to a dock edge.
+ */
+DockEdge dockEdgeFromKey(const QString &key);
+
+/**
  * @brief Persistent data for one DNote note.
  *
  * The model is intentionally independent from QtWidgets so it can be stored,
@@ -25,9 +45,13 @@ enum class NoteColor {
 struct Note {
     QString id;                 ///< Unique note identifier (UUID).
     NoteColor color = NoteColor::Yellow; ///< Background color.
+    QString customColor;        ///< Optional #RRGGBB background override.
+    QString fontFamily;         ///< Optional note font family; empty for the theme font.
     bool pinned = true;         ///< Whether the window stays above normal windows.
     bool hidden = false;        ///< Temporarily hidden from the desktop.
     bool archived = false;      ///< Completed and moved to the archive.
+    DockEdge dockEdge = DockEdge::None; ///< Screen edge the note is docked to.
+    QString dockScreen;         ///< Screen name for a docked note.
     QRect geometry;             ///< Last window geometry in global coordinates.
     QDateTime createdAt;        ///< Creation time.
     QDateTime updatedAt;        ///< Last modification time.

@@ -1,6 +1,10 @@
 #include "Theme.h"
 
 #include <QFontDatabase>
+#include <QRegularExpression>
+
+#include <algorithm>
+#include <cmath>
 
 namespace {
 
@@ -22,9 +26,74 @@ QString uiFontFamily()
     return family;
 }
 
+QColor mixColor(const QColor &from, const QColor &to, qreal factor)
+{
+    const qreal clamped = std::clamp(factor, 0.0, 1.0);
+    return QColor::fromRgbF(from.redF() + (to.redF() - from.redF()) * clamped,
+                            from.greenF() + (to.greenF() - from.greenF()) * clamped,
+                            from.blueF() + (to.blueF() - from.blueF()) * clamped,
+                            from.alphaF() + (to.alphaF() - from.alphaF()) * clamped);
+}
+
+bool validCustomColor(const QString &color)
+{
+    static const QRegularExpression pattern(QStringLiteral("^#[0-9A-Fa-f]{6}$"));
+    return pattern.match(color).hasMatch();
+}
+
 } // namespace
 
 namespace Theme {
+
+bool isDarkPaper(const QColor &paper)
+{
+    // Relative luminance in linear light; the threshold matches the Windows
+    // client so dark custom colors get light text.
+    auto linear = [](qreal channel) {
+        return channel <= 0.04045 ? channel / 12.92 : std::pow((channel + 0.055) / 1.055, 2.4);
+    };
+    const qreal luminance = 0.2126 * linear(paper.redF())
+        + 0.7152 * linear(paper.greenF())
+        + 0.0722 * linear(paper.blueF());
+    return luminance < 0.18;
+}
+
+NotePalette notePalette(NoteColor color, const QString &customColor)
+{
+    NotePalette palette;
+    switch (color) {
+    case NoteColor::Mint:
+        palette.paper = QColor(QStringLiteral("#D8F6E5"));
+        break;
+    case NoteColor::Blue:
+        palette.paper = QColor(QStringLiteral("#DDE8FF"));
+        break;
+    case NoteColor::Pink:
+        palette.paper = QColor(QStringLiteral("#FFD8E4"));
+        break;
+    case NoteColor::Yellow:
+    default:
+        palette.paper = QColor(QStringLiteral("#FFF3C4"));
+        break;
+    }
+
+    if (validCustomColor(customColor)) {
+        palette.paper = QColor(customColor);
+    }
+
+    palette.topBar = isDarkPaper(palette.paper) ? palette.paper.lighter(115)
+                                                : palette.paper.darker(103);
+    palette.ink = isDarkPaper(palette.paper) ? QColor(QStringLiteral("#F4F4F4"))
+                                             : QColor(QStringLiteral("#2B2B2B"));
+    palette.secondary = mixColor(palette.ink, palette.paper, 0.30);
+    palette.muted = mixColor(palette.ink, palette.paper, 0.55);
+    const QColor separatorBase = isDarkPaper(palette.paper) ? QColor(Qt::white) : QColor(Qt::black);
+    palette.separator = separatorBase;
+    palette.separator.setAlpha(isDarkPaper(palette.paper) ? 30 : 22);
+    palette.link = isDarkPaper(palette.paper) ? QColor(QStringLiteral("#8AB4FF"))
+                                              : QColor(QStringLiteral("#2F6FEB"));
+    return palette;
+}
 
 QColor noteBackground(NoteColor color)
 {
@@ -37,11 +106,6 @@ QColor noteBackground(NoteColor color)
     }
 }
 
-QColor noteTopBar(NoteColor color)
-{
-    return noteBackground(color).darker(103);
-}
-
 QColor textPrimary()
 {
     return QColor(QStringLiteral("#2B2B2B"));
@@ -50,16 +114,6 @@ QColor textPrimary()
 QColor textSecondary()
 {
     return QColor(QStringLiteral("#5A5A5A"));
-}
-
-QColor textMuted()
-{
-    return QColor(QStringLiteral("#8A8A8A"));
-}
-
-QColor separator()
-{
-    return QColor(0, 0, 0, 22);
 }
 
 QColor link()
@@ -72,16 +126,6 @@ QColor shadow()
     return QColor(0, 0, 0, 42);
 }
 
-QColor highlight(NoteColor color)
-{
-    switch (color) {
-    case NoteColor::Mint: return QColor(QStringLiteral("#B8F0C8"));
-    case NoteColor::Blue: return QColor(QStringLiteral("#B7D4FF"));
-    case NoteColor::Pink: return QColor(QStringLiteral("#FFC2D8"));
-    case NoteColor::Yellow:
-    default: return QColor(QStringLiteral("#FFE58A"));
-    }
-}
 
 QList<QPair<QString, QColor>> highlightColors()
 {

@@ -10,6 +10,31 @@
  */
 namespace Theme {
 
+/**
+ * @brief Per-note colors derived from a preset palette or a custom background.
+ */
+struct NotePalette {
+    QColor paper;     ///< Card background.
+    QColor topBar;    ///< Slightly shifted top-bar background.
+    QColor ink;       ///< Primary text and icon color.
+    QColor secondary; ///< Secondary text color.
+    QColor muted;     ///< Placeholder and disabled text.
+    QColor separator; ///< Separator line.
+    QColor link;      ///< Hyperlink color.
+};
+
+/**
+ * @brief Returns the full palette for a note.
+ * @param color Preset palette color.
+ * @param customColor Optional #RRGGBB override; invalid values are ignored.
+ */
+NotePalette notePalette(NoteColor color, const QString &customColor = QString());
+
+/**
+ * @brief Returns whether a background needs light text.
+ */
+bool isDarkPaper(const QColor &paper);
+
 constexpr int NoteDefaultWidth = 520;   ///< Default window width.
 constexpr int NoteDefaultHeight = 620;  ///< Default window height.
 constexpr int NoteMinWidth = 440;       ///< Minimum content width.
@@ -25,11 +50,6 @@ constexpr int ToolBarHeight = 50;       ///< Editor toolbar height.
 QColor noteBackground(NoteColor color);
 
 /**
- * @brief Returns the slightly darker top-bar background.
- */
-QColor noteTopBar(NoteColor color);
-
-/**
  * @brief Returns the primary text color.
  */
 QColor textPrimary();
@@ -40,16 +60,6 @@ QColor textPrimary();
 QColor textSecondary();
 
 /**
- * @brief Returns the muted/placeholder text color.
- */
-QColor textMuted();
-
-/**
- * @brief Returns the separator line color.
- */
-QColor separator();
-
-/**
  * @brief Returns the hyperlink color.
  */
 QColor link();
@@ -58,11 +68,6 @@ QColor link();
  * @brief Returns the window shadow color.
  */
 QColor shadow();
-
-/**
- * @brief Returns a highlight color matching a note palette.
- */
-QColor highlight(NoteColor color);
 
 /**
  * @brief Returns the highlight choices, the last one clearing the highlight.

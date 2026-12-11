@@ -1,6 +1,7 @@
 #pragma once
 
 #include "IconFactory.h"
+#include "Theme.h"
 #include "model/Note.h"
 
 #include <QMap>
@@ -46,9 +47,11 @@ public:
     explicit EditorToolBar(QWidget *parent = nullptr);
 
     /**
-     * @brief Updates the toolbar background for a note color.
+     * @brief Updates the toolbar palette for a note.
+     * @param color Preset palette color.
+     * @param customColor Optional #RRGGBB background override.
      */
-    void setNoteColor(NoteColor color);
+    void setNoteColor(NoteColor color, const QString &customColor = QString());
 
     /**
      * @brief Updates the right-side save status text.
@@ -59,6 +62,11 @@ public:
      * @brief Selects a font size in the combo without emitting a change.
      */
     void setFontSize(int pointSize);
+
+    /**
+     * @brief Updates the selection-size combo from the editor cursor.
+     */
+    void setTextPointSize(int pointSize);
 
     /**
      * @brief Synchronizes checked states with the editor cursor.
@@ -90,7 +98,12 @@ signals:
     /**
      * @brief Emitted when the font-size combo changes.
      */
-    void fontSizeChanged(int pointSize);
+    void selectionFontSizeChanged(int pointSize);
+
+    /**
+     * @brief Emitted when a text color is chosen; invalid means the default ink.
+     */
+    void textColorRequested(const QColor &color);
 
 protected:
     /**
@@ -134,14 +147,22 @@ private:
      */
     QMenu *buildHighlightMenu();
 
+    /**
+     * @brief Builds the text (foreground) colour menu.
+     */
+    QMenu *buildTextColorMenu();
+
     QHBoxLayout *m_layout = nullptr;
     QComboBox *m_styleCombo = nullptr;
     QComboBox *m_fontCombo = nullptr;
     QLabel *m_status = nullptr;
     IconButton *m_more = nullptr;
     IconButton *m_highlight = nullptr;
+    IconButton *m_textColor = nullptr;
     QMap<Action, IconButton *> m_buttons;
     QList<QWidget *> m_primaryWidgets;
     QList<QWidget *> m_compactWidgets;
     NoteColor m_color = NoteColor::Yellow;
+    Theme::NotePalette m_palette = Theme::notePalette(NoteColor::Yellow);
+    int m_notePointSize = 13;
 };

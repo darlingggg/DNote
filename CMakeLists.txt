@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(DNote VERSION 0.4.7 LANGUAGES CXX)
+project(DNote VERSION 0.5.1 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -43,6 +43,7 @@ add_executable(DNote
     src/platform/X11Hotkey.cpp
     src/ui/ArchiveWindow.cpp
     src/ui/ColorDot.cpp
+    src/ui/DockRail.cpp
     src/ui/EditorToolBar.cpp
     src/ui/IconButton.cpp
     src/ui/IconFactory.cpp
@@ -108,6 +109,7 @@ add_executable(tst_notemanager tests/tst_notemanager.cpp
     src/platform/X11Window.cpp
     src/ui/ArchiveWindow.cpp
     src/ui/ColorDot.cpp
+    src/ui/DockRail.cpp
     src/ui/EditorToolBar.cpp
     src/ui/IconButton.cpp
     src/ui/IconFactory.cpp
@@ -141,6 +143,21 @@ target_link_libraries(tst_tray PRIVATE Qt6::Widgets Qt6::DBus Qt6::Test)
 target_include_directories(tst_tray PRIVATE ${DNOTE_INCLUDE_DIRS})
 add_test(NAME tst_tray COMMAND tst_tray)
 set_tests_properties(tst_tray PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+add_executable(tst_dock tests/tst_dock.cpp
+    src/ui/DockRail.cpp
+    src/ui/Theme.cpp
+    src/platform/X11Window.cpp
+)
+target_link_libraries(tst_dock PRIVATE
+    dnote_model
+    Qt6::Widgets
+    Qt6::Test
+    X11::X11
+)
+target_include_directories(tst_dock PRIVATE ${DNOTE_INCLUDE_DIRS})
+add_test(NAME tst_dock COMMAND tst_dock)
+set_tests_properties(tst_dock PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 include(GNUInstallDirs)
 

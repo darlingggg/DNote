@@ -3,6 +3,7 @@
 #include <QKeySequence>
 #include <QWidget>
 
+class QCheckBox;
 class QKeySequenceEdit;
 class QLabel;
 class QPushButton;
@@ -32,6 +33,11 @@ public:
      */
     void setDataCounts(int active, int archived);
 
+    /**
+     * @brief Updates the edge-docking checkbox without emitting a change.
+     */
+    void setDockAtEdges(bool enabled);
+
 signals:
     /**
      * @brief Emitted when any shortcut editor changes.
@@ -49,6 +55,11 @@ signals:
      * @brief Emitted when the user asks to open the data directory.
      */
     void openDataDirRequested();
+
+    /**
+     * @brief Emitted when the edge-docking checkbox changes.
+     */
+    void dockAtEdgesChanged(bool enabled);
 
     /**
      * @brief Emitted when the preferences window is shown or hidden.
@@ -83,16 +94,23 @@ private:
     QWidget *buildDataPage();
 
     /**
+     * @brief Builds the general behavior page.
+     */
+    QWidget *buildGeneralPage();
+
+    /**
      * @brief Emits the current shortcut values.
      */
     void emitShortcuts();
 
     QStackedWidget *m_stack = nullptr;
     QPushButton *m_shortcutTab = nullptr;
+    QPushButton *m_generalTab = nullptr;
     QPushButton *m_dataTab = nullptr;
     QKeySequenceEdit *m_newEdit = nullptr;
     QKeySequenceEdit *m_showAllEdit = nullptr;
     QKeySequenceEdit *m_hideAllEdit = nullptr;
+    QCheckBox *m_dockCheckbox = nullptr;
     QLabel *m_countsLabel = nullptr;
     QKeySequence m_acceptedNew;
     QKeySequence m_acceptedShowAll;

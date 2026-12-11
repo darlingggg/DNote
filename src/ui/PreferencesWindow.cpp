@@ -5,6 +5,7 @@
 
 #include <QApplication>
 #include <QButtonGroup>
+#include <QCheckBox>
 #include <QDebug>
 #include <QFrame>
 #include <QHBoxLayout>
@@ -14,6 +15,7 @@
 #include <QPainter>
 #include <QPushButton>
 #include <QScreen>
+#include <QSignalBlocker>
 #include <QStackedWidget>
 #include <QToolTip>
 #include <QVBoxLayout>
@@ -129,10 +131,11 @@ PreferencesWindow::PreferencesWindow(QWidget *parent)
     tabLayout->setSpacing(2);
     tabs->setStyleSheet(QStringLiteral("background: rgba(0,0,0,0.06); border-radius: 10px;"));
     m_shortcutTab = new QPushButton(QStringLiteral("快捷键"), tabs);
+    m_generalTab = new QPushButton(QStringLiteral("通用"), tabs);
     m_dataTab = new QPushButton(QStringLiteral("数据"), tabs);
     auto *group = new QButtonGroup(this);
     group->setExclusive(true);
-    for (auto *button : {m_shortcutTab, m_dataTab}) {
+    for (auto *button : {m_shortcutTab, m_generalTab, m_dataTab}) {
         button->setCheckable(true);
         button->setCursor(Qt::PointingHandCursor);
         button->setStyleSheet(QStringLiteral(
@@ -149,12 +152,14 @@ PreferencesWindow::PreferencesWindow(QWidget *parent)
 
     m_stack = new QStackedWidget(card);
     m_stack->addWidget(buildShortcutsPage());
+    m_stack->addWidget(buildGeneralPage());
     m_stack->addWidget(buildDataPage());
     cardLayout->addSpacing(16);
     cardLayout->addWidget(m_stack, 1);
 
     connect(m_shortcutTab, &QPushButton::clicked, this, [this] { m_stack->setCurrentIndex(0); });
-    connect(m_dataTab, &QPushButton::clicked, this, [this] { m_stack->setCurrentIndex(1); });
+    connect(m_generalTab, &QPushButton::clicked, this, [this] { m_stack->setCurrentIndex(1); });
+    connect(m_dataTab, &QPushButton::clicked, this, [this] { m_stack->setCurrentIndex(2); });
 
     outer->addWidget(card);
 }
@@ -243,6 +248,43 @@ QWidget *PreferencesWindow::buildShortcutsPage()
     return page;
 }
 
+QWidget *PreferencesWindow::buildGeneralPage()
+{
+    auto *page = new QWidget;
+    page->setStyleSheet(QStringLiteral("background: transparent;"));
+    auto *layout = new QVBoxLayout(page);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(12);
+
+    auto *card = new QFrame(page);
+    card->setStyleSheet(QStringLiteral(
+        "QFrame { background: #FDFDFC; border: 1px solid rgba(0,0,0,0.09); border-radius: 10px; }"));
+    auto *cardLayout = new QVBoxLayout(card);
+    cardLayout->setContentsMargins(20, 18, 20, 18);
+    cardLayout->setSpacing(8);
+
+    m_dockCheckbox = new QCheckBox(QStringLiteral("拖到屏幕边缘时收纳便签"), card);
+    m_dockCheckbox->setCursor(Qt::PointingHandCursor);
+    m_dockCheckbox->setStyleSheet(QStringLiteral(
+        "QCheckBox { color: #2B2B2B; font-size: 14px; spacing: 10px; }"
+        "QCheckBox::indicator { width: 18px; height: 18px; }"));
+    connect(m_dockCheckbox, &QCheckBox::toggled, this, [this](bool enabled) {
+        if (!m_updating)
+            emit dockAtEdgesChanged(enabled);
+    });
+    cardLayout->addWidget(m_dockCheckbox);
+
+    auto *hint = new QLabel(QStringLiteral("把便签拖到屏幕左侧、右侧或顶部，便签会收纳成边缘标签；点击标签即可展开。"), card);
+    hint->setWordWrap(true);
+    hint->setStyleSheet(QStringLiteral("color: #7A7A7A; font-size: 11px;"));
+    hint->setContentsMargins(28, 0, 0, 0);
+    cardLayout->addWidget(hint);
+
+    layout->addWidget(card);
+    layout->addStretch(1);
+    return page;
+}
+
 QWidget *PreferencesWindow::buildDataPage()
 {
     auto *page = new QWidget;
@@ -319,6 +361,14 @@ void PreferencesWindow::setShortcuts(const QKeySequence &newShortcut,
 void PreferencesWindow::setDataCounts(int active, int archived)
 {
     m_countsLabel->setText(QStringLiteral("%1 张使用中 · %2 张已归档").arg(active).arg(archived));
+}
+
+void PreferencesWindow::setDockAtEdges(bool enabled)
+{
+    if (!m_dockCheckbox)
+        return;
+    QSignalBlocker blocker(m_dockCheckbox);
+    m_dockCheckbox->setChecked(enabled);
 }
 
 void PreferencesWindow::emitShortcuts()

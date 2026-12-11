@@ -62,6 +62,17 @@ void Settings::restoreShortcutDefaults()
     m_settings.sync();
 }
 
+bool Settings::dockAtEdges() const
+{
+    return m_settings.value(QStringLiteral("behavior/dockAtEdges"), true).toBool();
+}
+
+void Settings::setDockAtEdges(bool enabled)
+{
+    m_settings.setValue(QStringLiteral("behavior/dockAtEdges"), enabled);
+    m_settings.sync();
+}
+
 bool Settings::firstRun() const
 {
     return m_settings.value(QStringLiteral("app/firstRun"), true).toBool();

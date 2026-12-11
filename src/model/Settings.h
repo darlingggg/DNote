@@ -57,6 +57,16 @@ public:
     void restoreShortcutDefaults();
 
     /**
+     * @brief Returns whether dragging a note to a screen edge docks it.
+     */
+    bool dockAtEdges() const;
+
+    /**
+     * @brief Stores the edge-docking preference.
+     */
+    void setDockAtEdges(bool enabled);
+
+    /**
      * @brief Returns true until the welcome note has been created.
      */
     bool firstRun() const;

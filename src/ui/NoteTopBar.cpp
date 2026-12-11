@@ -27,13 +27,13 @@ NoteTopBar::NoteTopBar(QWidget *parent)
     layout->setContentsMargins(14, 9, 10, 9);
     layout->setSpacing(2);
 
-    auto *grip = new QLabel(this);
-    grip->setFixedSize(30, 30);
-    grip->setPixmap(IconFactory::make(IconType::Grip, Theme::textSecondary(), 20).pixmap(20, 20));
-    grip->setAlignment(Qt::AlignCenter);
-    grip->setAttribute(Qt::WA_TransparentForMouseEvents);
-    grip->setToolTip(QStringLiteral("拖动便签"));
-    layout->addWidget(grip);
+    m_grip = new QLabel(this);
+    m_grip->setFixedSize(30, 30);
+    m_grip->setPixmap(IconFactory::make(IconType::Grip, Theme::textSecondary(), 20).pixmap(20, 20));
+    m_grip->setAlignment(Qt::AlignCenter);
+    m_grip->setAttribute(Qt::WA_TransparentForMouseEvents);
+    m_grip->setToolTip(QStringLiteral("拖动便签"));
+    layout->addWidget(m_grip);
     layout->addSpacing(4);
 
     auto *colors = new QWidget(this);
@@ -52,29 +52,29 @@ NoteTopBar::NoteTopBar(QWidget *parent)
     layout->addWidget(colors);
     layout->addStretch(1);
 
-    auto *appearanceButton = new IconButton(IconType::Palette, Theme::textPrimary(), 22, this);
+    auto *appearanceButton = new IconButton(IconType::Palette, m_palette.ink, 22, this);
     appearanceButton->setToolTip(QStringLiteral("外观与编辑"));
     connect(appearanceButton, &QToolButton::clicked, this, &NoteTopBar::appearanceRequested);
     layout->addWidget(appearanceButton);
 
-    auto *newButton = new IconButton(IconType::Plus, Theme::textPrimary(), 22, this);
+    auto *newButton = new IconButton(IconType::Plus, m_palette.ink, 22, this);
     newButton->setToolTip(QStringLiteral("新建便签"));
     connect(newButton, &QToolButton::clicked, this, &NoteTopBar::newNoteRequested);
     layout->addWidget(newButton);
 
-    m_pin = new IconButton(IconType::Pin, Theme::textPrimary(), 22, this);
+    m_pin = new IconButton(IconType::Pin, m_palette.ink, 22, this);
     m_pin->setCheckable(true);
     m_pin->setToolTip(QStringLiteral("置顶"));
     connect(m_pin, &QToolButton::toggled, this, &NoteTopBar::pinToggled);
     layout->addWidget(m_pin);
 
-    m_bell = new IconButton(IconType::Bell, Theme::textPrimary(), 22, this);
+    m_bell = new IconButton(IconType::Bell, m_palette.ink, 22, this);
     m_bell->setCheckable(true);
     m_bell->setToolTip(QStringLiteral("设置提醒"));
     connect(m_bell, &QToolButton::clicked, this, &NoteTopBar::reminderRequested);
     layout->addWidget(m_bell);
 
-    auto *hideButton = new IconButton(IconType::EyeOff, Theme::textPrimary(), 22, this);
+    auto *hideButton = new IconButton(IconType::EyeOff, m_palette.ink, 22, this);
     hideButton->setToolTip(QStringLiteral("暂时收起"));
     connect(hideButton, &QToolButton::clicked, this, &NoteTopBar::hideRequested);
     layout->addWidget(hideButton);
@@ -83,12 +83,12 @@ NoteTopBar::NoteTopBar(QWidget *parent)
     // to keep the two buttons from being mis-clicked.
     layout->addSpacing(6);
 
-    auto *archiveButton = new IconButton(IconType::CheckCircle, Theme::textPrimary(), 22, this);
+    auto *archiveButton = new IconButton(IconType::CheckCircle, m_palette.ink, 22, this);
     archiveButton->setToolTip(QStringLiteral("完成并归档"));
     connect(archiveButton, &QToolButton::clicked, this, &NoteTopBar::archiveRequested);
     layout->addWidget(archiveButton);
 
-    auto *deleteButton = new IconButton(IconType::Trash, Theme::textPrimary(), 22, this);
+    auto *deleteButton = new IconButton(IconType::Trash, m_palette.ink, 22, this);
     deleteButton->setToolTip(QStringLiteral("永久删除"));
     connect(deleteButton, &QToolButton::clicked, this, &NoteTopBar::deleteRequested);
     layout->addWidget(deleteButton);
@@ -97,11 +97,18 @@ NoteTopBar::NoteTopBar(QWidget *parent)
     setPinned(true);
 }
 
-void NoteTopBar::setNoteColor(NoteColor color)
+void NoteTopBar::setNoteColor(NoteColor color, const QString &customColor)
 {
     m_color = color;
-    for (ColorDot *dot : m_dots)
-        dot->setSelected(dot->noteColor() == color);
+    m_palette = Theme::notePalette(color, customColor);
+    const bool custom = !customColor.isEmpty();
+    for (ColorDot *dot : m_dots) {
+        dot->setSelected(!custom && dot->noteColor() == color);
+    }
+    if (m_grip)
+        m_grip->setPixmap(IconFactory::make(IconType::Grip, m_palette.secondary, 20).pixmap(20, 20));
+    for (IconButton *button : findChildren<IconButton *>())
+        button->setIconColor(m_palette.ink);
     update();
 }
 
@@ -140,11 +147,11 @@ void NoteTopBar::paintEvent(QPaintEvent *)
     path.lineTo(0, rect.height());
     path.closeSubpath();
     painter.fillPath(path, [this] {
-        QColor color = Theme::noteTopBar(m_color);
+        QColor color = m_palette.topBar;
         color.setAlphaF(m_opacity);
         return color;
     }());
-    painter.setPen(Theme::separator());
+    painter.setPen(m_palette.separator);
     painter.drawLine(QPointF(0, rect.height() - 1), QPointF(rect.width(), rect.height() - 1));
 }
 

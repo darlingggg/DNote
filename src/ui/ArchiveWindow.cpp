@@ -19,14 +19,14 @@
 
 namespace {
 
-QLabel *makeColorDot(NoteColor color, QWidget *parent)
+QLabel *makeColorDot(NoteColor color, const QString &customColor, QWidget *parent)
 {
     QPixmap pixmap(12, 12);
     pixmap.fill(Qt::transparent);
     QPainter painter(&pixmap);
     painter.setRenderHint(QPainter::Antialiasing);
     painter.setPen(Qt::NoPen);
-    painter.setBrush(Theme::noteBackground(color));
+    painter.setBrush(Theme::notePalette(color, customColor).paper);
     painter.drawEllipse(QRectF(0, 0, 12, 12));
     painter.end();
     auto *label = new QLabel(parent);
@@ -213,7 +213,7 @@ QWidget *ArchiveWindow::createRow(const Note &note)
     layout->setContentsMargins(4, 12, 4, 12);
     layout->setSpacing(12);
 
-    layout->addWidget(makeColorDot(note.color, row));
+    layout->addWidget(makeColorDot(note.color, note.customColor, row));
 
     auto *textLayout = new QVBoxLayout;
     textLayout->setContentsMargins(0, 0, 0, 0);

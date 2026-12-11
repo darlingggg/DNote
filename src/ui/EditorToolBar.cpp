@@ -28,6 +28,20 @@ QIcon highlightIcon(const QColor &color)
     return QIcon(pixmap);
 }
 
+// Text color choices shared by the toolbar popup and the overflow menu.
+const QList<QPair<QString, QColor>> &inkColors()
+{
+    static const QList<QPair<QString, QColor>> colors = {
+        {QStringLiteral("深灰"), QColor(QStringLiteral("#242429"))},
+        {QStringLiteral("红色"), QColor(QStringLiteral("#A3273A"))},
+        {QStringLiteral("橙色"), QColor(QStringLiteral("#855100"))},
+        {QStringLiteral("绿色"), QColor(QStringLiteral("#146648"))},
+        {QStringLiteral("蓝色"), QColor(QStringLiteral("#1657AD"))},
+        {QStringLiteral("紫色"), QColor(QStringLiteral("#753797"))},
+    };
+    return colors;
+}
+
 } // namespace
 
 EditorToolBar::EditorToolBar(QWidget *parent)
@@ -59,7 +73,7 @@ void EditorToolBar::buildUi()
     m_layout->addWidget(m_styleCombo);
     addSeparator();
 
-    const QColor iconColor = Theme::textPrimary();
+    const QColor iconColor = m_palette.ink;
     auto add = [this](IconType type, const QString &tip, Action action, bool checkable) {
         return addButton(type, tip, action, checkable);
     };
@@ -69,14 +83,15 @@ void EditorToolBar::buildUi()
     add(IconType::Todo, QStringLiteral("待办清单  Ctrl+Shift+9"), Action::Todo, true);
 
     m_fontCombo = new QComboBox(this);
-    for (int size : {12, 13, 14, 15, 16, 18})
+    m_fontCombo->addItem(QStringLiteral("正文"), 0);
+    for (int size : {12, 14, 16, 18, 20, 24, 30, 36})
         m_fontCombo->addItem(QStringLiteral("%1").arg(size), size);
-    m_fontCombo->setFixedWidth(50);
+    m_fontCombo->setFixedWidth(58);
     m_fontCombo->setCursor(Qt::PointingHandCursor);
-    m_fontCombo->setToolTip(QStringLiteral("正文字号"));
+    m_fontCombo->setToolTip(QStringLiteral("选中文字字号"));
     m_fontCombo->setStyleSheet(m_styleCombo->styleSheet());
     connect(m_fontCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int index) {
-        emit fontSizeChanged(m_fontCombo->itemData(index).toInt());
+        emit selectionFontSizeChanged(m_fontCombo->itemData(index).toInt());
     });
     m_layout->addWidget(m_fontCombo);
 
@@ -98,8 +113,15 @@ void EditorToolBar::buildUi()
     m_highlight->setMenu(buildHighlightMenu());
     m_layout->addWidget(m_highlight);
 
+    m_textColor = new IconButton(IconType::TextInk, iconColor, 20, this);
+    m_textColor->setFixedSize(28, 28);
+    m_textColor->setToolTip(QStringLiteral("文字颜色"));
+    m_textColor->setPopupMode(QToolButton::InstantPopup);
+    m_textColor->setMenu(buildTextColorMenu());
+    m_layout->addWidget(m_textColor);
+
     m_primaryWidgets = {link, image, undo, redo, m_fontCombo};
-    m_compactWidgets = {underline, strike, code, codeBlock, rule, m_highlight};
+    m_compactWidgets = {underline, strike, code, codeBlock, rule, m_highlight, m_textColor};
 
     m_more = new IconButton(IconType::More, iconColor, 20, this);
     m_more->setFixedSize(28, 28);
@@ -121,7 +143,7 @@ void EditorToolBar::buildUi()
 
 IconButton *EditorToolBar::addButton(IconType type, const QString &tooltip, Action action, bool checkable)
 {
-    auto *button = new IconButton(type, Theme::textPrimary(), 20, this);
+    auto *button = new IconButton(type, m_palette.ink, 20, this);
     button->setFixedSize(28, 28);
     button->setToolTip(tooltip);
     button->setCheckable(checkable);
@@ -160,6 +182,25 @@ QMenu *EditorToolBar::buildHighlightMenu()
     return menu;
 }
 
+QMenu *EditorToolBar::buildTextColorMenu()
+{
+    auto *menu = new QMenu(this);
+    menu->setStyleSheet(QStringLiteral(
+        "QMenu { background: #FFFDF7; border: 1px solid rgba(0,0,0,0.12); border-radius: 8px; padding: 5px; }"
+        "QMenu::item { padding: 6px 18px 6px 10px; border-radius: 5px; color: #2B2B2B; }"
+        "QMenu::item:selected { background: rgba(0,0,0,0.07); }"));
+    QAction *reset = menu->addAction(QStringLiteral("默认文字颜色"));
+    connect(reset, &QAction::triggered, this, [this] { emit textColorRequested(QColor()); });
+    menu->addSeparator();
+    for (const auto &entry : inkColors()) {
+        QAction *action = menu->addAction(highlightIcon(entry.second), entry.first);
+        connect(action, &QAction::triggered, this, [this, color = entry.second] {
+            emit textColorRequested(color);
+        });
+    }
+    return menu;
+}
+
 void EditorToolBar::addMoreMenu()
 {
     auto *menu = new QMenu(this);
@@ -174,6 +215,16 @@ void EditorToolBar::addMoreMenu()
         QAction *action = highlightMenu->addAction(highlightIcon(entry.second), entry.first);
         connect(action, &QAction::triggered, this, [this, color = entry.second] {
             emit highlightRequested(color);
+        });
+    }
+    auto *textColorMenu = menu->addMenu(QStringLiteral("文字颜色"));
+    textColorMenu->setStyleSheet(menu->styleSheet());
+    QAction *resetInk = textColorMenu->addAction(QStringLiteral("默认文字颜色"));
+    connect(resetInk, &QAction::triggered, this, [this] { emit textColorRequested(QColor()); });
+    for (const auto &entry : inkColors()) {
+        QAction *action = textColorMenu->addAction(highlightIcon(entry.second), entry.first);
+        connect(action, &QAction::triggered, this, [this, color = entry.second] {
+            emit textColorRequested(color);
         });
     }
     menu->addSeparator();
@@ -199,9 +250,32 @@ void EditorToolBar::addMoreMenu()
     m_more->setMenu(menu);
 }
 
-void EditorToolBar::setNoteColor(NoteColor color)
+void EditorToolBar::setNoteColor(NoteColor color, const QString &customColor)
 {
     m_color = color;
+    m_palette = Theme::notePalette(color, customColor);
+
+    const QString comboStyle = QStringLiteral(
+        "QComboBox { border: none; background: transparent; padding: 2px 4px; color: %1; }"
+        "QComboBox:hover { background: rgba(127,127,127,0.12); border-radius: 6px; }"
+        "QComboBox::drop-down { border: none; width: 14px; }"
+        "QComboBox QAbstractItemView { background: %2; color: %1; border: 1px solid rgba(127,127,127,0.25); }")
+        .arg(m_palette.ink.name(QColor::HexRgb), m_palette.paper.name(QColor::HexRgb));
+    if (m_styleCombo)
+        m_styleCombo->setStyleSheet(comboStyle);
+    if (m_fontCombo)
+        m_fontCombo->setStyleSheet(comboStyle);
+    for (IconButton *button : m_buttons)
+        button->setIconColor(m_palette.ink);
+    if (m_highlight)
+        m_highlight->setIconColor(m_palette.ink);
+    if (m_textColor)
+        m_textColor->setIconColor(m_palette.ink);
+    if (m_more)
+        m_more->setIconColor(m_palette.ink);
+    if (m_status)
+        m_status->setStyleSheet(QStringLiteral("color: %1; font-size: 11px;")
+                                    .arg(m_palette.muted.name(QColor::HexRgb)));
     update();
 }
 
@@ -245,11 +319,19 @@ void EditorToolBar::setHeadingLevel(int level)
 
 void EditorToolBar::setFontSize(int pointSize)
 {
+    m_notePointSize = pointSize;
+}
+
+void EditorToolBar::setTextPointSize(int pointSize)
+{
     if (!m_fontCombo)
         return;
-    const int index = m_fontCombo->findData(pointSize);
-    if (index < 0)
-        return;
+    int index = 0;
+    if (pointSize > 0 && pointSize != m_notePointSize) {
+        const int found = m_fontCombo->findData(pointSize);
+        if (found >= 0)
+            index = found;
+    }
     QSignalBlocker blocker(m_fontCombo);
     m_fontCombo->setCurrentIndex(index);
 }
@@ -257,7 +339,7 @@ void EditorToolBar::setFontSize(int pointSize)
 void EditorToolBar::paintEvent(QPaintEvent *)
 {
     QPainter painter(this);
-    painter.setPen(Theme::separator());
+    painter.setPen(m_palette.separator);
     painter.drawLine(0, 0, width(), 0);
 }
 

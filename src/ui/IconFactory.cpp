@@ -152,6 +152,14 @@ QIcon make(IconType type, const QColor &color, int size)
         drawTextIcon(painter, QStringLiteral("A"));
         painter.drawLine(QPointF(5, 20.5), QPointF(19, 20.5));
         break;
+    case IconType::TextInk:
+        drawTextIcon(painter, QStringLiteral("A"));
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(color);
+        painter.drawRoundedRect(QRectF(7, 18.5, 10, 3.5), 1.75, 1.75);
+        painter.setPen(pen);
+        painter.setBrush(Qt::NoBrush);
+        break;
     case IconType::Palette:
         painter.drawEllipse(QRectF(4, 4, 16, 16));
         painter.setPen(Qt::NoPen);

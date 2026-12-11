@@ -9,10 +9,12 @@
 
 #include <QApplication>
 #include <QCloseEvent>
+#include <QColorDialog>
 #include <QCursor>
 #include <QDateTime>
 #include <QEnterEvent>
 #include <QFileDialog>
+#include <QFontDialog>
 #include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QImage>
@@ -137,6 +139,7 @@ void NoteWindow::connectSignals()
 {
     connect(m_topBar, &NoteTopBar::colorSelected, this, [this](NoteColor color) {
         m_note.color = color;
+        m_note.customColor.clear();
         applyColor();
         saveNow();
     });
@@ -162,17 +165,23 @@ void NoteWindow::connectSignals()
     connect(m_topBar, &NoteTopBar::appearanceRequested, this, &NoteWindow::showMoreMenu);
     connect(m_topBar, &NoteTopBar::dragStarted, this, [this](const QPoint &globalPosition) {
         m_dragging = true;
+        m_dragMoved = false;
         m_dragOffset = globalPosition - frameGeometry().topLeft();
     });
     connect(m_topBar, &NoteTopBar::dragMoved, this, [this](const QPoint &globalPosition) {
-        if (m_dragging)
+        if (m_dragging) {
+            m_dragMoved = true;
             move(globalPosition - m_dragOffset);
+        }
     });
     connect(m_topBar, &NoteTopBar::dragFinished, this, [this] {
         m_dragging = false;
         snapToEdges();
         m_note.geometry.moveTopLeft(geometry().topLeft());
         m_geometryTimer.start();
+        if (m_dragMoved)
+            emit dragFinished(m_note.id, QCursor::pos());
+        m_dragMoved = false;
     });
 
     connect(m_editor, &NoteEditor::contentChanged, this, &NoteWindow::scheduleSave);
@@ -212,10 +221,13 @@ void NoteWindow::connectSignals()
 
     connect(m_toolBar, &EditorToolBar::headingLevelChanged, m_editor, &NoteEditor::setHeadingLevel);
     connect(m_toolBar, &EditorToolBar::highlightRequested, m_editor, &NoteEditor::setHighlight);
-    connect(m_toolBar, &EditorToolBar::fontSizeChanged, this, [this](int pointSize) {
-        m_note.fontPointSize = pointSize;
-        applyFontSize();
-        saveNow();
+    connect(m_toolBar, &EditorToolBar::textColorRequested, this, [this](const QColor &color) {
+        m_editor->setTextColor(color);
+        scheduleSave();
+    });
+    connect(m_toolBar, &EditorToolBar::selectionFontSizeChanged, this, [this](int pointSize) {
+        m_editor->setSelectionFontPointSize(pointSize);
+        scheduleSave();
     });
     connect(m_toolBar, &EditorToolBar::actionTriggered, this, [this](EditorToolBar::Action action) {
         switch (action) {
@@ -268,6 +280,7 @@ void NoteWindow::setNote(const Note &note)
     m_topBar->setPinned(note.pinned);
     m_topBar->setReminderActive(note.reminderAt.isValid());
     applyColor();
+    applyFontSize();
     applyPinned();
     updateReminderLabel();
     updateFormatState();
@@ -315,9 +328,14 @@ void NoteWindow::setReminder(const QDateTime &dateTime)
 
 void NoteWindow::applyColor()
 {
-    m_topBar->setNoteColor(m_note.color);
-    m_toolBar->setNoteColor(m_note.color);
-    m_editor->setNoteColor(m_note.color);
+    m_topBar->setNoteColor(m_note.color, m_note.customColor);
+    m_toolBar->setNoteColor(m_note.color, m_note.customColor);
+    m_editor->setNoteColor(m_note.color, m_note.customColor);
+    if (m_reminderLabel) {
+        const Theme::NotePalette palette = Theme::notePalette(m_note.color, m_note.customColor);
+        m_reminderLabel->setStyleSheet(QStringLiteral("color: %1; font-size: 10px;")
+                                           .arg(palette.muted.name(QColor::HexRgb)));
+    }
     update();
 }
 
@@ -361,6 +379,7 @@ void NoteWindow::updateFormatState()
                               m_editor->strike(), bullet, number, m_editor->inTodo(),
                               m_editor->inCodeBlock());
     m_toolBar->setHeadingLevel(m_editor->headingLevel());
+    m_toolBar->setTextPointSize(qRound(m_editor->currentTextPointSize()));
 }
 
 void NoteWindow::scheduleSave()
@@ -423,7 +442,7 @@ void NoteWindow::paintEvent(QPaintEvent *)
         painter.drawRoundedRect(card.adjusted(-i, -i + 3, i, i + 3),
                                 Theme::CornerRadius + i, Theme::CornerRadius + i);
     }
-    QColor background = Theme::noteBackground(m_note.color);
+    QColor background = Theme::notePalette(m_note.color, m_note.customColor).paper;
     background.setAlphaF(m_note.opacity);
     painter.setBrush(background);
     painter.setPen(QPen(QColor(0, 0, 0, m_active ? 72 : 26), m_active ? 1.4 : 1.0));
@@ -652,10 +671,13 @@ void NoteWindow::applyOpacity()
 
 void NoteWindow::applyFontSize()
 {
-    if (m_editor)
+    if (m_editor) {
         m_editor->setBaseFontPointSize(m_note.fontPointSize);
+        m_editor->setNoteFontFamily(m_note.fontFamily);
+    }
     if (m_toolBar)
         m_toolBar->setFontSize(m_note.fontPointSize);
+    updateFormatState();
 }
 
 void NoteWindow::insertImageFromDialog()
@@ -679,6 +701,47 @@ void NoteWindow::showMoreMenu()
         "QMenu::item { padding: 6px 22px 6px 12px; border-radius: 5px; color: #2B2B2B; }"
         "QMenu::item:selected { background: rgba(0,0,0,0.07); }"
         "QMenu::separator { height: 1px; background: rgba(0,0,0,0.08); margin: 5px 8px; }"));
+
+    const Theme::NotePalette palette = Theme::notePalette(m_note.color, m_note.customColor);
+
+    QAction *customColor = menu.addAction(QStringLiteral("自定义颜色…"));
+    connect(customColor, &QAction::triggered, this, [this, palette] {
+        const QColor chosen = QColorDialog::getColor(palette.paper, this, QStringLiteral("便签颜色"));
+        if (!chosen.isValid())
+            return;
+        m_note.customColor = chosen.name(QColor::HexRgb).toUpper();
+        applyColor();
+        saveNow();
+    });
+    if (!m_note.customColor.isEmpty()) {
+        QAction *resetColor = menu.addAction(QStringLiteral("恢复预设颜色"));
+        connect(resetColor, &QAction::triggered, this, [this] {
+            m_note.customColor.clear();
+            applyColor();
+            saveNow();
+        });
+    }
+
+    QAction *fontFamily = menu.addAction(QStringLiteral("便签字体…"));
+    connect(fontFamily, &QAction::triggered, this, [this] {
+        bool accepted = false;
+        const QFont picked = QFontDialog::getFont(&accepted, m_editor->font(), this,
+                                                  QStringLiteral("便签字体"));
+        if (!accepted)
+            return;
+        m_note.fontFamily = picked.family();
+        applyFontSize();
+        saveNow();
+    });
+    if (!m_note.fontFamily.isEmpty()) {
+        QAction *resetFont = menu.addAction(QStringLiteral("恢复默认字体"));
+        connect(resetFont, &QAction::triggered, this, [this] {
+            m_note.fontFamily.clear();
+            applyFontSize();
+            saveNow();
+        });
+    }
+    menu.addSeparator();
 
     QMenu *opacityMenu = menu.addMenu(QStringLiteral("透明度"));
     opacityMenu->setStyleSheet(menu.styleSheet());

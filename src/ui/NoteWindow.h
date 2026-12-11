@@ -118,6 +118,13 @@ signals:
      */
     void windowActivated(const QString &id);
 
+    /**
+     * @brief Reports the end of a top-bar drag.
+     * @param id Note identifier.
+     * @param globalPosition Cursor position in global coordinates.
+     */
+    void dragFinished(const QString &id, const QPoint &globalPosition);
+
 protected:
     /**
      * @brief Paints the shadow, card background and active border.
@@ -272,6 +279,7 @@ private:
     QTimer m_geometryTimer;
 
     bool m_dragging = false;
+    bool m_dragMoved = false;
     QPoint m_dragOffset;
     bool m_resizing = false;
     Qt::Edges m_resizeEdges;

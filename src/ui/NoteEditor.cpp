@@ -248,7 +248,7 @@ NoteEditor::NoteEditor(QWidget *parent)
     document()->setDocumentMargin(0);
     document()->setDefaultFont(Theme::editorFont(13));
     setFont(Theme::editorFont(13));
-    setTextColor(Theme::textPrimary());
+    setTextColor(m_palette.ink);
     setStyleSheet(QStringLiteral(
         "QTextEdit { background: transparent; border: none; padding: 0; }"
         "QScrollBar:vertical { width: 8px; background: transparent; margin: 2px 0; }"
@@ -258,10 +258,10 @@ NoteEditor::NoteEditor(QWidget *parent)
 
     QPalette pal = palette();
     pal.setColor(QPalette::Base, Qt::transparent);
-    pal.setColor(QPalette::Text, Theme::textPrimary());
-    pal.setColor(QPalette::PlaceholderText, Theme::textMuted());
+    pal.setColor(QPalette::Text, m_palette.ink);
+    pal.setColor(QPalette::PlaceholderText, m_palette.muted);
     pal.setColor(QPalette::Highlight, QColor(0, 0, 0, 35));
-    pal.setColor(QPalette::HighlightedText, Theme::textPrimary());
+    pal.setColor(QPalette::HighlightedText, m_palette.ink);
     setPalette(pal);
     viewport()->setAutoFillBackground(false);
 
@@ -275,13 +275,118 @@ NoteEditor::NoteEditor(QWidget *parent)
     connect(this, &QTextEdit::cursorPositionChanged, this, &NoteEditor::formatStateChanged);
 }
 
-void NoteEditor::setNoteColor(NoteColor color)
+void NoteEditor::setNoteColor(NoteColor color, const QString &customColor)
 {
+    const Theme::NotePalette oldPalette = m_palette;
     m_color = color;
+    m_palette = Theme::notePalette(color, customColor);
     QPalette pal = palette();
-    pal.setColor(QPalette::Highlight, Theme::noteBackground(color).darker(112));
-    pal.setColor(QPalette::HighlightedText, Theme::textPrimary());
+    pal.setColor(QPalette::Text, m_palette.ink);
+    pal.setColor(QPalette::PlaceholderText, m_palette.muted);
+    pal.setColor(QPalette::Highlight,
+                 Theme::isDarkPaper(m_palette.paper) ? m_palette.paper.lighter(130)
+                                                     : m_palette.paper.darker(112));
+    pal.setColor(QPalette::HighlightedText, m_palette.ink);
     setPalette(pal);
+    if (oldPalette.ink != m_palette.ink || oldPalette.secondary != m_palette.secondary
+        || oldPalette.muted != m_palette.muted || oldPalette.link != m_palette.link)
+        applyInkColor(oldPalette, m_palette);
+    viewport()->update();
+}
+
+void NoteEditor::setNoteFontFamily(const QString &family)
+{
+    m_fontFamily = family;
+    QFont font = Theme::editorFont(m_baseFontPointSize);
+    if (!family.isEmpty())
+        font.setFamily(family);
+    document()->setDefaultFont(font);
+    setFont(font);
+    document()->markContentsDirty(0, document()->characterCount());
+    viewport()->update();
+}
+
+
+void NoteEditor::setTextColor(const QColor &color)
+{
+    QTextCharFormat format;
+    format.setForeground(color.isValid() ? color : m_palette.ink);
+    mergeCurrentCharFormat(format);
+    emit formatStateChanged();
+}
+
+void NoteEditor::setSelectionFontPointSize(int pointSize)
+{
+    const qreal size = pointSize <= 0 ? m_baseFontPointSize
+                                      : std::clamp(qreal(pointSize), 8.0, 48.0);
+    QTextCharFormat format;
+    format.setFontPointSize(size);
+    mergeCurrentCharFormat(format);
+    emit formatStateChanged();
+}
+
+qreal NoteEditor::currentTextPointSize() const
+{
+    return textCursor().charFormat().fontPointSize();
+}
+
+
+void NoteEditor::applyInkColor(const Theme::NotePalette &oldPalette,
+                               const Theme::NotePalette &newPalette)
+{
+    if (document()->isEmpty())
+        return;
+    const QColor oldInk = oldPalette.ink;
+    const QColor newInk = newPalette.ink;
+
+    // Only unstyled text and the previous palette's quote/link colors follow
+    // the new palette; user-chosen ink colors are preserved.
+    const QColor legacyDefault = Theme::textPrimary();
+    const bool hadUndo = document()->availableUndoSteps() > 0;
+    const bool previous = document()->isUndoRedoEnabled();
+    if (!hadUndo)
+        document()->setUndoRedoEnabled(false);
+    {
+        const QSignalBlocker blocker(this);
+        QTextCursor edit(document());
+        edit.beginEditBlock();
+        for (int position = 0; position < document()->characterCount() - 1; ++position) {
+            // charFormat() reads the character before the cursor, so probe one
+            // position ahead to inspect the character this iteration patches.
+            QTextCursor probe(document());
+            probe.setPosition(position + 1);
+            const QTextCharFormat characterFormat = probe.charFormat();
+            const QBrush foreground = characterFormat.foreground();
+            const QColor current = foreground.color();
+            QTextCharFormat patch;
+            if (characterFormat.isAnchor() || current == oldPalette.link) {
+                // Links keep the palette link color instead of following the ink.
+                patch.setForeground(newPalette.link);
+            } else if (current == oldPalette.secondary) {
+                patch.setForeground(newPalette.secondary);
+            } else if (current == oldPalette.muted) {
+                patch.setForeground(newPalette.muted);
+            } else {
+                const bool unset = foreground.style() == Qt::NoBrush;
+                if (!unset && current != oldInk && current != legacyDefault
+                    && current != QColor(Qt::black) && current != QColor(Qt::white))
+                    continue;
+                patch.setForeground(newInk);
+            }
+            QTextCursor cursor(document());
+            cursor.setPosition(position);
+            cursor.movePosition(QTextCursor::Right, QTextCursor::KeepAnchor);
+            cursor.mergeCharFormat(patch);
+        }
+        edit.endEditBlock();
+    }
+    if (!hadUndo) {
+        document()->setUndoRedoEnabled(previous);
+        document()->clearUndoRedoStacks();
+        document()->setModified(false);
+    }
+    applyTodoVisibility();
+    emit contentChanged();
 }
 
 void NoteEditor::loadHtml(const QString &html)
@@ -330,25 +435,59 @@ void NoteEditor::setEditing(bool editing)
 
 void NoteEditor::setBaseFontPointSize(int pointSize)
 {
+    const qreal oldBase = m_baseFontPointSize;
     m_baseFontPointSize = std::clamp(pointSize, 10, 22);
-    document()->setDefaultFont(Theme::editorFont(m_baseFontPointSize));
-    QTextCursor cursor(document());
-    // One undo step for the whole resize instead of one per paragraph.
-    cursor.beginEditBlock();
-    for (QTextBlock block = document()->firstBlock(); block.isValid(); block = block.next()) {
-        if (block.blockFormat().headingLevel() != 0)
-            continue;
-        if (hasVisibleBackground(block.blockFormat().background()))
-            continue;
-        QTextCursor blockCursor(block);
-        blockCursor.select(QTextCursor::BlockUnderCursor);
-        if (!blockCursor.hasSelection())
-            continue;
-        QTextCharFormat format;
-        format.setFontPointSize(m_baseFontPointSize);
-        blockCursor.mergeCharFormat(format);
+    QFont font = Theme::editorFont(m_baseFontPointSize);
+    if (!m_fontFamily.isEmpty())
+        font.setFamily(m_fontFamily);
+    document()->setDefaultFont(font);
+    setFont(font);
+
+    if (document()->isEmpty())
+        return;
+
+    // Only text still using the old body size follows the new one; explicit
+    // per-selection sizes chosen with the size menu must survive a reload or a
+    // font change.
+    const bool hadUndo = document()->availableUndoSteps() > 0;
+    const bool previous = document()->isUndoRedoEnabled();
+    if (!hadUndo)
+        document()->setUndoRedoEnabled(false);
+    {
+        // Batch the per-character merge: the textChanged handler would
+        // otherwise rescan every block after each character.
+        const QSignalBlocker blocker(this);
+        QTextCursor edit(document());
+        edit.beginEditBlock();
+        for (QTextBlock block = document()->firstBlock(); block.isValid(); block = block.next()) {
+            if (block.blockFormat().headingLevel() != 0)
+                continue;
+            if (hasVisibleBackground(block.blockFormat().background()))
+                continue;
+            const int end = block.position() + block.length() - 1;
+            for (int position = block.position(); position < end; ++position) {
+                QTextCursor probe(document());
+                probe.setPosition(position + 1);
+                const qreal size = probe.charFormat().fontPointSize();
+                if (size > 0 && !qFuzzyCompare(size, oldBase))
+                    continue;
+                QTextCursor cursor(document());
+                cursor.setPosition(position);
+                cursor.movePosition(QTextCursor::Right, QTextCursor::KeepAnchor);
+                QTextCharFormat format;
+                format.setFontPointSize(m_baseFontPointSize);
+                cursor.mergeCharFormat(format);
+            }
+        }
+        edit.endEditBlock();
     }
-    cursor.endEditBlock();
+    if (!hadUndo) {
+        document()->setUndoRedoEnabled(previous);
+        document()->clearUndoRedoStacks();
+        document()->setModified(false);
+    }
+    applyTodoVisibility();
+    emit contentChanged();
 }
 
 void NoteEditor::setHeadingLevel(int level)
@@ -646,7 +785,7 @@ void NoteEditor::toggleTodo()
             cursor.deleteChar();
         QTextCharFormat reset;
         reset.setFontStrikeOut(false);
-        reset.setForeground(Theme::textPrimary());
+        reset.setForeground(m_palette.ink);
         cursor.movePosition(QTextCursor::EndOfBlock, QTextCursor::KeepAnchor);
         cursor.mergeCharFormat(reset);
         format.setProperty(TodoCollapsedProperty, false);
@@ -678,7 +817,7 @@ void NoteEditor::toggleTodoAtBlock(const QTextBlock &block)
     textCursor.movePosition(QTextCursor::EndOfBlock, QTextCursor::KeepAnchor);
     QTextCharFormat format;
     format.setFontStrikeOut(nowChecked);
-    format.setForeground(nowChecked ? Theme::textMuted() : Theme::textPrimary());
+    format.setForeground(nowChecked ? m_palette.muted : m_palette.ink);
     textCursor.mergeCharFormat(format);
     cursor.endEditBlock();
 }
@@ -812,7 +951,7 @@ void NoteEditor::applyQuoteFormat(bool on)
     cursor.setBlockFormat(blockFormat);
 
     QTextCharFormat charFormat;
-    charFormat.setForeground(on ? Theme::textSecondary() : Theme::textPrimary());
+    charFormat.setForeground(on ? m_palette.secondary : m_palette.ink);
     QTextCursor blockCursor(cursor.block());
     blockCursor.select(QTextCursor::BlockUnderCursor);
     if (blockCursor.hasSelection())
@@ -845,7 +984,7 @@ void NoteEditor::convertBlockToBody()
     charFormat.setFontPointSize(m_baseFontPointSize);
     charFormat.setFontWeight(QFont::Normal);
     charFormat.setFontFixedPitch(false);
-    charFormat.setForeground(Theme::textPrimary());
+    charFormat.setForeground(m_palette.ink);
     QTextCursor blockCursor(cursor.block());
     blockCursor.select(QTextCursor::BlockUnderCursor);
     if (blockCursor.hasSelection())
@@ -1063,7 +1202,7 @@ void NoteEditor::paintEvent(QPaintEvent *event)
     painter.setBrush(QColor(0, 0, 0, 46));
 
     if (showsPlaceholder()) {
-        painter.setPen(Theme::textMuted());
+        painter.setPen(m_palette.muted);
         // Draw at the first block's text origin so the hint lines up with the
         // cursor even when the paragraph still carries an indent.
         painter.drawText(cursorRect(QTextCursor(document()->firstBlock())),
@@ -1105,7 +1244,7 @@ void NoteEditor::paintEvent(QPaintEvent *event)
                      << QPoint(center.x(), center.y() + TodoTriangleHalf);
         }
         painter.setPen(Qt::NoPen);
-        painter.setBrush(Theme::textMuted());
+        painter.setBrush(m_palette.muted);
         painter.drawPolygon(triangle);
     }
 
@@ -1115,11 +1254,11 @@ void NoteEditor::paintEvent(QPaintEvent *event)
     if (!frame.isValid())
         return;
     painter.setRenderHint(QPainter::Antialiasing, false);
-    painter.setPen(QPen(Theme::link(), 1));
+    painter.setPen(QPen(m_palette.link, 1));
     painter.setBrush(Qt::NoBrush);
     painter.drawRect(frame.adjusted(0, 0, -1, -1));
     painter.setPen(Qt::NoPen);
-    painter.setBrush(Theme::link());
+    painter.setBrush(m_palette.link);
     const QPoint corners[ImageHandleCount] = {frame.topRight(), frame.bottomRight()};
     for (const QPoint &corner : corners) {
         painter.drawRect(QRect(corner.x() - ImageHandleSize / 2, corner.y() - ImageHandleSize / 2,
@@ -1170,7 +1309,7 @@ void NoteEditor::insertLink()
     QTextCharFormat format;
     format.setAnchor(true);
     format.setAnchorHref(url.toString());
-    format.setForeground(Theme::link());
+    format.setForeground(m_palette.link);
     format.setFontUnderline(true);
     cursor.mergeCharFormat(format);
     cursor.clearSelection();
@@ -1275,7 +1414,7 @@ void NoteEditor::clearFormatting()
     format.setBackground(Qt::transparent);
     format.setAnchor(false);
     format.setAnchorHref(QString());
-    format.setForeground(Theme::textPrimary());
+    format.setForeground(m_palette.ink);
     mergeCurrentCharFormat(format);
     if (QTextList *list = textCursor().currentList())
         list->remove(textCursor().block());
@@ -1637,7 +1776,7 @@ void NoteEditor::keyPressEvent(QKeyEvent *event)
             cursor.setBlockFormat(blockFormat);
             QTextCharFormat fresh;
             fresh.setFontStrikeOut(false);
-            fresh.setForeground(Theme::textPrimary());
+            fresh.setForeground(m_palette.ink);
             cursor.insertText(QStringLiteral("☐ "), fresh);
             cursor.endEditBlock();
             setTextCursor(cursor);
@@ -1674,7 +1813,7 @@ void NoteEditor::keyPressEvent(QKeyEvent *event)
             // A new item must not inherit the completed styling of the previous one.
             QTextCharFormat fresh;
             fresh.setFontStrikeOut(false);
-            fresh.setForeground(Theme::textPrimary());
+            fresh.setForeground(m_palette.ink);
             cursor.movePosition(QTextCursor::StartOfBlock);
             cursor.movePosition(QTextCursor::EndOfBlock, QTextCursor::KeepAnchor);
             cursor.mergeCharFormat(fresh);
@@ -2053,7 +2192,7 @@ void NoteEditor::insertMarkdownText(const QString &text)
         QTextCharFormat base;
         base.setFontFamilies({Theme::editorFont(m_baseFontPointSize).family()});
         base.setFontPointSize(m_baseFontPointSize);
-        base.setForeground(Theme::textPrimary());
+        base.setForeground(m_palette.ink);
         switch (kind) {
         case MarkdownBlock::Heading1:
             base.setFontPointSize(qRound(m_baseFontPointSize * HeadingScale1));
@@ -2068,7 +2207,7 @@ void NoteEditor::insertMarkdownText(const QString &text)
             base.setFontWeight(QFont::Bold);
             break;
         case MarkdownBlock::Quote:
-            base.setForeground(Theme::textSecondary());
+            base.setForeground(m_palette.secondary);
             break;
         case MarkdownBlock::Code:
             base.setFontFamilies({QStringLiteral("Noto Sans Mono"), QStringLiteral("DejaVu Sans Mono")});
@@ -2139,7 +2278,7 @@ void NoteEditor::insertMarkdownInline(QTextCursor &cursor, const QString &text,
             if (isSafeLinkUrl(url)) {
                 format.setAnchor(true);
                 format.setAnchorHref(url.toString());
-                format.setForeground(Theme::link());
+                format.setForeground(m_palette.link);
                 format.setFontUnderline(true);
                 cursor.insertText(match.captured(10), format);
             } else {

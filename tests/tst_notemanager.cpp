@@ -1,6 +1,7 @@
 #include <QtTest>
 
 #include "EditorToolBar.h"
+#include "DockRail.h"
 #include "NoteManager.h"
 #include "NoteStore.h"
 #include "NoteWindow.h"
@@ -10,6 +11,7 @@
 #include <QApplication>
 #include <QFile>
 #include <QLayout>
+#include <QScreen>
 #include <QTemporaryDir>
 
 class TestNoteManager : public QObject
@@ -40,6 +42,73 @@ private slots:
                  qPrintable(QStringLiteral("toolbar needs %1 px but only %2 px are available")
                                 .arg(toolbar.layout()->minimumSize().width())
                                 .arg(toolbar.width())));
+    }
+
+    static int visibleDockRails()
+    {
+        int count = 0;
+        for (QWidget *widget : QApplication::topLevelWidgets()) {
+            if (qobject_cast<DockRail *>(widget) && widget->isVisible())
+                ++count;
+        }
+        return count;
+    }
+
+    static NoteWindow *visibleWindowFor(const QString &id)
+    {
+        for (QWidget *widget : QApplication::topLevelWidgets()) {
+            if (auto *window = qobject_cast<NoteWindow *>(widget)) {
+                if (window->isVisible() && window->note().id == id)
+                    return window;
+            }
+        }
+        return nullptr;
+    }
+
+    // Docking hides the note window and shows one rail tab; show/hide all and
+    // expanding must keep the docked state consistent.
+    void dockExpandAndVisibility()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        NoteStore store(directory.path());
+        Settings settings(directory.path() + QStringLiteral("/DNote.conf"));
+        NoteManager manager(&store, &settings);
+        manager.load();
+        const QString id = manager.notes().first().id;
+        QScreen *screen = QGuiApplication::primaryScreen();
+        QVERIFY(screen);
+
+        QVERIFY(manager.dockNote(id, DockEdge::Left, screen->name()));
+        QCOMPARE(manager.notes().first().dockEdge, DockEdge::Left);
+        QCOMPARE(manager.notes().first().dockScreen, screen->name());
+        const Note stored = store.loadAll().first();
+        QCOMPARE(stored.dockEdge, DockEdge::Left);
+        QCOMPARE(stored.dockScreen, screen->name());
+        QCOMPARE(visibleDockRails(), 1);
+        QVERIFY(!visibleWindowFor(id));
+
+        manager.hideAll();
+        QCOMPARE(manager.notes().first().hidden, true);
+        QCOMPARE(visibleDockRails(), 0);
+        manager.showAll();
+        QCOMPARE(manager.notes().first().hidden, false);
+        QCOMPARE(visibleDockRails(), 1);
+        QVERIFY(!visibleWindowFor(id));
+
+        manager.expandDockedNote(id);
+        QCOMPARE(manager.notes().first().dockEdge, DockEdge::None);
+        QVERIFY(manager.notes().first().dockScreen.isEmpty());
+        QCOMPARE(visibleDockRails(), 0);
+        QVERIFY(visibleWindowFor(id));
+
+        // Archiving a docked note must clear the dock state and remove the rail.
+        QVERIFY(manager.dockNote(id, DockEdge::Right, screen->name()));
+        QCOMPARE(visibleDockRails(), 1);
+        manager.archiveNote(id);
+        QCOMPARE(manager.notes().first().dockEdge, DockEdge::None);
+        QVERIFY(manager.notes().first().archived);
+        QCOMPARE(visibleDockRails(), 0);
     }
 
     void hideShowDoesNotOverwriteHidden()

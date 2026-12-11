@@ -25,6 +25,7 @@ enum class IconType {
     Code,           ///< Inline code.
     CodeBlock,      ///< Code block.
     TextColor,      ///< Highlight colour.
+    TextInk,        ///< Text (foreground) colour.
     Palette,        ///< Appearance options.
     Link,           ///< Insert link.
     Image,          ///< Insert image.

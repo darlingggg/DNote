@@ -1,11 +1,13 @@
 #pragma once
 
+#include "Theme.h"
 #include "model/Note.h"
 
 #include <QWidget>
 
 class ColorDot;
 class IconButton;
+class QLabel;
 
 /**
  * @brief Top bar with drag handle, color dots and note actions.
@@ -20,9 +22,11 @@ public:
     explicit NoteTopBar(QWidget *parent = nullptr);
 
     /**
-     * @brief Selects the active color dot.
+     * @brief Selects the active color dot and refreshes the note palette.
+     * @param color Preset palette color.
+     * @param customColor Optional #RRGGBB background override.
      */
-    void setNoteColor(NoteColor color);
+    void setNoteColor(NoteColor color, const QString &customColor = QString());
 
     /**
      * @brief Updates the pin button state and tooltip.
@@ -118,8 +122,10 @@ protected:
 
 private:
     NoteColor m_color = NoteColor::Yellow;
+    Theme::NotePalette m_palette = Theme::notePalette(NoteColor::Yellow);
     qreal m_opacity = 1.0;
     bool m_dragging = false;
+    QLabel *m_grip = nullptr;
     QList<ColorDot *> m_dots;
     IconButton *m_pin = nullptr;
     IconButton *m_bell = nullptr;

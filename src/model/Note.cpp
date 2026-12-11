@@ -2,6 +2,7 @@
 
 #include <QJsonArray>
 #include <QJsonValue>
+#include <QRegularExpression>
 
 #include <algorithm>
 
@@ -30,9 +31,13 @@ QJsonObject Note::toJson() const
     QJsonObject object;
     object.insert(QStringLiteral("id"), id);
     object.insert(QStringLiteral("color"), noteColorToInt(color));
+    object.insert(QStringLiteral("customColor"), customColor);
+    object.insert(QStringLiteral("fontFamily"), fontFamily);
     object.insert(QStringLiteral("pinned"), pinned);
     object.insert(QStringLiteral("hidden"), hidden);
     object.insert(QStringLiteral("archived"), archived);
+    object.insert(QStringLiteral("dockEdge"), dockEdgeToKey(dockEdge));
+    object.insert(QStringLiteral("dockScreen"), dockScreen);
     object.insert(QStringLiteral("x"), geometry.x());
     object.insert(QStringLiteral("y"), geometry.y());
     object.insert(QStringLiteral("width"), geometry.width());
@@ -60,9 +65,21 @@ Note Note::fromJson(const QJsonObject &object)
     Note note;
     note.id = object.value(QStringLiteral("id")).toString();
     note.color = noteColorFromInt(object.value(QStringLiteral("color")).toInt());
+    note.customColor = object.value(QStringLiteral("customColor")).toString();
+    // A malformed colour must never be stored: fall back to the preset palette.
+    if (!note.customColor.isEmpty()
+        && !QRegularExpression(QStringLiteral("^#[0-9A-Fa-f]{6}$")).match(note.customColor).hasMatch())
+        note.customColor.clear();
+    note.fontFamily = object.value(QStringLiteral("fontFamily")).toString();
+    if (note.fontFamily.size() > 128
+        || std::any_of(note.fontFamily.cbegin(), note.fontFamily.cend(),
+                       [](QChar c) { return c.unicode() < 0x20 || c.unicode() == 0x7f; }))
+        note.fontFamily.clear();
     note.pinned = object.value(QStringLiteral("pinned")).toBool(true);
     note.hidden = object.value(QStringLiteral("hidden")).toBool(false);
     note.archived = object.value(QStringLiteral("archived")).toBool(false);
+    note.dockEdge = dockEdgeFromKey(object.value(QStringLiteral("dockEdge")).toString());
+    note.dockScreen = object.value(QStringLiteral("dockScreen")).toString();
     note.geometry = QRect(object.value(QStringLiteral("x")).toInt(),
                          object.value(QStringLiteral("y")).toInt(),
                          object.value(QStringLiteral("width")).toInt(),
@@ -99,4 +116,26 @@ NoteColor noteColorFromInt(int value)
     if (value < 0 || value > 3)
         return NoteColor::Yellow;
     return static_cast<NoteColor>(value);
+}
+
+QString dockEdgeToKey(DockEdge edge)
+{
+    switch (edge) {
+    case DockEdge::Left: return QStringLiteral("left");
+    case DockEdge::Right: return QStringLiteral("right");
+    case DockEdge::Top: return QStringLiteral("top");
+    case DockEdge::None:
+    default: return QString();
+    }
+}
+
+DockEdge dockEdgeFromKey(const QString &key)
+{
+    if (key == QLatin1String("left"))
+        return DockEdge::Left;
+    if (key == QLatin1String("right"))
+        return DockEdge::Right;
+    if (key == QLatin1String("top"))
+        return DockEdge::Top;
+    return DockEdge::None;
 }

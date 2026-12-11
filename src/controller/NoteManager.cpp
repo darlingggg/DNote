@@ -1,6 +1,7 @@
 #include "NoteManager.h"
 
 #include "ArchiveWindow.h"
+#include "DockRail.h"
 #include "Notification.h"
 #include "NoteStore.h"
 #include "NoteWindow.h"
@@ -33,6 +34,15 @@ NoteManager::NoteManager(NoteStore *store, Settings *settings, QObject *parent)
     , m_store(store)
     , m_settings(settings)
 {
+}
+
+NoteManager::~NoteManager()
+{
+    for (DockRail *rail : m_dockRails) {
+        rail->hide();
+        delete rail;
+    }
+    m_dockRails.clear();
 }
 
 void NoteManager::load()
@@ -93,18 +103,38 @@ void NoteManager::load()
     connect(m_reminderScheduler, &ReminderScheduler::reminderDue, this, &NoteManager::onReminderDue);
 
     for (Note &note : m_notes) {
-        if (!note.archived && !note.hidden)
+        if (!note.archived && !note.hidden && note.dockEdge == DockEdge::None)
             createWindow(note);
+    }
+    rebuildDockRails();
+    connect(qGuiApp, &QGuiApplication::screenAdded, this, [this](QScreen *screen) {
+        if (screen) {
+            connect(screen, &QScreen::availableGeometryChanged, this,
+                    [this] { rebuildDockRails(); });
+        }
+        rebuildDockRails();
+    });
+    connect(qGuiApp, &QGuiApplication::screenRemoved, this,
+            [this] { rebuildDockRails(); });
+    for (QScreen *screen : QGuiApplication::screens()) {
+        connect(screen, &QScreen::availableGeometryChanged, this,
+                [this] { rebuildDockRails(); });
     }
     // DSticky shows one note when everything was hidden, so that starting the
     // application never leaves the desktop without a visible entry point.
-    if (m_windows.isEmpty()) {
+    const bool hasDockTabs = std::any_of(m_notes.cbegin(), m_notes.cend(), [](const Note &note) {
+        return !note.archived && !note.hidden && note.dockEdge != DockEdge::None;
+    });
+    if (m_windows.isEmpty() && !hasDockTabs) {
         for (Note &note : m_notes) {
             if (note.archived)
                 continue;
             note.hidden = false;
             saveNote(note);
-            createWindow(note);
+            if (note.dockEdge != DockEdge::None)
+                rebuildDockRails();
+            else
+                createWindow(note);
             break;
         }
     }
@@ -240,6 +270,7 @@ NoteWindow *NoteManager::createWindow(Note &note)
     connect(window, &NoteWindow::hideRequested, this, &NoteManager::onHideRequested);
     connect(window, &NoteWindow::archiveRequested, this, &NoteManager::onArchiveRequested);
     connect(window, &NoteWindow::deleteRequested, this, &NoteManager::onDeleteRequested);
+    connect(window, &NoteWindow::dragFinished, this, &NoteManager::onDragFinished);
     connect(window, &NoteWindow::newNoteRequested, this, [this] { createNote(); });
     connect(window, &NoteWindow::reminderChanged, this, [this](const QString &id, const QDateTime &dateTime) {
         if (Note *stored = findNote(id)) {
@@ -259,6 +290,8 @@ void NoteManager::onSaveRequested(const Note &note)
     if (!stored)
         return;
     stored->color = note.color;
+    stored->customColor = note.customColor;
+    stored->fontFamily = note.fontFamily;
     stored->pinned = note.pinned;
     // NoteManager owns the hidden/archived lifecycle state. A window may hold a
     // stale copy after "show all" or a reminder reopens it, so never write the
@@ -309,11 +342,14 @@ void NoteManager::archiveNote(const QString &id)
         return;
     note->archived = true;
     note->hidden = false;
+    note->dockEdge = DockEdge::None;
+    note->dockScreen.clear();
     // Archiving completes the note, so a pending reminder must not fire later
     // when the note is restored.
     note->reminderAt = QDateTime();
     saveNote(*note);
     m_lastArchivedId = id;
+    rebuildDockRails();
     updateCounts();
     updateReminders();
     if (m_archiveWindow && m_archiveWindow->isVisible())
@@ -329,8 +365,11 @@ void NoteManager::restoreNote(const QString &id)
         return;
     note->archived = false;
     note->hidden = false;
+    note->dockEdge = DockEdge::None;
+    note->dockScreen.clear();
     saveNote(*note);
     createWindow(*note)->show();
+    rebuildDockRails();
     updateCounts();
     updateReminders();
     if (m_archiveWindow && m_archiveWindow->isVisible())
@@ -360,6 +399,7 @@ bool NoteManager::deleteNotePermanently(const QString &id)
             break;
         }
     }
+    rebuildDockRails();
     updateCounts();
     updateReminders();
     if (m_archiveWindow && m_archiveWindow->isVisible())
@@ -414,8 +454,11 @@ void NoteManager::showAll()
         note.hidden = false;
         if (wasHidden)
             saveNote(note);
+        if (note.dockEdge != DockEdge::None)
+            continue; // docked notes reappear through their rail tab
         createWindow(note)->show();
     }
+    rebuildDockRails();
     updateCounts();
 }
 
@@ -431,6 +474,7 @@ void NoteManager::hideAll()
         if (NoteWindow *window = m_windows.value(note.id))
             window->hide();
     }
+    rebuildDockRails();
     updateCounts();
 }
 
@@ -442,6 +486,11 @@ void NoteManager::toggleNotes()
             anyVisible = true;
             break;
         }
+    }
+    if (!anyVisible) {
+        anyVisible = std::any_of(m_notes.cbegin(), m_notes.cend(), [](const Note &note) {
+            return !note.archived && !note.hidden && note.dockEdge != DockEdge::None;
+        });
     }
     if (anyVisible)
         hideAll();
@@ -490,12 +539,16 @@ void NoteManager::showPreferences()
         connect(m_preferencesWindow, &PreferencesWindow::openDataDirRequested, this, [] {
             QDesktopServices::openUrl(QUrl::fromLocalFile(Paths::dataRoot()));
         });
+        connect(m_preferencesWindow, &PreferencesWindow::dockAtEdgesChanged, this, [this](bool enabled) {
+            m_settings->setDockAtEdges(enabled);
+        });
         connect(m_preferencesWindow, &PreferencesWindow::visibilityChanged, this,
                 &NoteManager::preferencesVisibilityChanged);
     }
     m_preferencesWindow->setShortcuts(m_settings->newShortcut(),
                                       m_settings->showAllShortcut(),
                                       m_settings->hideAllShortcut());
+    m_preferencesWindow->setDockAtEdges(m_settings->dockAtEdges());
     m_preferencesWindow->setDataCounts(activeCount(), archivedCount());
     m_preferencesWindow->show();
     m_preferencesWindow->raise();
@@ -550,6 +603,146 @@ void NoteManager::reconcileAttachments(Note &note)
     saveNote(note);
 }
 
+QString NoteManager::screenNameFor(const Note &note) const
+{
+    for (QScreen *screen : QGuiApplication::screens()) {
+        if (screen->name() == note.dockScreen)
+            return screen->name();
+    }
+    QScreen *screen = QGuiApplication::screenAt(note.geometry.center());
+    if (!screen)
+        screen = QGuiApplication::primaryScreen();
+    return screen ? screen->name() : QString();
+}
+
+void NoteManager::rebuildDockRails()
+{
+    struct Build {
+        DockEdge edge = DockEdge::None;
+        QScreen *screen = nullptr;
+        QList<DockTab> tabs;
+    };
+    QHash<QString, Build> builds;
+    for (const Note &note : m_notes) {
+        if (note.archived || note.hidden || note.dockEdge == DockEdge::None)
+            continue;
+        QScreen *screen = nullptr;
+        for (QScreen *candidate : QGuiApplication::screens()) {
+            if (candidate->name() == screenNameFor(note)) {
+                screen = candidate;
+                break;
+            }
+        }
+        if (!screen)
+            continue;
+        const QString key = screen->name() + QLatin1Char('|') + dockEdgeToKey(note.dockEdge);
+        Build &build = builds[key];
+        if (!build.screen) {
+            build.screen = screen;
+            build.edge = note.dockEdge;
+        }
+        DockTab tab;
+        tab.id = note.id;
+        tab.title = note.displayTitle();
+        const Theme::NotePalette palette = Theme::notePalette(note.color, note.customColor);
+        tab.paper = palette.paper;
+        tab.ink = palette.ink;
+        build.tabs.append(tab);
+    }
+
+    for (auto it = m_dockRails.begin(); it != m_dockRails.end();) {
+        if (!builds.contains(it.key())) {
+            it.value()->hide();
+            it.value()->deleteLater();
+            it = m_dockRails.erase(it);
+        } else {
+            ++it;
+        }
+    }
+
+    for (auto it = builds.cbegin(); it != builds.cend(); ++it) {
+        DockRail *rail = m_dockRails.value(it.key());
+        if (!rail) {
+            rail = new DockRail(it.value().edge, it.value().screen->name());
+            m_dockRails.insert(it.key(), rail);
+            connect(rail, &DockRail::expandRequested, this, &NoteManager::expandDockedNote);
+            connect(rail, &DockRail::archiveRequested, this, &NoteManager::archiveNote);
+            connect(rail, &DockRail::deleteRequested, this, [this, rail](const QString &id) {
+                confirmDelete(id, rail);
+            });
+        }
+        rail->setTabs(it.value().tabs);
+        rail->setGeometry(DockRail::railGeometry(it.value().screen->availableGeometry(),
+                                                 it.value().edge, it.value().tabs.size()));
+        rail->show();
+        rail->raise();
+    }
+}
+
+bool NoteManager::dockNote(const QString &id, DockEdge edge, const QString &screenName)
+{
+    if (edge == DockEdge::None)
+        return false;
+    Note *note = findNote(id);
+    if (!note || note->archived || note->hidden || note->dockEdge != DockEdge::None)
+        return false;
+    NoteWindow *window = m_windows.value(id);
+    if (window)
+        window->flushSave();
+    note = findNote(id);
+    if (!note)
+        return false;
+    const QRect geometry = window ? window->geometry() : note->geometry;
+    note->geometry = geometry;
+    note->dockEdge = edge;
+    note->dockScreen = screenName;
+    note->hidden = false;
+    if (!saveNote(*note)) {
+        note->dockEdge = DockEdge::None;
+        note->dockScreen.clear();
+        return false;
+    }
+    if (window)
+        closeWindow(id);
+    rebuildDockRails();
+    return true;
+}
+
+void NoteManager::expandDockedNote(const QString &id)
+{
+    Note *note = findNote(id);
+    if (!note || note->archived)
+        return;
+    note->dockEdge = DockEdge::None;
+    note->dockScreen.clear();
+    note->hidden = false;
+    saveNote(*note);
+    rebuildDockRails();
+    NoteWindow *window = createWindow(*note);
+    window->show();
+    window->raise();
+    window->activateWindow();
+}
+
+void NoteManager::onDragFinished(const QString &id, const QPoint &globalPosition)
+{
+    if (!m_settings->dockAtEdges())
+        return;
+    QScreen *screen = QGuiApplication::screenAt(globalPosition);
+    if (!screen)
+        screen = QGuiApplication::primaryScreen();
+    if (!screen)
+        return;
+    QRect visual;
+    if (NoteWindow *window = m_windows.value(id)) {
+        visual = window->geometry().adjusted(Theme::ShadowMargin, Theme::ShadowMargin,
+                                             -Theme::ShadowMargin, -Theme::ShadowMargin);
+    }
+    const DockEdge edge = DockRail::edgeAt(visual, globalPosition, screen->availableGeometry());
+    if (edge != DockEdge::None)
+        dockNote(id, edge, screen->name());
+}
+
 void NoteManager::updateCounts()
 {
     const int active = activeCount();
@@ -572,6 +765,11 @@ void NoteManager::onReminderDue(const QString &id)
         return;
     note->hidden = false;
     note->reminderAt = QDateTime();
+    if (note->dockEdge != DockEdge::None) {
+        note->dockEdge = DockEdge::None;
+        note->dockScreen.clear();
+        rebuildDockRails();
+    }
     NoteWindow *window = createWindow(*note);
     window->setReminder(QDateTime());
     window->show();
@@ -594,6 +792,11 @@ void NoteManager::quit()
         window->close();
     }
     m_windows.clear();
+    for (DockRail *rail : m_dockRails) {
+        rail->hide();
+        rail->deleteLater();
+    }
+    m_dockRails.clear();
     // Every window is closed, so no undo stack can restore a deleted image.
     for (Note &note : m_notes)
         reconcileAttachments(note);

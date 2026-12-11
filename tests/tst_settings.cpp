@@ -52,6 +52,23 @@ private slots:
         QVERIFY(reloaded.newShortcut().isEmpty());
         QCOMPARE(reloaded.showAllShortcut(), QKeySequence(QStringLiteral("Ctrl+Alt+2")));
     }
+    // Edge docking is on by default and its state survives a restart.
+    void dockAtEdgesSetting()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const QString path = directory.path() + QStringLiteral("/DNote.conf");
+        Settings settings(path);
+        QVERIFY(settings.dockAtEdges());
+
+        settings.setDockAtEdges(false);
+        QVERIFY(!settings.dockAtEdges());
+
+        Settings reloaded(path);
+        QVERIFY(!reloaded.dockAtEdges());
+        reloaded.setDockAtEdges(true);
+        QVERIFY(reloaded.dockAtEdges());
+    }
 };
 
 QTEST_MAIN(TestSettings)

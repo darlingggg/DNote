@@ -20,8 +20,12 @@ private slots:
         Note note;
         note.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
         note.color = NoteColor::Pink;
+        note.customColor = QStringLiteral("#3E4254");
+        note.fontFamily = QStringLiteral("Noto Sans CJK SC");
         note.pinned = false;
         note.hidden = true;
+        note.dockEdge = DockEdge::Right;
+        note.dockScreen = QStringLiteral("HDMI-1");
         note.geometry = QRect(10, 20, 400, 500);
         note.createdAt = QDateTime::currentDateTime();
         note.updatedAt = note.createdAt;
@@ -38,6 +42,10 @@ private slots:
         QVERIFY2(loaded.size() == 1, qPrintable(error));
         QCOMPARE(loaded.first().id, note.id);
         QCOMPARE(loaded.first().color, NoteColor::Pink);
+        QCOMPARE(loaded.first().customColor, QStringLiteral("#3E4254"));
+        QCOMPARE(loaded.first().fontFamily, QStringLiteral("Noto Sans CJK SC"));
+        QCOMPARE(loaded.first().dockEdge, DockEdge::Right);
+        QCOMPARE(loaded.first().dockScreen, QStringLiteral("HDMI-1"));
         QCOMPARE(loaded.first().pinned, false);
         QCOMPARE(loaded.first().hidden, true);
         QCOMPARE(loaded.first().geometry, note.geometry);
@@ -46,6 +54,18 @@ private slots:
         QCOMPARE(loaded.first().attachments, note.attachments);
         QCOMPARE(loaded.first().opacity, 0.7);
         QCOMPARE(loaded.first().fontPointSize, 16);
+    }
+
+    void badAppearanceFieldsAreDropped()
+    {
+        Note note;
+        note.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        note.customColor = QStringLiteral("not-a-color");
+        note.fontFamily = QStringLiteral("Bad\nFont");
+
+        const Note restored = Note::fromJson(note.toJson());
+        QVERIFY(restored.customColor.isEmpty());
+        QVERIFY(restored.fontFamily.isEmpty());
     }
 
     void attachmentLifecycle()

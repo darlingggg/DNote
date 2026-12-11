@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Theme.h"
 #include "model/Note.h"
 
 #include <QImage>
@@ -24,8 +25,16 @@ public:
 
     /**
      * @brief Updates selection colors for the note palette.
+     * @param color Preset palette color.
+     * @param customColor Optional #RRGGBB background override.
      */
-    void setNoteColor(NoteColor color);
+    void setNoteColor(NoteColor color, const QString &customColor = QString());
+
+    /**
+     * @brief Applies the note's font family to the document.
+     * @param family Font family, empty for the theme font.
+     */
+    void setNoteFontFamily(const QString &family);
 
     /**
      * @brief Replaces the document with saved HTML.
@@ -229,6 +238,23 @@ public:
     void applyCollapsedTodos(const QStringList &indexes);
 
     /**
+     * @brief Applies a foreground color to the selection or future typing.
+     * @param color Text color; an invalid color restores the note ink.
+     */
+    void setTextColor(const QColor &color);
+
+    /**
+     * @brief Applies a point size to the selection or future typing.
+     * @param pointSize 0 restores the note body size.
+     */
+    void setSelectionFontPointSize(int pointSize);
+
+    /**
+     * @brief Returns the explicit point size at the cursor, or 0 for body text.
+     */
+    qreal currentTextPointSize() const;
+
+    /**
      * @brief Returns the current heading level (0 for body).
      */
     int headingLevel() const;
@@ -368,6 +394,11 @@ private:
     void clearImageSelection();
 
     /**
+     * @brief Remaps default, quote and link colors after a palette change.
+     */
+    void applyInkColor(const Theme::NotePalette &oldPalette, const Theme::NotePalette &newPalette);
+
+    /**
      * @brief Applies or removes the code-block paragraph style.
      */
     void applyCodeBlockFormat();
@@ -488,6 +519,8 @@ private:
     void applySlashCommand(int row);
 
     NoteColor m_color = NoteColor::Yellow;
+    Theme::NotePalette m_palette = Theme::notePalette(NoteColor::Yellow);
+    QString m_fontFamily;
     bool m_codeBlockMode = false;
     int m_baseFontPointSize = 13;
     QTextCursor m_imageCursor;

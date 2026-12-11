@@ -106,6 +106,148 @@ private slots:
         QVERIFY(editor.textCursor().blockFormat().leftMargin() < 24);
     }
 
+    void selectionTextColorAppliesAndClears()
+    {
+        NoteEditor editor;
+        editor.setPlainText(QStringLiteral("abc"));
+        QTextCursor selection(editor.document());
+        selection.setPosition(1);
+        selection.setPosition(2, QTextCursor::KeepAnchor);
+        editor.setTextCursor(selection);
+        editor.setTextColor(QColor(QStringLiteral("#A3273A")));
+
+        QTextCursor probe(editor.document());
+        probe.setPosition(2); // charFormat reads 'b'
+        QCOMPARE(probe.charFormat().foreground().color(), QColor(QStringLiteral("#A3273A")));
+
+        editor.setTextColor(QColor());
+        probe.setPosition(2);
+        QCOMPARE(probe.charFormat().foreground().color(),
+                 Theme::notePalette(NoteColor::Yellow).ink);
+    }
+
+    void selectionFontSizeAppliesAndClears()
+    {
+        NoteEditor editor;
+        editor.setPlainText(QStringLiteral("abc"));
+        QTextCursor selection(editor.document());
+        selection.setPosition(1);
+        selection.setPosition(2, QTextCursor::KeepAnchor);
+        editor.setTextCursor(selection);
+        editor.setSelectionFontPointSize(20);
+
+        QTextCursor probe(editor.document());
+        probe.setPosition(2);
+        QCOMPARE(qRound(probe.charFormat().fontPointSize()), 20);
+        QCOMPARE(qRound(editor.currentTextPointSize()), 20);
+
+        editor.setSelectionFontPointSize(0); // back to body size
+        probe.setPosition(2);
+        QCOMPARE(qRound(probe.charFormat().fontPointSize()), 13);
+        QCOMPARE(qRound(editor.currentTextPointSize()), 13);
+    }
+
+    void textColorAndSizeSurviveHtmlRoundTrip()
+    {
+        NoteEditor editor;
+        editor.setPlainText(QStringLiteral("abc"));
+        QTextCursor selection(editor.document());
+        selection.setPosition(1);
+        selection.setPosition(2, QTextCursor::KeepAnchor);
+        editor.setTextCursor(selection);
+        editor.setTextColor(QColor(QStringLiteral("#1657AD")));
+        editor.setSelectionFontPointSize(24);
+
+        NoteEditor restored;
+        restored.loadHtml(editor.noteHtml());
+        QTextCursor probe(restored.document());
+        // Account for the paragraph position being stable after a round trip.
+        const int position = restored.toPlainText().indexOf(QStringLiteral("abc")) + 2;
+        probe.setPosition(position);
+        QCOMPARE(probe.charFormat().foreground().color(), QColor(QStringLiteral("#1657AD")));
+        QCOMPARE(qRound(probe.charFormat().fontPointSize()), 24);
+    }
+
+    void darkCustomColorRecolorsQuoteText()
+    {
+        NoteEditor editor;
+        editor.setPlainText(QStringLiteral("quoted"));
+        editor.toggleQuote();
+        editor.setNoteColor(NoteColor::Yellow, QStringLiteral("#202126"));
+
+        const Theme::NotePalette palette = Theme::notePalette(NoteColor::Yellow, QStringLiteral("#202126"));
+        QTextCursor probe(editor.document());
+        probe.setPosition(1);
+        QCOMPARE(probe.charFormat().foreground().color(), palette.secondary);
+    }
+
+    void baseSizeChangePreservesSelectionSize()
+    {
+        NoteEditor editor;
+        editor.setPlainText(QStringLiteral("abc"));
+        QTextCursor selection(editor.document());
+        selection.setPosition(1);
+        selection.setPosition(2, QTextCursor::KeepAnchor);
+        editor.setTextCursor(selection);
+        editor.setSelectionFontPointSize(24);
+
+        editor.setBaseFontPointSize(16); // simulates a note-wide size/font change
+
+        QTextCursor probe(editor.document());
+        probe.setPosition(2);
+        QCOMPARE(qRound(probe.charFormat().fontPointSize()), 24);
+        probe.setPosition(1);
+        QCOMPARE(qRound(probe.charFormat().fontPointSize()), 16);
+    }
+
+    // A custom background must flip the ink so dark colors stay readable.
+    void customPaletteUsesContrastingInk()
+    {
+        const Theme::NotePalette preset = Theme::notePalette(NoteColor::Yellow);
+        QCOMPARE(preset.paper, QColor(QStringLiteral("#FFF3C4")));
+        QCOMPARE(preset.ink, QColor(QStringLiteral("#2B2B2B")));
+
+        const Theme::NotePalette dark = Theme::notePalette(NoteColor::Yellow, QStringLiteral("#202126"));
+        QVERIFY(Theme::isDarkPaper(dark.paper));
+        QVERIFY(dark.ink.lightness() > 128);
+        QCOMPARE(dark.paper, QColor(QStringLiteral("#202126")));
+
+        // An invalid override is ignored instead of producing a broken palette.
+        QCOMPARE(Theme::notePalette(NoteColor::Pink, QStringLiteral("bad")).paper,
+                 Theme::notePalette(NoteColor::Pink).paper);
+    }
+
+    void noteFontFamilySurvivesBaseSizeChange()
+    {
+        NoteEditor editor;
+        editor.setNoteFontFamily(QStringLiteral("DejaVu Sans"));
+        QCOMPARE(editor.document()->defaultFont().family(), QStringLiteral("DejaVu Sans"));
+
+        // Changing the note-wide size must not drop the chosen family.
+        editor.setBaseFontPointSize(16);
+        QCOMPARE(editor.document()->defaultFont().family(), QStringLiteral("DejaVu Sans"));
+    }
+
+    void darkCustomColorRecolorsTextAndLinks()
+    {
+        NoteEditor editor;
+        editor.loadHtml(QStringLiteral(
+            "<p>plain <a href=\"https://example.com\">link</a></p>"));
+        editor.setNoteColor(NoteColor::Yellow, QStringLiteral("#202126"));
+
+        const Theme::NotePalette palette = Theme::notePalette(NoteColor::Yellow, QStringLiteral("#202126"));
+        QTextCursor plain(editor.document());
+        plain.setPosition(1);
+        QCOMPARE(plain.charFormat().foreground().color(), palette.ink);
+
+        const int linkPosition = editor.toPlainText().indexOf(QStringLiteral("link"));
+        QVERIFY(linkPosition >= 0);
+        QTextCursor link(editor.document());
+        link.setPosition(linkPosition + 1); // charFormat reads the char before the cursor
+        QVERIFY(link.charFormat().isAnchor());
+        QCOMPARE(link.charFormat().foreground().color(), palette.link);
+    }
+
     // The toolbar button must be able to turn a code block on, not only off.
     void codeBlockCanBeEnabled()
     {

@@ -8,6 +8,7 @@
 #include <QObject>
 
 class ArchiveWindow;
+class DockRail;
 class NoteStore;
 class NoteWindow;
 class PreferencesWindow;
@@ -26,6 +27,11 @@ public:
      * @brief Creates a manager around existing store and settings objects.
      */
     NoteManager(NoteStore *store, Settings *settings, QObject *parent = nullptr);
+
+    /**
+     * @brief Releases dock rails that outlive the manager.
+     */
+    ~NoteManager() override;
 
     /**
      * @brief Loads notes and opens the active note windows.
@@ -88,6 +94,19 @@ public:
      * @return true when the note file and attachments were removed.
      */
     bool deleteNotePermanently(const QString &id);
+
+    /**
+     * @brief Docks a visible note to a screen edge.
+     * @param edge Edge to dock to; None is rejected.
+     * @param screenName Screen that owns the edge.
+     * @return true when the note was saved and its window closed.
+     */
+    bool dockNote(const QString &id, DockEdge edge, const QString &screenName);
+
+    /**
+     * @brief Expands a docked note back into a window.
+     */
+    void expandDockedNote(const QString &id);
 
     /**
      * @brief Returns all notes, including archived and hidden ones.
@@ -163,6 +182,16 @@ private:
     void reconcileAttachments(Note &note);
 
     /**
+     * @brief Rebuilds the edge rails from all docked, visible notes.
+     */
+    void rebuildDockRails();
+
+    /**
+     * @brief Returns the screen a docked note should be shown on.
+     */
+    QString screenNameFor(const Note &note) const;
+
+    /**
      * @brief Returns a centered, cascading geometry for the next note.
      */
     QRect nextGeometry() const;
@@ -182,11 +211,13 @@ private:
     void onArchiveRequested(const QString &id);
     void onDeleteRequested(const QString &id);
     void onReminderDue(const QString &id);
+    void onDragFinished(const QString &id, const QPoint &globalPosition);
 
     NoteStore *m_store = nullptr;
     Settings *m_settings = nullptr;
     QList<Note> m_notes;
     QHash<QString, NoteWindow *> m_windows;
+    QHash<QString, DockRail *> m_dockRails;
     ArchiveWindow *m_archiveWindow = nullptr;
     PreferencesWindow *m_preferencesWindow = nullptr;
     Toast *m_toast = nullptr;
