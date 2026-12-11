@@ -150,9 +150,17 @@ private:
     void updateReminders();
 
     /**
-     * @brief Saves one note and logs failures.
+     * @brief Saves one note, logs failures and reports the result.
      */
-    void saveNote(Note &note);
+    bool saveNote(Note &note);
+
+    /**
+     * @brief Deletes attachments the saved document no longer references.
+     *
+     * Only called once a window is closed, because an open undo stack can still
+     * bring a deleted image back.
+     */
+    void reconcileAttachments(Note &note);
 
     /**
      * @brief Returns a centered, cascading geometry for the next note.

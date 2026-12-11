@@ -16,6 +16,8 @@
 #include <QDateTime>
 #include <QDebug>
 #include <QDesktopServices>
+#include <QDir>
+#include <QFile>
 #include <QGuiApplication>
 #include <QImage>
 #include <QMessageBox>
@@ -238,17 +240,6 @@ NoteWindow *NoteManager::createWindow(Note &note)
     connect(window, &NoteWindow::hideRequested, this, &NoteManager::onHideRequested);
     connect(window, &NoteWindow::archiveRequested, this, &NoteManager::onArchiveRequested);
     connect(window, &NoteWindow::deleteRequested, this, &NoteManager::onDeleteRequested);
-    connect(window, &NoteWindow::attachmentRemoved, this, [this, noteId](const QString &path) {
-        const QString local = QUrl(path).toLocalFile();
-        if (local.isEmpty())
-            return;
-        // The store refuses paths outside this note's attachment directory.
-        QString error;
-        if (!m_store->removeAttachment(noteId, local, &error))
-            qWarning() << "DNote: attachment cleanup failed:" << error;
-        if (Note *stored = findNote(noteId))
-            stored->attachments.removeAll(local);
-    });
     connect(window, &NoteWindow::newNoteRequested, this, [this] { createNote(); });
     connect(window, &NoteWindow::reminderChanged, this, [this](const QString &id, const QDateTime &dateTime) {
         if (Note *stored = findNote(id)) {
@@ -276,6 +267,7 @@ void NoteManager::onSaveRequested(const Note &note)
     stored->reminderAt = note.reminderAt;
     stored->contentHtml = note.contentHtml;
     stored->plainText = note.plainText;
+    stored->collapsedTodos = note.collapsedTodos;
     stored->opacity = note.opacity;
     stored->fontPointSize = note.fontPointSize;
     stored->updatedAt = QDateTime::currentDateTime();
@@ -401,8 +393,14 @@ void NoteManager::closeWindow(const QString &id, bool allowClose)
     if (!window)
         return;
     window->setAllowClose(allowClose);
-    if (allowClose)
+    if (allowClose) {
         window->flushSave();
+        // The window is gone, so its undo stack can no longer bring a deleted
+        // image back: this is the first moment an unreferenced file is safe to
+        // remove from disk.
+        if (Note *note = findNote(id))
+            reconcileAttachments(*note);
+    }
     window->hide();
     window->deleteLater();
 }
@@ -504,11 +502,52 @@ void NoteManager::showPreferences()
     m_preferencesWindow->activateWindow();
 }
 
-void NoteManager::saveNote(Note &note)
+bool NoteManager::saveNote(Note &note)
 {
     QString error;
-    if (!m_store->save(note, &error))
+    if (!m_store->save(note, &error)) {
         qWarning() << "DNote: save failed:" << error;
+        return false;
+    }
+    return true;
+}
+
+void NoteManager::reconcileAttachments(Note &note)
+{
+    const QString directory = m_store->attachmentDir(note.id);
+    if (directory.isEmpty())
+        return;
+
+    // Never delete files while the document that references them is not safely
+    // on disk: a failed save must keep every attachment intact.
+    if (!saveNote(note))
+        return;
+
+    // The document is the source of truth: an attachment survives only while
+    // the saved HTML still points at it. Deleting earlier would break undo and
+    // a second reference to the same file.
+    const QStringList referenced = NoteStore::referencedImages(note.contentHtml);
+    const QDir dir(directory);
+    const QStringList files = dir.entryList(QDir::Files | QDir::NoDotAndDotDot, QDir::Name);
+    for (const QString &file : files) {
+        const QString path = dir.filePath(file);
+        if (referenced.contains(path))
+            continue;
+        QString error;
+        // The store refuses paths outside this note's attachment directory.
+        if (!m_store->removeAttachment(note.id, path, &error))
+            qWarning() << "DNote: attachment cleanup failed:" << error;
+    }
+
+    QStringList kept;
+    for (const QString &path : note.attachments) {
+        if (referenced.contains(path) && QFile::exists(path))
+            kept.append(path);
+    }
+    if (kept == note.attachments)
+        return;
+    note.attachments = kept;
+    saveNote(note);
 }
 
 void NoteManager::updateCounts()
@@ -555,6 +594,9 @@ void NoteManager::quit()
         window->close();
     }
     m_windows.clear();
+    // Every window is closed, so no undo stack can restore a deleted image.
+    for (Note &note : m_notes)
+        reconcileAttachments(note);
     qApp->quit();
 }
 

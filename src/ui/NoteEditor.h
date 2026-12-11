@@ -197,6 +197,38 @@ public:
     int slashMenuRowCount() const;
 
     /**
+     * @brief Returns the nesting level of a block (0 for a top-level item).
+     */
+    int todoLevel(const QTextBlock &block) const;
+
+    /**
+     * @brief Returns whether a block has at least one more deeply nested block.
+     */
+    bool hasTodoChildren(const QTextBlock &block) const;
+
+    /**
+     * @brief Returns whether the children of a block are hidden.
+     */
+    bool isTodoCollapsed(const QTextBlock &block) const;
+
+    /**
+     * @brief Returns the ordinals of the collapsed todo items.
+     *
+     * Ordinals count todo items only, so ordinary paragraphs inserted between
+     * them do not shift the stored keys.
+     */
+    QStringList collapsedTodoIndexes() const;
+
+    /**
+     * @brief Restores collapsed todo items from stored ordinals.
+     *
+     * Ordinals are validated against the current todo items, so a deleted or
+     * non-todo ordinal is ignored. Inserting a new item above a folded one
+     * shifts its ordinal; the next save writes the corrected value.
+     */
+    void applyCollapsedTodos(const QStringList &indexes);
+
+    /**
      * @brief Returns the current heading level (0 for body).
      */
     int headingLevel() const;
@@ -233,12 +265,6 @@ signals:
     void imageReplaceRequested();
 
     /**
-     * @brief Reports that an image was removed from the document.
-     * @param path Attachment URL of the removed image.
-     */
-    void imageRemoved(const QString &path);
-
-    /**
      * @brief Requests opening the image file chooser.
      */
     void imageInsertRequested();
@@ -263,6 +289,16 @@ protected:
      * @brief Enters edit mode, toggles todos or opens links from view mode.
      */
     void mousePressEvent(QMouseEvent *event) override;
+
+    /**
+     * @brief Resizes the selected image while a right-edge handle is dragged.
+     */
+    void mouseMoveEvent(QMouseEvent *event) override;
+
+    /**
+     * @brief Ends an image resize.
+     */
+    void mouseReleaseEvent(QMouseEvent *event) override;
 
     /**
      * @brief Shows image width/replace/delete actions.
@@ -312,6 +348,26 @@ private:
     QTextCursor imageCursorAt(const QPoint &position);
 
     /**
+     * @brief Returns the viewport rectangle of the image a cursor points at.
+     */
+    QRect imageRectAt(const QTextCursor &imageCursor) const;
+
+    /**
+     * @brief Returns the corner handle at a position, or -1 for none.
+     */
+    int imageHandleAt(const QPoint &position) const;
+
+    /**
+     * @brief Applies a new size to the selected image.
+     */
+    void applyImageSize(qreal width, qreal height);
+
+    /**
+     * @brief Drops the image selection and any running resize.
+     */
+    void clearImageSelection();
+
+    /**
      * @brief Applies or removes the code-block paragraph style.
      */
     void applyCodeBlockFormat();
@@ -335,6 +391,26 @@ private:
      * @brief Returns whether a block starts with a todo checkbox.
      */
     bool isTodoBlock(const QTextBlock &block) const;
+
+    /**
+     * @brief Shifts a block and its descendants by a number of levels.
+     */
+    void shiftTodoLevel(const QTextBlock &block, int delta);
+
+    /**
+     * @brief Marks a block as collapsed or expanded.
+     */
+    void setTodoCollapsed(const QTextBlock &block, bool collapsed);
+
+    /**
+     * @brief Hides the descendants of every collapsed todo item.
+     */
+    void applyTodoVisibility();
+
+    /**
+     * @brief Returns the clickable area of a todo item's fold triangle.
+     */
+    QRect todoToggleRect(const QTextBlock &block) const;
 
     /**
      * @brief Resizes the selected image to a width percentage.
@@ -415,6 +491,14 @@ private:
     bool m_codeBlockMode = false;
     int m_baseFontPointSize = 13;
     QTextCursor m_imageCursor;
+    QTextCursor m_selectedImage;
+    QTextCursor m_resizeCursor;
+    bool m_imageResizing = false;
+    bool m_applyingTodoVisibility = false;
+    int m_resizeHandle = -1;
+    QPoint m_resizeOrigin;
+    qreal m_resizeStartWidth = 0;
+    qreal m_resizeAspect = 1;
     SlashMenu *m_slashMenu = nullptr;
     int m_slashStart = -1;
     QList<int> m_slashMatches;

@@ -150,6 +150,28 @@ private slots:
         QVERIFY(!store.removeAttachment(id, source, &error));
         QVERIFY(QFile::exists(source));
     }
+
+    // Attachment cleanup deletes every file the saved document no longer
+    // points at, so a missed reference would silently destroy a live image.
+    void referencedImagesCoversEveryLocalSource()
+    {
+        const QString html = QStringLiteral(
+            "<p><img src=\"file:///tmp/a.png\" width=\"10\"><img src='file:///tmp/b%20c.png'></p>"
+            "<p><img src=\"https://example.com/remote.png\"><img src=\"relative.png\"></p>"
+            "<p><a href=\"file:///tmp/not-an-image.png\">link</a></p>");
+
+        const QStringList referenced = NoteStore::referencedImages(html);
+        QCOMPARE(referenced.size(), 2);
+        QVERIFY(referenced.contains(QStringLiteral("/tmp/a.png")));
+        QVERIFY(referenced.contains(QStringLiteral("/tmp/b c.png")));
+    }
+
+    void referencedImagesIgnoresTextThatOnlyLooksLikeAnImage()
+    {
+        QCOMPARE(NoteStore::referencedImages(QStringLiteral("<p>src=\"file:///tmp/a.png\"</p>")),
+                 QStringList());
+        QCOMPARE(NoteStore::referencedImages(QString()), QStringList());
+    }
 };
 
 QTEST_MAIN(TestNoteStore)

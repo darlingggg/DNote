@@ -4,11 +4,14 @@
 #include "SlashMenu.h"
 
 #include <QClipboard>
+#include <QImage>
 #include <QKeyEvent>
 #include <QMimeData>
 #include <QMouseEvent>
+#include <QTemporaryDir>
 #include <QTextBlock>
 #include <QTextCursor>
+#include <QTextImageFormat>
 
 namespace {
 
@@ -394,7 +397,8 @@ private slots:
         editor.setTextCursor(cursor);
         for (int i = 0; i < 5; ++i)
             QTest::keyClick(&editor, Qt::Key_Tab);
-        QCOMPARE(editor.textCursor().blockFormat().leftMargin(), 120.0);
+        // The fold gutter (12) plus five 24px levels.
+        QCOMPARE(editor.textCursor().blockFormat().leftMargin(), 132.0);
 
         editor.selectAll();
         QTest::keyClick(&editor, Qt::Key_Delete);
@@ -628,6 +632,309 @@ private slots:
         QTest::keyClick(&editor, Qt::Key_Space);
         QCOMPARE(editor.headingLevel(), 1);
         QCOMPARE(editor.toPlainText(), QStringLiteral("  "));
+    }
+
+    static void setLevel(NoteEditor &editor, int blockNumber, int level)
+    {
+        QTextCursor cursor(editor.document()->findBlockByNumber(blockNumber));
+        QTextBlockFormat format = cursor.blockFormat();
+        format.setLeftMargin(level * 24);
+        cursor.setBlockFormat(format);
+    }
+
+    static void moveCursorToBlock(NoteEditor &editor, int blockNumber)
+    {
+        QTextCursor cursor(editor.document()->findBlockByNumber(blockNumber));
+        editor.setTextCursor(cursor);
+    }
+
+    // Indenting an item must carry its whole subtree, otherwise a collapsed
+    // parent would hide children that no longer belong to it.
+    void todoIndentMovesSubtree()
+    {
+        NoteEditor editor;
+        editor.setPlainText(QStringLiteral("☐ a\n☐ b\n☐ c"));
+        setLevel(editor, 1, 1);
+        setLevel(editor, 2, 2);
+        moveCursorToBlock(editor, 0);
+
+        QTest::keyClick(&editor, Qt::Key_Tab);
+
+        QCOMPARE(editor.todoLevel(editor.document()->findBlockByNumber(0)), 1);
+        QCOMPARE(editor.todoLevel(editor.document()->findBlockByNumber(1)), 2);
+        QCOMPARE(editor.todoLevel(editor.document()->findBlockByNumber(2)), 3);
+    }
+
+    // An item may only become a child of the block above it: two Tabs in a row
+    // must not create a level that has no parent.
+    void todoIndentCannotSkipALevel()
+    {
+        NoteEditor editor;
+        editor.setPlainText(QStringLiteral("☐ a\n☐ b"));
+        moveCursorToBlock(editor, 1);
+
+        QTest::keyClick(&editor, Qt::Key_Tab);
+        QCOMPARE(editor.todoLevel(editor.document()->findBlockByNumber(1)), 1);
+        QTest::keyClick(&editor, Qt::Key_Tab);
+        QCOMPARE(editor.todoLevel(editor.document()->findBlockByNumber(1)), 1);
+    }
+
+    void todoCollapseHidesDescendantsAndSurvivesReload()
+    {
+        NoteEditor editor;
+        editor.resize(400, 300);
+        editor.show();
+        editor.setPlainText(QStringLiteral("☐ a\n☐ b\n☐ c"));
+        setLevel(editor, 1, 1);
+        setLevel(editor, 2, 2);
+        moveCursorToBlock(editor, 0);
+        QApplication::processEvents();
+        const qreal expandedHeight = editor.document()->size().height();
+
+        QTest::keyClick(&editor, Qt::Key_Period, Qt::ControlModifier);
+        QApplication::processEvents();
+
+        QVERIFY(editor.document()->findBlockByNumber(0).isVisible());
+        QVERIFY(!editor.document()->findBlockByNumber(1).isVisible());
+        QVERIFY(!editor.document()->findBlockByNumber(2).isVisible());
+        QCOMPARE(editor.collapsedTodoIndexes(), QStringList{QStringLiteral("0")});
+        // Folding has to give the space back, not only hide the painting.
+        QVERIFY(editor.document()->size().height() < expandedHeight);
+
+        // The fold state is not part of the HTML, so it is restored separately.
+        const QString html = editor.noteHtml();
+        NoteEditor restored;
+        restored.loadHtml(html);
+        // Indentation must survive the HTML round trip, otherwise the level
+        // and with it the parent/child relationship is lost after a restart.
+        QCOMPARE(restored.todoLevel(restored.document()->findBlockByNumber(1)), 1);
+        QCOMPARE(restored.todoLevel(restored.document()->findBlockByNumber(2)), 2);
+        QVERIFY(restored.document()->findBlockByNumber(1).isVisible());
+        restored.applyCollapsedTodos(editor.collapsedTodoIndexes());
+        QVERIFY(!restored.document()->findBlockByNumber(1).isVisible());
+        QVERIFY(!restored.document()->findBlockByNumber(2).isVisible());
+    }
+
+    // Undo may revert a fold without running the fold command, so visibility
+    // has to follow the document state, not only the commands.
+    void todoCollapseUndoRestoresVisibility()
+    {
+        NoteEditor editor;
+        editor.setPlainText(QStringLiteral("☐ a\n☐ b"));
+        setLevel(editor, 1, 1);
+        moveCursorToBlock(editor, 0);
+
+        QTest::keyClick(&editor, Qt::Key_Period, Qt::ControlModifier);
+        QVERIFY(!editor.document()->findBlockByNumber(1).isVisible());
+
+        editor.undo();
+        QVERIFY(editor.document()->findBlockByNumber(1).isVisible());
+    }
+
+    // A stale ordinal must never fold an unrelated item.
+    void applyCollapsedTodosIgnoresStaleOrdinals()
+    {
+        NoteEditor editor;
+        editor.setPlainText(QStringLiteral("☐ a\n☐ b"));
+
+        editor.applyCollapsedTodos({QStringLiteral("0"), QStringLiteral("7"), QStringLiteral("x")});
+
+        QVERIFY(editor.document()->findBlockByNumber(1).isVisible());
+        QCOMPARE(editor.collapsedTodoIndexes(), QStringList());
+    }
+
+    void emptyNestedTodoStepsBackOnEnter()
+    {
+        NoteEditor editor;
+        editor.setPlainText(QStringLiteral("☐ a\n☐ "));
+        setLevel(editor, 1, 2);
+        moveCursorToBlock(editor, 1);
+
+        QTest::keyClick(&editor, Qt::Key_Return);
+        QCOMPARE(editor.todoLevel(editor.document()->findBlockByNumber(1)), 1);
+        QVERIFY(editor.inTodo());
+        // Enter must leave the caret after the checkbox, not before it.
+        QCOMPARE(editor.textCursor().positionInBlock(), 2);
+
+        QTest::keyClick(&editor, Qt::Key_Return);
+        QCOMPARE(editor.todoLevel(editor.document()->findBlockByNumber(1)), 0);
+        QVERIFY(editor.inTodo());
+
+        // A top-level empty item still leaves the list.
+        QTest::keyClick(&editor, Qt::Key_Return);
+        QVERIFY(!editor.inTodo());
+    }
+
+    // The fold triangle lives in the gutter left of the checkbox; clicking it
+    // must fold, clicking the checkbox itself must only check the item.
+    void todoTriangleClickFolds()
+    {
+        NoteEditor editor;
+        editor.resize(400, 300);
+        editor.show();
+        editor.setPlainText(QStringLiteral("☐ a\n☐ b"));
+        setLevel(editor, 1, 1);
+        moveCursorToBlock(editor, 0);
+        QApplication::processEvents();
+
+        const QTextBlock parent = editor.document()->findBlockByNumber(0);
+        const QRect rect = editor.cursorRect(QTextCursor(parent));
+        const QPoint triangle(rect.left() - 6, rect.top() + rect.height() / 2);
+        sendMouse(editor, QEvent::MouseButtonPress, triangle, Qt::LeftButton, Qt::LeftButton);
+        sendMouse(editor, QEvent::MouseButtonRelease, triangle, Qt::LeftButton, Qt::NoButton);
+
+        QVERIFY(!editor.document()->findBlockByNumber(1).isVisible());
+        QCOMPARE(editor.collapsedTodoIndexes(), QStringList{QStringLiteral("0")});
+        // The checkbox itself must remain a checkbox.
+        QCOMPARE(parent.text(), QStringLiteral("☐ a"));
+    }
+
+    // Enter on a parent must put the new sibling after the whole subtree, and a
+    // folded parent must stay folded with its children still attached.
+    void todoEnterOnParentInsertsAfterSubtree()
+    {
+        NoteEditor editor;
+        editor.resize(400, 300);
+        editor.show();
+        editor.setPlainText(QStringLiteral("☐ a\n☐ b"));
+        setLevel(editor, 1, 1);
+        moveCursorToBlock(editor, 0);
+
+        QTest::keyClick(&editor, Qt::Key_Period, Qt::ControlModifier); // fold parent
+        QVERIFY(!editor.document()->findBlockByNumber(1).isVisible());
+
+        QTest::keyClick(&editor, Qt::Key_Return, Qt::NoModifier);
+
+        QCOMPARE(editor.document()->blockCount(), 3);
+        QCOMPARE(editor.todoLevel(editor.document()->findBlockByNumber(1)), 1); // old child
+        QCOMPARE(editor.todoLevel(editor.document()->findBlockByNumber(2)), 0); // new sibling
+        QVERIFY(editor.isTodoCollapsed(editor.document()->findBlockByNumber(0)));
+        QVERIFY(!editor.document()->findBlockByNumber(1).isVisible());
+        QVERIFY(editor.document()->findBlockByNumber(2).isVisible());
+        QCOMPARE(editor.textCursor().block().blockNumber(), 2);
+    }
+
+    // Folding while the caret sits in a child must not leave the caret inside
+    // hidden text, where typing would modify something invisible.
+    void todoCollapseMovesCaretOutOfHiddenSubtree()
+    {
+        NoteEditor editor;
+        editor.resize(400, 300);
+        editor.show();
+        editor.setPlainText(QStringLiteral("☐ a\n☐ b"));
+        setLevel(editor, 1, 1);
+        moveCursorToBlock(editor, 1);
+        QApplication::processEvents();
+
+        const QTextBlock parent = editor.document()->findBlockByNumber(0);
+        const QRect rect = editor.cursorRect(QTextCursor(parent));
+        const QPoint triangle(rect.left() - 6, rect.top() + rect.height() / 2);
+        sendMouse(editor, QEvent::MouseButtonPress, triangle, Qt::LeftButton, Qt::LeftButton);
+        sendMouse(editor, QEvent::MouseButtonRelease, triangle, Qt::LeftButton, Qt::NoButton);
+
+        QVERIFY(!editor.document()->findBlockByNumber(1).isVisible());
+        QVERIFY(editor.textCursor().block().isVisible());
+        QCOMPARE(editor.textCursor().block().blockNumber(), 0);
+    }
+
+    static QTextCursor findImageCursor(NoteEditor &editor)
+    {
+        for (QTextBlock block = editor.document()->firstBlock(); block.isValid(); block = block.next()) {
+            for (int i = 0; i < block.length(); ++i) {
+                QTextCursor candidate(block);
+                candidate.setPosition(block.position() + i);
+                QTextCursor probe = candidate;
+                if (!probe.movePosition(QTextCursor::Right, QTextCursor::KeepAnchor))
+                    continue;
+                if (probe.charFormat().isImageFormat())
+                    return candidate;
+            }
+        }
+        return QTextCursor();
+    }
+
+    static QTextImageFormat imageFormatOf(const QTextCursor &imageCursor)
+    {
+        QTextCursor probe = imageCursor;
+        probe.movePosition(QTextCursor::Right, QTextCursor::KeepAnchor);
+        return probe.charFormat().toImageFormat();
+    }
+
+    static void sendMouse(NoteEditor &editor, QEvent::Type type, const QPoint &position,
+                          Qt::MouseButton button, Qt::MouseButtons buttons)
+    {
+        QMouseEvent event(type, position, position, button, buttons, Qt::NoModifier);
+        // QAbstractScrollArea forwards viewport events to the editor.
+        QApplication::sendEvent(editor.viewport(), &event);
+    }
+
+    // Dragging a corner handle must resize the image, keep its aspect ratio and
+    // never leave the editor width.
+    void imageResizeByCornerHandle()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const QString path = directory.path() + QStringLiteral("/image.png");
+        QImage image(200, 100, QImage::Format_ARGB32);
+        image.fill(Qt::red);
+        QVERIFY(image.save(path));
+
+        NoteEditor editor;
+        editor.resize(400, 300);
+        editor.show();
+        editor.insertImagePath(path);
+        QApplication::processEvents();
+
+        const QTextCursor imageCursor = findImageCursor(editor);
+        QVERIFY(!imageCursor.isNull());
+        const QTextImageFormat before = imageFormatOf(imageCursor);
+        QCOMPARE(qRound(before.width()), 200);
+        QCOMPARE(qRound(before.height()), 100);
+
+        const QRect line = editor.cursorRect(imageCursor);
+        const QPoint corner(line.left() + qRound(before.width()) - 1,
+                            line.top() + qRound(before.height()) - 1);
+
+        sendMouse(editor, QEvent::MouseButtonPress, corner, Qt::LeftButton, Qt::LeftButton);
+        sendMouse(editor, QEvent::MouseMove, corner + QPoint(40, 0), Qt::NoButton, Qt::LeftButton);
+        sendMouse(editor, QEvent::MouseButtonRelease, corner + QPoint(40, 0), Qt::LeftButton, Qt::NoButton);
+
+        const QTextImageFormat after = imageFormatOf(findImageCursor(editor));
+        QCOMPARE(qRound(after.width()), 240);
+        QCOMPARE(qRound(after.height()), 120); // the aspect ratio is locked
+
+        // One drag must be one undo step.
+        editor.undo();
+        QCOMPARE(qRound(imageFormatOf(findImageCursor(editor)).width()), 200);
+    }
+
+    void imageResizeClampsToMinimumWidth()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const QString path = directory.path() + QStringLiteral("/image.png");
+        QImage image(200, 100, QImage::Format_ARGB32);
+        image.fill(Qt::blue);
+        QVERIFY(image.save(path));
+
+        NoteEditor editor;
+        editor.resize(400, 300);
+        editor.show();
+        editor.insertImagePath(path);
+        QApplication::processEvents();
+
+        const QTextCursor imageCursor = findImageCursor(editor);
+        QVERIFY(!imageCursor.isNull());
+        const QTextImageFormat before = imageFormatOf(imageCursor);
+        const QRect line = editor.cursorRect(imageCursor);
+        const QPoint corner(line.left() + qRound(before.width()) - 1,
+                            line.top() + qRound(before.height()) - 1);
+
+        sendMouse(editor, QEvent::MouseButtonPress, corner, Qt::LeftButton, Qt::LeftButton);
+        sendMouse(editor, QEvent::MouseMove, corner - QPoint(1000, 0), Qt::NoButton, Qt::LeftButton);
+        sendMouse(editor, QEvent::MouseButtonRelease, corner - QPoint(1000, 0), Qt::LeftButton, Qt::NoButton);
+
+        QCOMPARE(qRound(imageFormatOf(findImageCursor(editor)).width()), 60);
     }
 };
 

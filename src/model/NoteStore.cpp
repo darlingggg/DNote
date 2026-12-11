@@ -9,7 +9,9 @@
 #include <QImage>
 #include <QJsonDocument>
 #include <QJsonParseError>
+#include <QRegularExpression>
 #include <QSaveFile>
+#include <QUrl>
 #include <QUuid>
 
 namespace {
@@ -253,4 +255,25 @@ QString NoteStore::addImageAttachment(const QString &noteId, const QImage &image
     }
     QFile::setPermissions(target, QFileDevice::ReadOwner | QFileDevice::WriteOwner);
     return target;
+}
+
+QStringList NoteStore::referencedImages(const QString &html)
+{
+    static const QRegularExpression sources(
+        QStringLiteral("<img\\b[^>]*\\bsrc\\s*=\\s*(\"([^\"]*)\"|'([^']*)')"),
+        QRegularExpression::CaseInsensitiveOption);
+
+    QStringList paths;
+    auto matches = sources.globalMatch(html);
+    while (matches.hasNext()) {
+        const QRegularExpressionMatch match = matches.next();
+        const QString value = match.captured(2).isEmpty() ? match.captured(3) : match.captured(2);
+        const QUrl url(value);
+        if (!url.isLocalFile())
+            continue;
+        const QString local = url.toLocalFile();
+        if (!local.isEmpty() && !paths.contains(local))
+            paths.append(local);
+    }
+    return paths;
 }

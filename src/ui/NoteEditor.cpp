@@ -20,6 +20,7 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPalette>
+#include <QPen>
 #include <QRegularExpression>
 #include <QScrollBar>
 #include <QSignalBlocker>
@@ -43,6 +44,24 @@ constexpr qreal QuoteLeftMargin = 16;
 constexpr int QuoteBarWidth = 3;
 constexpr int QuoteBarGap = 10;
 constexpr int MaxSlashFilterLength = 12;
+
+// One nesting level of a todo item. The indent is stored as a block margin so
+// that it survives the HTML round trip without a custom serialization. The
+// gutter reserves room for the fold triangle left of the checkbox.
+constexpr qreal TodoIndentStep = 24;
+constexpr qreal TodoGutter = 12;
+constexpr int MaxTodoLevel = 6;
+// Fold triangle, drawn in the gutter left of the checkbox glyph.
+constexpr int TodoTriangleHalf = 4;
+constexpr int TodoToggleHit = TodoGutter;
+// Image selection frame and right-edge resize handles.
+constexpr int ImageHandleSize = 10;
+constexpr int ImageHandleCount = 2;
+constexpr int MinImageWidth = 60;
+constexpr int ImageEdgePadding = 20;
+// Block property carrying the collapsed state. Qt never exports unknown
+// properties to HTML, so the state is persisted separately in the note.
+constexpr int TodoCollapsedProperty = QTextFormat::UserProperty + 1;
 
 // Heading sizes follow the body size so that enlarging the body never inverts
 // the hierarchy. At the default 13pt body this yields 19 / 17 / 15.
@@ -246,7 +265,12 @@ NoteEditor::NoteEditor(QWidget *parent)
     setPalette(pal);
     viewport()->setAutoFillBackground(false);
 
-    connect(this, &QTextEdit::textChanged, this, &NoteEditor::contentChanged);
+    connect(this, &QTextEdit::textChanged, this, [this] {
+        // Undo can revert a stored fold state without going through the fold
+        // commands, so visibility is reconciled on every document change.
+        applyTodoVisibility();
+        emit contentChanged();
+    });
     connect(this, &QTextEdit::currentCharFormatChanged, this, &NoteEditor::formatStateChanged);
     connect(this, &QTextEdit::cursorPositionChanged, this, &NoteEditor::formatStateChanged);
 }
@@ -263,6 +287,7 @@ void NoteEditor::setNoteColor(NoteColor color)
 void NoteEditor::loadHtml(const QString &html)
 {
     m_imageCursor = QTextCursor();
+    clearImageSelection();
     if (html.trimmed().isEmpty()) {
         clear();
         return;
@@ -275,6 +300,10 @@ void NoteEditor::loadHtml(const QString &html)
         setHtml(sanitizeHtml(html));
     }
     document()->setUndoRedoEnabled(previous);
+    // A freshly parsed document carries no fold state and nothing hidden.
+    // Normalizing the todo gutter here keeps that migration out of the undo
+    // stack and out of the modified flag.
+    applyTodoVisibility();
     document()->clearUndoRedoStacks();
     document()->setModified(false);
 }
@@ -444,11 +473,171 @@ bool NoteEditor::isTodoBlock(const QTextBlock &block) const
     return text.startsWith(QStringLiteral("☐ ")) || text.startsWith(QStringLiteral("☑ "));
 }
 
+int NoteEditor::todoLevel(const QTextBlock &block) const
+{
+    if (!block.isValid())
+        return 0;
+    // Legacy margins are pure multiples of the step; the gutter shifts new
+    // content by half a step, and qRound maps both encodings to the same level.
+    const qreal margin = block.blockFormat().leftMargin();
+    return std::clamp(qRound((margin - TodoGutter) / TodoIndentStep), 0, MaxTodoLevel);
+}
+
+bool NoteEditor::hasTodoChildren(const QTextBlock &block) const
+{
+    const QTextBlock next = block.next();
+    return next.isValid() && todoLevel(next) > todoLevel(block);
+}
+
+bool NoteEditor::isTodoCollapsed(const QTextBlock &block) const
+{
+    return block.isValid() && block.blockFormat().boolProperty(TodoCollapsedProperty);
+}
+
+void NoteEditor::setTodoCollapsed(const QTextBlock &block, bool collapsed)
+{
+    if (!block.isValid())
+        return;
+    QTextCursor cursor(block);
+    QTextBlockFormat format = cursor.blockFormat();
+    // A folded parent renders its triangle in the gutter, so it must own one.
+    if (format.leftMargin() < TodoGutter)
+        format.setLeftMargin(TodoGutter);
+    format.setProperty(TodoCollapsedProperty, collapsed);
+    cursor.setBlockFormat(format);
+}
+
+void NoteEditor::shiftTodoLevel(const QTextBlock &block, int delta)
+{
+    if (!block.isValid() || delta == 0)
+        return;
+    const int baseLevel = todoLevel(block);
+    QTextCursor cursor(block);
+    cursor.beginEditBlock(); // one undo step for the item and its subtree
+    for (QTextBlock current = block; current.isValid(); current = current.next()) {
+        const int level = todoLevel(current);
+        if (current != block && level <= baseLevel)
+            break; // the subtree ends at the next item that is not deeper
+        QTextCursor blockCursor(current);
+        QTextBlockFormat format = blockCursor.blockFormat();
+        format.setLeftMargin(TodoGutter
+                             + std::clamp(level + delta, 0, MaxTodoLevel) * TodoIndentStep);
+        blockCursor.setBlockFormat(format);
+    }
+    cursor.endEditBlock();
+    applyTodoVisibility();
+}
+
+void NoteEditor::applyTodoVisibility()
+{
+    if (m_applyingTodoVisibility)
+        return; // markContentsDirty may report back as a document change
+    m_applyingTodoVisibility = true;
+    QList<int> collapsedLevels;
+    bool visibilityChanged = false;
+    for (QTextBlock block = document()->firstBlock(); block.isValid(); block = block.next()) {
+        // A parent needs the gutter so its fold triangle has room; notes
+        // written before folding existed start at margin 0.
+        if (isTodoBlock(block) && hasTodoChildren(block)
+            && block.blockFormat().leftMargin() < TodoGutter) {
+            QTextCursor blockCursor(block);
+            QTextBlockFormat format = blockCursor.blockFormat();
+            format.setLeftMargin(TodoGutter);
+            blockCursor.setBlockFormat(format);
+        }
+        const int level = todoLevel(block);
+        while (!collapsedLevels.isEmpty() && level <= collapsedLevels.last())
+            collapsedLevels.removeLast();
+        const bool hidden = !collapsedLevels.isEmpty();
+        if (block.isVisible() == hidden) {
+            block.setVisible(!hidden);
+            visibilityChanged = true;
+        }
+        if (isTodoBlock(block) && isTodoCollapsed(block) && hasTodoChildren(block))
+            collapsedLevels.append(level);
+    }
+
+    // A caret inside a subtree that just got hidden would keep editing text
+    // the user cannot see, so it moves up to the nearest visible block.
+    const QTextBlock cursorBlock = textCursor().block();
+    if (!cursorBlock.isVisible()) {
+        QTextBlock visible = cursorBlock.previous();
+        while (visible.isValid() && !visible.isVisible())
+            visible = visible.previous();
+        if (visible.isValid()) {
+            QTextCursor rescued(visible);
+            rescued.movePosition(QTextCursor::EndOfBlock);
+            setTextCursor(rescued);
+        }
+    }
+
+    if (visibilityChanged) {
+        // Hiding a block does not invalidate the cached document size on its
+        // own, so the layout has to be told that the whole document changed.
+        document()->markContentsDirty(0, document()->characterCount());
+        viewport()->update();
+    }
+    m_applyingTodoVisibility = false;
+}
+
+QRect NoteEditor::todoToggleRect(const QTextBlock &block) const
+{
+    const QRect rect = cursorRect(QTextCursor(block));
+    const QPoint center(rect.left() - TodoGutter / 2, rect.top() + rect.height() / 2);
+    return QRect(center.x() - TodoToggleHit / 2, center.y() - TodoToggleHit / 2,
+                 TodoToggleHit, TodoToggleHit);
+}
+
+QStringList NoteEditor::collapsedTodoIndexes() const
+{
+    QStringList indexes;
+    int ordinal = 0;
+    for (QTextBlock block = document()->firstBlock(); block.isValid(); block = block.next()) {
+        if (!isTodoBlock(block)) {
+            continue;
+        }
+        if (isTodoCollapsed(block) && hasTodoChildren(block))
+            indexes.append(QString::number(ordinal));
+        ++ordinal;
+    }
+    return indexes;
+}
+
+void NoteEditor::applyCollapsedTodos(const QStringList &indexes)
+{
+    QList<int> wanted;
+    for (const QString &index : indexes) {
+        bool ok = false;
+        const int value = index.toInt(&ok);
+        if (ok && value >= 0)
+            wanted.append(value);
+    }
+
+    // Restoring state read from disk is not an edit, so it must not add undo
+    // steps or mark the document as modified.
+    const bool previous = document()->isUndoRedoEnabled();
+    document()->setUndoRedoEnabled(false);
+    int ordinal = 0;
+    for (QTextBlock block = document()->firstBlock(); block.isValid(); block = block.next()) {
+        if (!isTodoBlock(block)) {
+            continue;
+        }
+        if (wanted.contains(ordinal) && hasTodoChildren(block))
+            setTodoCollapsed(block, true);
+        ++ordinal;
+    }
+    applyTodoVisibility();
+    document()->setUndoRedoEnabled(previous);
+    document()->clearUndoRedoStacks();
+    document()->setModified(false);
+}
+
 void NoteEditor::toggleTodo()
 {
     QTextBlock block = textCursor().block();
     QTextCursor cursor = textCursor();
     cursor.beginEditBlock();
+    QTextBlockFormat format = cursor.blockFormat();
     if (isTodoBlock(block)) {
         cursor.movePosition(QTextCursor::StartOfBlock);
         cursor.movePosition(QTextCursor::NextCharacter, QTextCursor::KeepAnchor);
@@ -460,10 +649,14 @@ void NoteEditor::toggleTodo()
         reset.setForeground(Theme::textPrimary());
         cursor.movePosition(QTextCursor::EndOfBlock, QTextCursor::KeepAnchor);
         cursor.mergeCharFormat(reset);
+        format.setProperty(TodoCollapsedProperty, false);
     } else {
         cursor.movePosition(QTextCursor::StartOfBlock);
         cursor.insertText(QStringLiteral("☐ "));
+        // The gutter leaves room for the fold triangle.
+        format.setLeftMargin(std::max<qreal>(format.leftMargin(), TodoGutter));
     }
+    cursor.setBlockFormat(format);
     cursor.endEditBlock();
     emit formatStateChanged();
 }
@@ -891,17 +1084,60 @@ void NoteEditor::paintEvent(QPaintEvent *event)
         painter.drawRoundedRect(QRectF(top.left() - QuoteBarGap, top.top(), QuoteBarWidth, height),
                                 1.5, 1.5);
     }
+
+    // Fold triangles belong to todo items that own a subtree.
+    painter.setRenderHint(QPainter::Antialiasing, true);
+    for (QTextBlock block = document()->firstBlock(); block.isValid(); block = block.next()) {
+        if (!block.isVisible() || !isTodoBlock(block) || !hasTodoChildren(block))
+            continue;
+        const QRect top = cursorRect(QTextCursor(block));
+        if (!top.isValid() || top.top() > viewport()->height() || top.bottom() < 0)
+            continue;
+        const QPoint center(top.left() - TodoGutter / 2, top.top() + top.height() / 2);
+        QPolygon triangle;
+        if (isTodoCollapsed(block)) {
+            triangle << QPoint(center.x() - TodoTriangleHalf, center.y() - TodoTriangleHalf)
+                     << QPoint(center.x() + TodoTriangleHalf, center.y())
+                     << QPoint(center.x() - TodoTriangleHalf, center.y() + TodoTriangleHalf);
+        } else {
+            triangle << QPoint(center.x() - TodoTriangleHalf, center.y() - TodoTriangleHalf)
+                     << QPoint(center.x() + TodoTriangleHalf, center.y() - TodoTriangleHalf)
+                     << QPoint(center.x(), center.y() + TodoTriangleHalf);
+        }
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(Theme::textMuted());
+        painter.drawPolygon(triangle);
+    }
+
+    if (isReadOnly() || m_selectedImage.isNull())
+        return;
+    const QRect frame = imageRectAt(m_selectedImage);
+    if (!frame.isValid())
+        return;
+    painter.setRenderHint(QPainter::Antialiasing, false);
+    painter.setPen(QPen(Theme::link(), 1));
+    painter.setBrush(Qt::NoBrush);
+    painter.drawRect(frame.adjusted(0, 0, -1, -1));
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(Theme::link());
+    const QPoint corners[ImageHandleCount] = {frame.topRight(), frame.bottomRight()};
+    for (const QPoint &corner : corners) {
+        painter.drawRect(QRect(corner.x() - ImageHandleSize / 2, corner.y() - ImageHandleSize / 2,
+                                ImageHandleSize, ImageHandleSize));
+    }
 }
 
 void NoteEditor::focusOutEvent(QFocusEvent *event)
 {
     QTextEdit::focusOutEvent(event);
+    clearImageSelection();
     closeSlashMenu();
 }
 
 void NoteEditor::hideEvent(QHideEvent *event)
 {
     QTextEdit::hideEvent(event);
+    clearImageSelection();
     closeSlashMenu();
 }
 
@@ -973,12 +1209,11 @@ void NoteEditor::replaceImagePath(const QString &path)
     QTextCursor cursor = m_imageCursor;
     if (!cursor.movePosition(QTextCursor::Right, QTextCursor::KeepAnchor))
         return;
-    const QString previous = cursor.charFormat().toImageFormat().name();
     cursor.removeSelectedText();
     setTextCursor(cursor);
     insertImagePath(path);
-    if (!previous.isEmpty())
-        emit imageRemoved(previous);
+    // The previous file stays on disk until the window closes: an undo would
+    // otherwise restore a reference to a deleted attachment.
 }
 
 void NoteEditor::insertImagePath(const QString &path)
@@ -1186,6 +1421,21 @@ void NoteEditor::keyPressEvent(QKeyEvent *event)
         const QTextBlock block = textCursor().block();
         const QString text = block.text();
         if (text == QStringLiteral("☐ ") || text == QStringLiteral("☑ ")) {
+            const int level = todoLevel(block);
+            if (level > 0) {
+                // Enter on an empty nested item steps back one level first, so
+                // leaving a nested list takes one press per level.
+                QTextCursor cursor(block);
+                QTextBlockFormat blockFormat = cursor.blockFormat();
+                blockFormat.setLeftMargin(TodoGutter + (level - 1) * TodoIndentStep);
+                cursor.setBlockFormat(blockFormat);
+                // The checkbox text is still there, so the caret has to stay
+                // after it instead of at the start of the block.
+                cursor.movePosition(QTextCursor::EndOfBlock);
+                setTextCursor(cursor);
+                event->accept();
+                return;
+            }
             // Enter on an empty todo item ends the list instead of adding one.
             QTextCursor cursor(block);
             cursor.movePosition(QTextCursor::StartOfBlock);
@@ -1234,11 +1484,31 @@ void NoteEditor::keyPressEvent(QKeyEvent *event)
 
     if (!textCursor().hasSelection() && isTodoBlock(textCursor().block())
         && (event->key() == Qt::Key_Tab || event->key() == Qt::Key_Backtab)) {
-        QTextBlockFormat blockFormat = textCursor().blockFormat();
-        const int delta = event->key() == Qt::Key_Tab ? 24 : -24;
-        // Cap the indent at six levels so text cannot be pushed out of view.
-        blockFormat.setLeftMargin(std::clamp<qreal>(blockFormat.leftMargin() + delta, 0.0, 6 * 24));
-        textCursor().setBlockFormat(blockFormat);
+        const QTextBlock block = textCursor().block();
+        const int level = todoLevel(block);
+        int target = event->key() == Qt::Key_Tab ? level + 1 : level - 1;
+        // An item can only become a child of the block above it, never jump
+        // over a level and orphan itself. The first block has nothing above
+        // it, so it may indent freely.
+        if (event->key() == Qt::Key_Tab) {
+            const QTextBlock previous = block.previous();
+            const int limit = previous.isValid() ? todoLevel(previous) + 1 : MaxTodoLevel;
+            target = std::min(target, limit);
+        }
+        target = std::clamp(target, 0, MaxTodoLevel);
+        if (target != level)
+            shiftTodoLevel(block, target - level);
+        event->accept();
+        return;
+    }
+
+    if (event->modifiers().testFlag(Qt::ControlModifier) && event->key() == Qt::Key_Period
+        && !textCursor().hasSelection()) {
+        const QTextBlock block = textCursor().block();
+        if (isTodoBlock(block) && hasTodoChildren(block)) {
+            setTodoCollapsed(block, !isTodoCollapsed(block));
+            applyTodoVisibility();
+        }
         event->accept();
         return;
     }
@@ -1339,6 +1609,43 @@ void NoteEditor::keyPressEvent(QKeyEvent *event)
         }
     }
 
+    // Pressing Enter in a parent must insert the new sibling after its whole
+    // subtree, otherwise the new block would be placed between the parent and
+    // its children and silently re-parent them by indentation. The block is
+    // inserted in one edit block so the fold visibility only runs after its
+    // level is already correct.
+    if ((event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter)
+        && !textCursor().hasSelection()) {
+        const QTextBlock block = textCursor().block();
+        if (isTodoBlock(block) && hasTodoChildren(block)) {
+            // Enter anywhere in a parent adds a sibling after its subtree:
+            // splitting the parent text would insert the new block before the
+            // children and re-parent them by indentation.
+            const qreal margin = std::max<qreal>(block.blockFormat().leftMargin(), TodoGutter);
+            QTextBlock last = block;
+            while (last.next().isValid() && todoLevel(last.next()) > todoLevel(block))
+                last = last.next();
+            QTextCursor cursor(last);
+            cursor.movePosition(QTextCursor::EndOfBlock);
+            cursor.beginEditBlock();
+            cursor.insertBlock();
+            QTextBlockFormat blockFormat = cursor.blockFormat();
+            blockFormat.setHeadingLevel(0);
+            blockFormat.setBackground(Qt::transparent);
+            blockFormat.setLeftMargin(margin);
+            blockFormat.setProperty(TodoCollapsedProperty, false);
+            cursor.setBlockFormat(blockFormat);
+            QTextCharFormat fresh;
+            fresh.setFontStrikeOut(false);
+            fresh.setForeground(Theme::textPrimary());
+            cursor.insertText(QStringLiteral("☐ "), fresh);
+            cursor.endEditBlock();
+            setTextCursor(cursor);
+            event->accept();
+            return;
+        }
+    }
+
     const bool wasTodo = isTodoBlock(textCursor().block());
     const qreal todoMargin = textCursor().blockFormat().leftMargin();
     const bool wasCode = inCodeBlock();
@@ -1360,7 +1667,9 @@ void NoteEditor::keyPressEvent(QKeyEvent *event)
             QTextCursor cursor = textCursor();
             cursor.insertText(QStringLiteral("☐ "));
             QTextBlockFormat blockFormat = cursor.blockFormat();
-            blockFormat.setLeftMargin(todoMargin);
+            // The new item continues at the current item's level but always
+            // keeps a fold gutter.
+            blockFormat.setLeftMargin(std::max<qreal>(todoMargin, TodoGutter));
             cursor.setBlockFormat(blockFormat);
             // A new item must not inherit the completed styling of the previous one.
             QTextCharFormat fresh;
@@ -1390,6 +1699,7 @@ void NoteEditor::keyPressEvent(QKeyEvent *event)
     }
 
     normalizeEmptyDocument();
+    applyTodoVisibility();
     updateSlashFilter();
 }
 
@@ -1399,6 +1709,34 @@ void NoteEditor::mousePressEvent(QMouseEvent *event)
     if (event->button() == Qt::LeftButton) {
         const QTextCursor cursor = cursorForPosition(event->pos());
         const QTextBlock block = cursor.block();
+        if (isTodoBlock(block) && hasTodoChildren(block) && todoToggleRect(block).contains(event->pos())) {
+            // Folding works in both modes: it changes what is shown, not the text.
+            setTodoCollapsed(block, !isTodoCollapsed(block));
+            applyTodoVisibility();
+            event->accept();
+            return;
+        }
+        if (!isReadOnly()) {
+            const QTextCursor hit = imageCursorAt(event->pos());
+            if (!hit.isNull()) {
+                m_selectedImage = hit;
+                m_imageCursor = hit; // the context menu acts on the same image
+                m_resizeHandle = imageHandleAt(event->pos());
+                if (m_resizeHandle >= 0) {
+                    const QRect rect = imageRectAt(hit);
+                    m_resizeStartWidth = rect.width();
+                    m_resizeAspect = rect.height() > 0 ? qreal(rect.width()) / rect.height() : 1.0;
+                    m_resizeOrigin = event->pos();
+                    m_resizeCursor = hit;
+                    m_resizeCursor.beginEditBlock(); // one undo step per drag
+                    m_imageResizing = true;
+                }
+                viewport()->update();
+                event->accept();
+                return; // never start a text selection on an image
+            }
+            clearImageSelection();
+        }
         if (isReadOnly()) {
             if (isTodoBlock(block)) {
                 QTextCursor blockStart(block);
@@ -1425,6 +1763,52 @@ void NoteEditor::mousePressEvent(QMouseEvent *event)
             return;
     }
     QTextEdit::mousePressEvent(event);
+}
+
+void NoteEditor::mouseMoveEvent(QMouseEvent *event)
+{
+    if (m_imageResizing && !m_selectedImage.isNull()) {
+        const int delta = event->pos().x() - m_resizeOrigin.x();
+        const int maxWidthByViewport = viewport()->width() - ImageEdgePadding;
+        const qreal maxHeight = std::max(0, viewport()->height() - ImageEdgePadding);
+        const int maxWidthByHeight = qRound(maxHeight * m_resizeAspect);
+        const int maxWidth = std::max(MinImageWidth,
+                                      std::min(maxWidthByViewport, maxWidthByHeight));
+        const int width = std::clamp(qRound(m_resizeStartWidth) + delta,
+                                     MinImageWidth, maxWidth);
+        // The aspect ratio is locked so a drag can never distort the picture.
+        applyImageSize(width, width / std::max<qreal>(m_resizeAspect, 0.01));
+        viewport()->update();
+        event->accept();
+        return;
+    }
+    if (!isReadOnly() && !m_selectedImage.isNull()) {
+        const int handle = imageHandleAt(event->pos());
+        if (handle >= 0) {
+            viewport()->setCursor(handle == 1 ? Qt::SizeFDiagCursor : Qt::SizeBDiagCursor);
+            event->accept();
+            return;
+        }
+        // Restore the editor's own cursor, but never override it while the
+        // pointer is outside the handles.
+        const Qt::CursorShape shape = viewport()->cursor().shape();
+        if (shape == Qt::SizeFDiagCursor || shape == Qt::SizeBDiagCursor)
+            viewport()->unsetCursor();
+    }
+    QTextEdit::mouseMoveEvent(event);
+}
+
+void NoteEditor::mouseReleaseEvent(QMouseEvent *event)
+{
+    if (m_imageResizing) {
+        m_resizeCursor.endEditBlock();
+        m_imageResizing = false;
+        m_resizeHandle = -1;
+        viewport()->update();
+        event->accept();
+        return;
+    }
+    QTextEdit::mouseReleaseEvent(event);
 }
 
 bool NoteEditor::openAnchorAt(const QPoint &position)
@@ -1460,6 +1844,82 @@ QTextCursor NoteEditor::imageCursorAt(const QPoint &position)
     return QTextCursor();
 }
 
+QRect NoteEditor::imageRectAt(const QTextCursor &imageCursor) const
+{
+    if (imageCursor.isNull())
+        return QRect();
+    QTextCursor probe = imageCursor;
+    if (!probe.movePosition(QTextCursor::Right, QTextCursor::KeepAnchor))
+        return QRect();
+    const QTextImageFormat format = probe.charFormat().toImageFormat();
+    if (!format.isValid())
+        return QRect();
+
+    qreal width = format.width();
+    qreal height = format.height();
+    if (width <= 0 || height <= 0) {
+        const QImage image(QUrl(format.name()).toLocalFile());
+        width = image.width();
+        height = image.height();
+    }
+    if (width <= 0 || height <= 0)
+        return QRect();
+
+    // cursorRect() gives the line box of the image position in viewport
+    // coordinates, which already accounts for scrolling.
+    const QRect line = cursorRect(imageCursor);
+    if (!line.isValid())
+        return QRect();
+    return QRect(line.left(), line.top(), qRound(width), qRound(height));
+}
+
+int NoteEditor::imageHandleAt(const QPoint &position) const
+{
+    if (m_selectedImage.isNull())
+        return -1;
+    const QRect rect = imageRectAt(m_selectedImage);
+    if (!rect.isValid())
+        return -1;
+    // Only the right edge carries handles: the inline image is laid out from
+    // its left edge, so dragging a left handle cannot keep that edge anchored.
+    const QPoint corners[ImageHandleCount] = {rect.topRight(), rect.bottomRight()};
+    for (int i = 0; i < ImageHandleCount; ++i) {
+        const QRect handle(corners[i].x() - ImageHandleSize / 2, corners[i].y() - ImageHandleSize / 2,
+                           ImageHandleSize, ImageHandleSize);
+        if (handle.contains(position))
+            return i;
+    }
+    return -1;
+}
+
+void NoteEditor::applyImageSize(qreal width, qreal height)
+{
+    if (m_selectedImage.isNull())
+        return;
+    QTextCursor cursor = m_selectedImage;
+    if (!cursor.movePosition(QTextCursor::Right, QTextCursor::KeepAnchor))
+        return;
+    QTextImageFormat format = cursor.charFormat().toImageFormat();
+    if (!format.isValid())
+        return;
+    format.setWidth(qRound(width));
+    format.setHeight(qRound(height));
+    cursor.setCharFormat(format);
+}
+
+void NoteEditor::clearImageSelection()
+{
+    if (m_imageResizing) {
+        m_resizeCursor.endEditBlock();
+        m_imageResizing = false;
+    }
+    m_resizeHandle = -1;
+    if (m_selectedImage.isNull())
+        return;
+    m_selectedImage = QTextCursor();
+    viewport()->update();
+}
+
 void NoteEditor::contextMenuEvent(QContextMenuEvent *event)
 {
     m_imageCursor = imageCursorAt(event->pos());
@@ -1488,11 +1948,9 @@ void NoteEditor::contextMenuEvent(QContextMenuEvent *event)
         QTextCursor cursor = m_imageCursor;
         if (!cursor.movePosition(QTextCursor::Right, QTextCursor::KeepAnchor))
             return;
-        const QString removed = cursor.charFormat().toImageFormat().name();
         cursor.removeSelectedText();
         normalizeEmptyDocument();
-        if (!removed.isEmpty())
-            emit imageRemoved(removed);
+        // The file stays on disk until the window closes, so undo still works.
     });
     menu.exec(event->globalPos());
 }
@@ -1628,8 +2086,13 @@ void NoteEditor::insertMarkdownText(const QString &text)
             rule.setForeground(QColor(0, 0, 0, 55));
             cursor.insertText(QStringLiteral("────────────────────────────────"), rule);
         } else {
-            if (kind == MarkdownBlock::Todo)
+            if (kind == MarkdownBlock::Todo) {
                 cursor.insertText(QStringLiteral("☐ "), base);
+                // Pasted checklists need the same gutter as typed ones.
+                QTextBlockFormat todoFormat = cursor.blockFormat();
+                todoFormat.setLeftMargin(std::max<qreal>(todoFormat.leftMargin(), TodoGutter));
+                cursor.setBlockFormat(todoFormat);
+            }
             insertMarkdownInline(cursor, content, base);
         }
     }

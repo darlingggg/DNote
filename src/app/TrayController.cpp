@@ -1,5 +1,6 @@
 #include "TrayController.h"
 
+#include "DBusMenu.h"
 #include "StatusNotifierItem.h"
 
 #include <QCursor>
@@ -42,7 +43,13 @@ bool TrayController::start()
     connect(about, &QAction::triggered, this, &TrayController::aboutRequested);
     connect(quit, &QAction::triggered, this, &TrayController::quitRequested);
 
+    m_dbusMenu = new DBusMenu(m_menu, this);
+    // The host renders an exported dbusmenu itself; without it the item falls
+    // back to popping up the QMenu at the cursor.
+    m_menuExported = m_dbusMenu->registerObject(QStringLiteral("/MenuBar"));
+
     m_item = new StatusNotifierItem(this);
+    m_item->setMenuPath(m_menuExported ? m_dbusMenu->path() : QString());
     connect(m_item, &StatusNotifierItem::activateRequested, this, &TrayController::showMenu);
     connect(m_item, &StatusNotifierItem::contextMenuRequested, this, &TrayController::showMenu);
     connect(m_item, &StatusNotifierItem::secondaryActivateRequested, this, &TrayController::newNoteRequested);
@@ -51,7 +58,7 @@ bool TrayController::start()
 
 void TrayController::showMenu()
 {
-    if (!m_menu)
-        return;
+    if (!m_menu || m_menuExported)
+        return; // the tray host draws the exported menu
     m_menu->popup(QCursor::pos());
 }

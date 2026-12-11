@@ -109,12 +109,6 @@ signals:
     void deleteRequested(const QString &id);
 
     /**
-     * @brief Reports that an image was removed from the document.
-     * @param path Attachment URL of the removed image.
-     */
-    void attachmentRemoved(const QString &path);
-
-    /**
      * @brief Reports a changed reminder time.
      */
     void reminderChanged(const QString &id, const QDateTime &dateTime);

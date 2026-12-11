@@ -106,6 +106,17 @@ public:
      */
     bool removeAttachment(const QString &noteId, const QString &path, QString *error = nullptr) const;
 
+    /**
+     * @brief Returns the local files an HTML document still references.
+     *
+     * Only `img src` attributes pointing at local files are reported; remote
+     * and relative sources are ignored. The result is the source of truth for
+     * attachment cleanup, so a path that is missing here is safe to delete.
+     *
+     * @param html Serialized note document.
+     */
+    static QStringList referencedImages(const QString &html);
+
 private:
     /**
      * @brief Ensures notes/ and attachments/ exist.

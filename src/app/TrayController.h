@@ -2,6 +2,7 @@
 
 #include <QObject>
 
+class DBusMenu;
 class QMenu;
 class StatusNotifierItem;
 
@@ -72,4 +73,6 @@ private:
 
     StatusNotifierItem *m_item = nullptr;
     QMenu *m_menu = nullptr;
+    DBusMenu *m_dbusMenu = nullptr;
+    bool m_menuExported = false;
 };

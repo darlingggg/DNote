@@ -32,6 +32,7 @@ target_link_libraries(dnote_model PUBLIC Qt6::Core Qt6::Gui)
 add_executable(DNote
     src/main.cpp
     src/app/AppController.cpp
+    src/app/DBusMenu.cpp
     src/app/Notification.cpp
     src/app/SingleInstance.cpp
     src/app/SmokeTest.cpp
@@ -130,12 +131,24 @@ target_include_directories(tst_notemanager PRIVATE ${DNOTE_INCLUDE_DIRS})
 add_test(NAME tst_notemanager COMMAND tst_notemanager)
 set_tests_properties(tst_notemanager PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+# The tray contract is verified offline: the test checks the wire signatures,
+# the layout mapping and the icon byte order without needing a session bus.
+add_executable(tst_tray tests/tst_tray.cpp
+    src/app/DBusMenu.cpp
+    src/app/StatusNotifierItem.cpp
+)
+target_link_libraries(tst_tray PRIVATE Qt6::Widgets Qt6::DBus Qt6::Test)
+target_include_directories(tst_tray PRIVATE ${DNOTE_INCLUDE_DIRS})
+add_test(NAME tst_tray COMMAND tst_tray)
+set_tests_properties(tst_tray PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
 include(GNUInstallDirs)
 
 install(TARGETS DNote RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(FILES data/dnote.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
 install(FILES data/dnote.svg DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)
-install(FILES README.md DESTINATION ${CMAKE_INSTALL_DATADIR}/doc/dnote)
+# docs/README.md is the DNote user documentation; the repository root README
+# describes this branch only and is not installed.
 install(DIRECTORY docs/ DESTINATION ${CMAKE_INSTALL_DATADIR}/doc/dnote)
 
 set(CPACK_PACKAGE_NAME "dnote")

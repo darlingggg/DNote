@@ -1,11 +1,31 @@
 #pragma once
 
+#include <QByteArray>
 #include <QDBusAbstractAdaptor>
+#include <QDBusArgument>
 #include <QDBusObjectPath>
+#include <QImage>
+#include <QList>
 #include <QObject>
 
 class StatusNotifierItemAdaptor;
 class QTimer;
+
+/**
+ * @brief One icon of the StatusNotifierItem IconPixmap property.
+ *
+ * The D-Bus signature is (iiay): width, height, ARGB bytes.
+ */
+struct StatusNotifierIcon {
+    int width = 0;     ///< Icon width in pixels.
+    int height = 0;    ///< Icon height in pixels.
+    QByteArray data;   ///< Pixels as A,R,G,B bytes.
+};
+
+Q_DECLARE_METATYPE(StatusNotifierIcon)
+
+QDBusArgument &operator<<(QDBusArgument &argument, const StatusNotifierIcon &icon);
+const QDBusArgument &operator>>(const QDBusArgument &argument, StatusNotifierIcon &icon);
 
 /**
  * @brief StatusNotifierItem D-Bus object for the DDE tray.
@@ -23,6 +43,36 @@ public:
      * @brief Unregisters the D-Bus service and object.
      */
     ~StatusNotifierItem() override;
+
+    /**
+     * @brief Sets the exported dbusmenu object path.
+     *
+     * Must be called before registerItem(); an empty path exports no menu.
+     */
+    void setMenuPath(const QString &path) { m_menuPath = path; }
+
+    /**
+     * @brief Returns the exported dbusmenu object path.
+     */
+    QString menuPath() const { return m_menuPath; }
+
+    /**
+     * @brief Returns the icon as an image for hosts without the theme icon.
+     */
+    QImage iconImage() const;
+
+    /**
+     * @brief Overrides the icon image, mainly so the marshalling can be tested.
+     */
+    void setFallbackIcon(const QImage &image) { m_fallbackIcon = image; }
+
+    /**
+     * @brief Registers the custom D-Bus structs used by this interface.
+     *
+     * Must run before the object is exported, because exporting computes the
+     * D-Bus signature of every method and property.
+     */
+    static void registerMetaTypes();
 
     /**
      * @brief Registers the SNI service and announces it to the tray watcher.
@@ -67,6 +117,8 @@ private:
     void announce();
 
     QString m_serviceName;
+    QString m_menuPath;
+    QImage m_fallbackIcon;
     StatusNotifierItemAdaptor *m_adaptor = nullptr;
     QTimer *m_retryTimer = nullptr;
     int m_attempts = 0;
@@ -86,6 +138,7 @@ class StatusNotifierItemAdaptor : public QDBusAbstractAdaptor
     Q_PROPERTY(QString Status READ status CONSTANT)
     Q_PROPERTY(int WindowId READ windowId CONSTANT)
     Q_PROPERTY(QString IconName READ iconName CONSTANT)
+    Q_PROPERTY(QList<StatusNotifierIcon> IconPixmap READ iconPixmap CONSTANT)
     Q_PROPERTY(QString OverlayIconName READ overlayIconName CONSTANT)
     Q_PROPERTY(QString AttentionIconName READ attentionIconName CONSTANT)
     Q_PROPERTY(QString AttentionMovieName READ attentionMovieName CONSTANT)
@@ -124,9 +177,17 @@ public:
     int windowId() const { return 0; }
 
     /**
-     * @brief Returns the theme icon name.
+     * @brief Returns the theme icon name, empty when the theme has no DNote icon.
+     *
+     * Hosts fall back to IconPixmap when this is empty, so an uninstalled
+     * build still shows an icon.
      */
-    QString iconName() const { return QStringLiteral("dnote"); }
+    QString iconName() const;
+
+    /**
+     * @brief Returns the icon as an array of (width, height, ARGB bytes).
+     */
+    QList<StatusNotifierIcon> iconPixmap() const;
 
     /**
      * @brief Returns an optional overlay icon name.
@@ -151,7 +212,7 @@ public:
     /**
      * @brief Returns the DBusMenu object path.
      */
-    QDBusObjectPath menu() const { return QDBusObjectPath(QStringLiteral("/NO_DBUSMENU")); }
+    QDBusObjectPath menu() const;
 
 public slots:
     /**

@@ -35,6 +35,7 @@ struct Note {
     QString contentHtml;        ///< Rich text document stored as HTML.
     QString plainText;          ///< Plain-text mirror used for titles/search.
     QStringList attachments;    ///< Absolute paths of managed attachments.
+    QStringList collapsedTodos; ///< Ordinals of the todo items whose children are folded.
     qreal opacity = 1.0;        ///< Background opacity in [0.35, 1.0].
     int fontPointSize = 13;     ///< Base body font size in points.
 

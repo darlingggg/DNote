@@ -3,21 +3,53 @@
 #include <QCoreApplication>
 #include <QDBusConnection>
 #include <QDBusMessage>
+#include <QDBusMetaType>
 #include <QDBusPendingCall>
 #include <QDBusPendingCallWatcher>
 #include <QDebug>
+#include <QFile>
+#include <QIcon>
+#include <QStandardPaths>
 #include <QTimer>
 
 namespace {
 
 // The panel may still be starting when DNote launches, so retry for a while.
 constexpr int MaxRegistrationAttempts = 15;
+// Size of the fallback icon sent as IconPixmap.
+constexpr int TrayIconSize = 22;
 
 } // namespace
+
+QDBusArgument &operator<<(QDBusArgument &argument, const StatusNotifierIcon &icon)
+{
+    argument.beginStructure();
+    argument << icon.width << icon.height << icon.data;
+    argument.endStructure();
+    return argument;
+}
+
+const QDBusArgument &operator>>(const QDBusArgument &argument, StatusNotifierIcon &icon)
+{
+    argument.beginStructure();
+    argument >> icon.width >> icon.height >> icon.data;
+    argument.endStructure();
+    return argument;
+}
 
 StatusNotifierItem::StatusNotifierItem(QObject *parent)
     : QObject(parent)
 {
+}
+
+void StatusNotifierItem::registerMetaTypes()
+{
+    static const bool registered = [] {
+        qDBusRegisterMetaType<StatusNotifierIcon>();
+        qDBusRegisterMetaType<QList<StatusNotifierIcon>>();
+        return true;
+    }();
+    Q_UNUSED(registered)
 }
 
 StatusNotifierItem::~StatusNotifierItem()
@@ -25,10 +57,40 @@ StatusNotifierItem::~StatusNotifierItem()
     unregisterItem();
 }
 
+QImage StatusNotifierItem::iconImage() const
+{
+    if (!m_fallbackIcon.isNull())
+        return m_fallbackIcon;
+    QIcon icon = QIcon::fromTheme(QStringLiteral("dnote"));
+    if (icon.isNull()) {
+        // An uninstalled build has no theme icon, so fall back to the shipped
+        // SVG next to the binary (installed layout) or in the source tree
+        // (build directory next to data/).
+        QStringList candidates{
+            QCoreApplication::applicationDirPath() + QStringLiteral("/data/dnote.svg"),
+            QCoreApplication::applicationDirPath() + QStringLiteral("/../data/dnote.svg")};
+        const QString installed = QStandardPaths::locate(QStandardPaths::GenericDataLocation,
+                                                          QStringLiteral("icons/hicolor/scalable/apps/dnote.svg"));
+        if (!installed.isEmpty())
+            candidates.append(installed);
+        for (const QString &path : candidates) {
+            if (!QFile::exists(path))
+                continue;
+            icon = QIcon(path);
+            if (!icon.isNull())
+                break;
+        }
+    }
+    if (icon.isNull())
+        return QImage();
+    return icon.pixmap(TrayIconSize, TrayIconSize).toImage();
+}
+
 bool StatusNotifierItem::registerItem()
 {
     if (m_registered)
         return true;
+    registerMetaTypes();
     m_serviceName = QStringLiteral("org.kde.StatusNotifierItem-%1-1")
                         .arg(QCoreApplication::applicationPid());
     QDBusConnection bus = QDBusConnection::sessionBus();
@@ -102,6 +164,49 @@ StatusNotifierItemAdaptor::StatusNotifierItemAdaptor(StatusNotifierItem *item)
     , m_item(item)
 {
     setAutoRelaySignals(false);
+}
+
+QString StatusNotifierItemAdaptor::iconName() const
+{
+    // An empty name tells the host to use IconPixmap instead of a missing
+    // theme icon.
+    return QIcon::fromTheme(QStringLiteral("dnote")).isNull() ? QString() : QStringLiteral("dnote");
+}
+
+QList<StatusNotifierIcon> StatusNotifierItemAdaptor::iconPixmap() const
+{
+    QList<StatusNotifierIcon> icons;
+    const QImage image = m_item->iconImage();
+    if (image.isNull())
+        return icons;
+
+    const QImage argb = image.convertToFormat(QImage::Format_ARGB32);
+    QByteArray pixels;
+    pixels.reserve(argb.width() * argb.height() * 4);
+    for (int y = 0; y < argb.height(); ++y) {
+        for (int x = 0; x < argb.width(); ++x) {
+            // QRgb decoding keeps this independent of the platform byte order;
+            // the protocol wants A,R,G,B per pixel.
+            const QRgb pixel = argb.pixel(x, y);
+            pixels.append(static_cast<char>(qAlpha(pixel)));
+            pixels.append(static_cast<char>(qRed(pixel)));
+            pixels.append(static_cast<char>(qGreen(pixel)));
+            pixels.append(static_cast<char>(qBlue(pixel)));
+        }
+    }
+
+    StatusNotifierIcon icon;
+    icon.width = argb.width();
+    icon.height = argb.height();
+    icon.data = pixels;
+    icons.append(icon);
+    return icons;
+}
+
+QDBusObjectPath StatusNotifierItemAdaptor::menu() const
+{
+    const QString path = m_item->menuPath();
+    return QDBusObjectPath(path.isEmpty() ? QStringLiteral("/NO_DBUSMENU") : path);
 }
 
 void StatusNotifierItemAdaptor::Activate(int, int)

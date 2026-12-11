@@ -60,6 +60,7 @@ NoteWindow::NoteWindow(const Note &note, QWidget *parent)
     buildUi();
     setChromeVisible(true);
     m_editor->loadHtml(m_note.contentHtml);
+    m_editor->applyCollapsedTodos(m_note.collapsedTodos);
     applyColor();
     applyOpacity();
     applyFontSize();
@@ -207,7 +208,6 @@ void NoteWindow::connectSignals()
             scheduleSave();
         }
     });
-    connect(m_editor, &NoteEditor::imageRemoved, this, &NoteWindow::attachmentRemoved);
     connect(m_editor, &NoteEditor::imageInsertRequested, this, &NoteWindow::insertImageFromDialog);
 
     connect(m_toolBar, &EditorToolBar::headingLevelChanged, m_editor, &NoteEditor::setHeadingLevel);
@@ -264,6 +264,7 @@ void NoteWindow::setNote(const Note &note)
 {
     m_note = note;
     m_editor->loadHtml(note.contentHtml);
+    m_editor->applyCollapsedTodos(note.collapsedTodos);
     m_topBar->setPinned(note.pinned);
     m_topBar->setReminderActive(note.reminderAt.isValid());
     applyColor();
@@ -376,6 +377,7 @@ void NoteWindow::saveNow()
     m_note.geometry.moveTopLeft(geometry().topLeft());
     m_note.contentHtml = m_editor->noteHtml();
     m_note.plainText = m_editor->toPlainText();
+    m_note.collapsedTodos = m_editor->collapsedTodoIndexes();
     m_note.updatedAt = QDateTime::currentDateTime();
     m_toolBar->setSaveState(QStringLiteral("保存中"));
     emit saveRequested(m_note);

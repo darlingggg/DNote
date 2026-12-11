@@ -48,6 +48,10 @@ QJsonObject Note::toJson() const
     for (const QString &path : attachments)
         attachmentArray.append(path);
     object.insert(QStringLiteral("attachments"), attachmentArray);
+    QJsonArray collapsedArray;
+    for (const QString &index : collapsedTodos)
+        collapsedArray.append(index);
+    object.insert(QStringLiteral("collapsedTodos"), collapsedArray);
     return object;
 }
 
@@ -75,6 +79,12 @@ Note Note::fromJson(const QJsonObject &object)
         const QString path = value.toString();
         if (!path.isEmpty())
             note.attachments.append(path);
+    }
+    const QJsonArray collapsedArray = object.value(QStringLiteral("collapsedTodos")).toArray();
+    for (const QJsonValue &value : collapsedArray) {
+        const QString index = value.toString();
+        if (!index.isEmpty())
+            note.collapsedTodos.append(index);
     }
     return note;
 }
