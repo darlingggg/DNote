@@ -28,11 +28,13 @@
     "@tiptap/starter-kit": "^3",
     "@tiptap/suggestion": "^3.35.2",
     "lucide-react": "^0.545.0",
+    "markdown-it": "^15.0.3",
     "react": "^19",
     "react-dom": "^19"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2",
+    "@types/markdown-it": "^14.2.0",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "@vitejs/plugin-react": "^5",

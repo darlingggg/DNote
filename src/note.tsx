@@ -8,6 +8,7 @@ import { Bell, CircleCheck, EyeOff, Grip, Palette, Pin, PinOff, Plus, SlidersHor
 import { appAction, colors, customColorStyle, errorText, formatDate, hasNoteContent, noteAction } from './api'
 import type { Change, Note } from './api'
 import { extensions, followLink, linkHref, selectedImage, stripPastedMarkup } from './editor'
+import { pasteMarkdown } from './markdown'
 import { FormatBar } from './format'
 import { FontPicker, noteFontStack } from './fonts'
 import { Reminder } from './reminder'
@@ -70,6 +71,7 @@ export function StickyNote({ initial }: { initial: Note }) {
     editorProps: {
       attributes: { 'aria-label': '便签内容', role: 'textbox', 'aria-multiline': 'true', spellcheck: 'false' },
       transformPastedHTML: stripPastedMarkup,
+      handlePaste: pasteMarkdown,
       handleDOMEvents: {
         paste: (_view, event) => {
           const files = Array.from(event.clipboardData?.files || []).filter(item => item.type.startsWith('image/'))
