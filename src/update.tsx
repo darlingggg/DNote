@@ -1,13 +1,14 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { getVersion } from '@tauri-apps/api/app'
 import { emit } from '@tauri-apps/api/event'
-import { getAllWindows } from '@tauri-apps/api/window'
+import { getAllWindows, LogicalSize } from '@tauri-apps/api/window'
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow'
 import { check, type Update } from '@tauri-apps/plugin-updater'
 import { errorText } from './api'
 import { ArrowDownToLine, RefreshCw } from 'lucide-react'
 import releases from '../release-notes.json'
 import icon from '../src-tauri/icons/icon.png?no-inline'
+import { animateSurface } from './motion'
 
 async function saveOpenNotes() {
   const windows = await getAllWindows()
@@ -41,6 +42,8 @@ export function SoftwareUpdate() {
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
   const [progress, setProgress] = useState<number | undefined>()
+  const [expanded, setExpanded] = useState(false)
+  const notesPanel = useRef<HTMLElement>(null)
   const mounted = useRef(false)
   const held = useRef<Update | null>(null)
   useEffect(() => {
@@ -64,7 +67,8 @@ export function SoftwareUpdate() {
         }
         held.current = result
         setUpdate(result)
-        setMessage(result ? '有新版本可用' : '已是最新版本')
+        if (result) setExpanded(Boolean(result.body?.trim()))
+        setMessage(result ? `发现新版本 v${result.version}` : '已是最新版本')
       } else {
         setMessage('正在下载更新…')
         let bytes = 0
@@ -91,15 +95,34 @@ export function SoftwareUpdate() {
   const changes = update
     ? (update.body || '').split(/\r?\n/).map(line => line.trim().replace(/^[-*] +/, '')).filter(Boolean)
     : localChanges[version] || []
+  const showNotes = changes.length > 0 && expanded
+  useLayoutEffect(() => {
+    const panel = notesPanel.current
+    if (!panel) return
+    const resize = (height: number) => getCurrentWebviewWindow()
+      .setSize(new LogicalSize(window.innerWidth, height)).catch(console.error)
+    if (showNotes) {
+      panel.hidden = false
+      void resize(Math.min(460, 192 + panel.scrollHeight))
+    }
+    const animation = panel.hidden ? undefined : animateSurface(panel, showNotes)
+    if (!showNotes) {
+      const collapse = () => { panel.hidden = true; void resize(200) }
+      if (animation) animation.onfinish = collapse
+      else collapse()
+    }
+    return () => { animation?.cancel() }
+  }, [showNotes, update])
   return <div className="update-panel">
     <header className="update-brand">
       <img src={icon} alt="" width="52" height="52" />
       <div><strong>DNote 便签</strong><small>Windows 版 · 当前版本 {version || '…'}</small></div>
+      {changes.length > 0 && <button className="notes-toggle" aria-controls="release-notes" aria-expanded={showNotes}
+        onClick={() => setExpanded(value => !value)}>{showNotes ? '收起日志' : update ? '查看新版日志' : '查看本版日志'}</button>}
     </header>
-    <section className="release-notes" aria-label="更新日志" tabIndex={0}>
+    <section hidden inert={!showNotes} id="release-notes" ref={notesPanel} className="release-notes" aria-label="更新日志" tabIndex={0}>
       <h2>{update ? '新版更新日志' : '本版更新日志'} <span>v{update?.version || version || '…'}</span></h2>
-      {changes.length ? <ul>{changes.map((line, index) => <li key={index}>{line}</li>)}</ul>
-        : <p>{version ? '此版本未附更新说明。' : '正在读取版本信息…'}</p>}
+      <ul>{changes.map((line, index) => <li key={index}>{line}</li>)}</ul>
     </section>
     <footer className="update-actions">
       {progress !== undefined && <progress aria-label="更新下载进度" value={progress} max={100} />}

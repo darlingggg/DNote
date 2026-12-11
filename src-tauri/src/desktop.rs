@@ -211,12 +211,12 @@ pub fn show_panel(app: &AppHandle, label: &str) -> Result<()> {
     let (title, width, height) = match label {
         "settings" => ("偏好设置", 510.0, 354.0),
         "archive" => ("已归档的便签", 510.0, 384.0),
-        _ => ("关于 DNote 便签", 420.0, 460.0),
+        _ => ("关于 DNote 便签", 420.0, 200.0),
     };
     WebviewWindowBuilder::new(app, label, WebviewUrl::App("index.html".into()))
         .title(title)
         .inner_size(width, height)
-        .min_inner_size(310.0, 220.0)
+        .min_inner_size(310.0, if label == "about" { 200.0 } else { 220.0 })
         .skip_taskbar(true)
         .decorations(false)
         .transparent(true)
