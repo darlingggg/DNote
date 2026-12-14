@@ -153,7 +153,7 @@ export function StickyNote({ initial }: { initial: Note }) {
           }
         })
       }),
-      getCurrentWebviewWindow().listen('note-dropped-for-deletion', () => void perform('delete')),
+      getCurrentWebviewWindow().listen('note-dropped-for-deletion', requestDelete),
       getCurrentWebviewWindow().listen<NonNullable<Note['edge']>>('note-expanded', ({ payload }) => {
         setExpandedFrom(payload)
         editor.commands.focus()
@@ -212,6 +212,13 @@ export function StickyNote({ initial }: { initial: Note }) {
   function openAppearance() {
     setColorInput(note.customColor ?? '')
     toggle('appearance')
+  }
+
+  function requestDelete() {
+    if (acting.current) return
+    setMenu(null)
+    if (hasNoteContent(editor?.getJSON() ?? initial.doc)) setConfirm(true)
+    else void perform('delete')
   }
 
   async function perform(action: 'new' | 'hide' | 'archive' | 'delete') {
@@ -312,11 +319,7 @@ export function StickyNote({ initial }: { initial: Note }) {
       <button onClick={openAppearance}><Palette />换色与透明度</button>
       <button onClick={() => setMenu('reminder')}><Bell />{note.reminderAt ? '编辑提醒' : '设置提醒'}</button>
       <button onClick={() => void perform('hide')}><EyeOff />暂时收起</button>
-      <button className="sheet-delete" onClick={() => {
-          setMenu(null)
-          if (hasNoteContent(editor?.getJSON() ?? note.doc)) setConfirm(true)
-          else void perform('delete')
-      }}><Trash2 />永久删除</button>
+      <button className="sheet-delete" onClick={requestDelete}><Trash2 />永久删除</button>
     </NoteActions>}
     {editor && <FormatBar editor={editor} menu={menu} toggle={toggle} close={() => setMenu(null)}
       overlaysEnabled={focused && !link && !confirm && !error}

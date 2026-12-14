@@ -12,6 +12,6 @@ export function DeleteZone() {
   }, [])
 
   return <div className="delete-zone" data-hovered={hovered}>
-    <span className="delete-zone-label"><Trash2 />{hovered ? '松开以永久删除' : '拖到这里永久删除'}</span>
+    <span className="delete-zone-label"><Trash2 />{hovered ? '松开以删除' : '拖到这里删除'}</span>
   </div>
 }
