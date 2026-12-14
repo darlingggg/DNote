@@ -1,14 +1,17 @@
-use std::sync::Mutex;
+use std::{sync::Mutex, time::Duration};
 
 use tauri::{
+    image::Image,
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     AppHandle, Emitter, EventTarget, Manager, PhysicalPosition, WebviewUrl, WebviewWindow,
     WebviewWindowBuilder, WindowEvent,
 };
+use tauri_plugin_updater::UpdaterExt;
 
 use crate::store::{err, Result, Store};
 
 pub const LABEL: &str = "tray-menu";
+const TRAY_ID: &str = "dnote";
 const WIDTH: f64 = 330.0;
 const HEIGHT: f64 = 456.0;
 
@@ -19,6 +22,27 @@ struct MenuState {
     open: bool,
     pending: Option<(PhysicalPosition<f64>, tauri::Rect)>,
     skip_left_release: bool,
+    update: UpdateNotice,
+}
+
+#[derive(Default, PartialEq)]
+enum UpdateNotice {
+    #[default]
+    Pending,
+    Available,
+    Seen,
+}
+
+impl UpdateNotice {
+    fn transition(&mut self, next: Self) -> Option<bool> {
+        if *self == Self::Seen {
+            return None;
+        }
+        let was_available = *self == Self::Available;
+        let available = next == Self::Available;
+        *self = next;
+        (was_available != available).then_some(available)
+    }
 }
 
 pub fn install(app: &AppHandle) -> tauri::Result<()> {
@@ -49,7 +73,7 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
         _ => {}
     });
 
-    TrayIconBuilder::new()
+    TrayIconBuilder::with_id(TRAY_ID)
         .icon(
             app.default_window_icon()
                 .expect("embedded app icon")
@@ -106,11 +130,88 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
+pub fn check_for_update(app: &AppHandle) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let result = async {
+            app.updater_builder()
+                .timeout(Duration::from_secs(15))
+                .build()?
+                .check()
+                .await
+        }
+        .await;
+        match result {
+            Ok(Some(_)) => set_update_notice(&app, UpdateNotice::Available),
+            Ok(None) => {}
+            Err(error) => eprintln!("启动时检查更新失败：{error}"),
+        }
+    });
+}
+
+pub fn acknowledge_update(app: &AppHandle) {
+    set_update_notice(app, UpdateNotice::Seen);
+}
+
+fn set_update_notice(app: &AppHandle, notice: UpdateNotice) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let state = handle.state::<Mutex<MenuState>>();
+        let Some(available) = state.lock().unwrap().update.transition(notice) else {
+            return;
+        };
+        let (Some(tray), Some(icon)) = (handle.tray_by_id(TRAY_ID), handle.default_window_icon())
+        else {
+            return;
+        };
+        let (image, tooltip) = if available {
+            (with_update_dot(icon), "DNote 便签 · 有可用更新")
+        } else {
+            (icon.clone(), "DNote 便签")
+        };
+        if let Err(error) = tray
+            .set_icon(Some(image))
+            .and_then(|()| tray.set_tooltip(Some(tooltip)))
+        {
+            eprintln!("无法设置托盘更新提示：{error}");
+        }
+    });
+}
+
+fn with_update_dot(icon: &Image<'_>) -> Image<'static> {
+    let (width, height) = (icon.width(), icon.height());
+    let size = width.min(height) as f32;
+    let (center_x, center_y) = (width as f32 - size * 0.20, size * 0.20);
+    let mut rgba = icon.rgba().to_vec();
+    for (radius, color) in [
+        (size * 0.17, [255, 255, 255]),
+        (size * 0.125, [255, 59, 48]),
+    ] {
+        for (index, pixel) in rgba.chunks_exact_mut(4).enumerate() {
+            let x = (index % width as usize) as f32 + 0.5;
+            let y = (index / width as usize) as f32 + 0.5;
+            let coverage = (radius + 0.5 - (x - center_x).hypot(y - center_y)).clamp(0.0, 1.0);
+            if coverage > 0.0 {
+                let remaining = (1.0 - coverage) * f32::from(pixel[3]) / 255.0;
+                let alpha = coverage + remaining;
+                for (channel, tint) in pixel.iter_mut().zip(color) {
+                    *channel = ((tint as f32 * coverage + f32::from(*channel) * remaining) / alpha)
+                        .round() as u8;
+                }
+                pixel[3] = (alpha * 255.0).round() as u8;
+            }
+        }
+    }
+    Image::new_owned(rgba, width, height)
+}
+
 fn open(app: &AppHandle, point: PhysicalPosition<f64>, rect: tauri::Rect) -> Result<()> {
     let window = app.get_webview_window(LABEL).ok_or("找不到托盘菜单")?;
     if window.is_focused().unwrap_or(false) {
         return dismiss(&window);
     }
+    let has_update =
+        app.state::<Mutex<MenuState>>().lock().unwrap().update == UpdateNotice::Available;
     let snapshot = app
         .state::<Store>()
         .read(|data| {
@@ -118,6 +219,7 @@ fn open(app: &AppHandle, point: PhysicalPosition<f64>, rect: tauri::Rect) -> Res
             active.sort_by_key(|n| std::cmp::Reverse(n.last_used));
             serde_json::json!({
                 "shortcuts": data.preferences.shortcuts,
+                "hasUpdate": has_update,
                 "active": active.len(), "archived": data.notes.len() - active.len(),
                 "reminders": active.iter().filter(|n| n.reminder_at.is_some() && !n.reminder_fired).count(),
                 "recent": active.iter().take(3).map(|n| serde_json::json!({"id": n.id, "preview": n.preview, "color": n.color, "customColor": n.custom_color})).collect::<Vec<_>>()
@@ -242,4 +344,24 @@ pub fn tray_menu_ready(window: WebviewWindow) -> Result<()> {
         open(window.app_handle(), point, rect)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::UpdateNotice;
+
+    #[test]
+    fn opening_updates_keeps_badge_cleared_for_the_rest_of_the_launch() {
+        let mut notice = UpdateNotice::default();
+        assert_eq!(notice.transition(UpdateNotice::Available), Some(true));
+        assert_eq!(notice.transition(UpdateNotice::Seen), Some(false));
+        assert_eq!(notice.transition(UpdateNotice::Available), None);
+
+        let mut next_launch = UpdateNotice::default();
+        assert_eq!(next_launch.transition(UpdateNotice::Available), Some(true));
+
+        let mut still_checking = UpdateNotice::default();
+        assert_eq!(still_checking.transition(UpdateNotice::Seen), None);
+        assert_eq!(still_checking.transition(UpdateNotice::Available), None);
+    }
 }

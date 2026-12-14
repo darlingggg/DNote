@@ -567,7 +567,12 @@ async fn app_action(app: AppHandle, action: String) -> Result<()> {
         "new" => add_note(&app),
         "show" => set_visibility(&app, true),
         "hide" => set_visibility(&app, false),
-        "settings" | "archive" | "about" => desktop::show_panel(&app, &action),
+        "settings" | "archive" => desktop::show_panel(&app, &action),
+        "about" => {
+            desktop::show_panel(&app, &action)?;
+            tray_menu::acknowledge_update(&app);
+            Ok(())
+        }
         "quit" => {
             let _ = app.emit("flush-document", ());
             std::thread::spawn(move || {
@@ -741,6 +746,7 @@ fn main() {
                 .read(|data| data.preferences.shortcuts.clone());
             let _ = apply_shortcuts(app.handle(), &shortcuts, &[]);
             tray_menu::install(app.handle())?;
+            tray_menu::check_for_update(app.handle());
             if let Err(error) = desktop::create_delete_zone(app.handle()) {
                 eprintln!("无法创建拖动删除区域：{error}");
             }

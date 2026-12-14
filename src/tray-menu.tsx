@@ -21,8 +21,8 @@ const groups = [
 ]
 
 export function TrayMenu() {
-  type Summary = { active: number; archived: number; reminders: number; shortcuts: string[]; recent: Pick<Note, 'id' | 'preview' | 'color' | 'customColor'>[] }
-  const [summary, setSummary] = useState<Summary>({ active: 0, archived: 0, reminders: 0, recent: [], shortcuts: [] })
+  type Summary = { active: number; archived: number; reminders: number; hasUpdate: boolean; shortcuts: string[]; recent: Pick<Note, 'id' | 'preview' | 'color' | 'customColor'>[] }
+  const [summary, setSummary] = useState<Summary>({ active: 0, archived: 0, reminders: 0, hasUpdate: false, recent: [], shortcuts: [] })
   const { shortcuts } = summary
   const [error, setError] = useState('')
   const [keyboard, setKeyboard] = useState(false)
@@ -126,7 +126,7 @@ export function TrayMenu() {
           role="menuitem" className="tray-menu-item" data-action={id} onClick={() => {
             void getCurrentWebviewWindow().close().then(() => appAction(id)).catch(value => setError(errorText(value)))
           }}>
-          <Icon /><span>{title}</span>
+          <Icon /><span>{id === 'about' && summary.hasUpdate ? '软件更新可用' : title}</span>
           {shortcut !== undefined && shortcuts[shortcut] && <kbd>{shortcuts[shortcut]}</kbd>}
         </button>)}
       </div>)}

@@ -49,45 +49,53 @@ export function SoftwareUpdate() {
   useEffect(() => {
     mounted.current = true
     void getVersion().then(setVersion).catch(error => setMessage(errorText(error)))
+    void findUpdate()
     return () => {
       mounted.current = false
       void held.current?.close().catch(() => {})
     }
   }, [])
+  async function findUpdate() {
+    setBusy(true)
+    setMessage('正在检查更新…')
+    try {
+      const result = await check({ timeout: 15000 })
+      if (!mounted.current) {
+        await result?.close()
+        return
+      }
+      held.current = result
+      setUpdate(result)
+      if (result) setExpanded(Boolean(result.body?.trim()))
+      setMessage(result ? `发现新版本 v${result.version}` : '已是最新版本')
+    } catch (error) {
+      if (mounted.current) setMessage('检查失败，请确认网络及更新是否已发布。' + errorText(error))
+    } finally {
+      if (mounted.current) setBusy(false)
+    }
+  }
   async function run() {
     if (busy) return
+    if (!update) return findUpdate()
     setBusy(true)
     try {
-      if (!update) {
-        setMessage('正在检查更新…')
-        const result = await check({ timeout: 15000 })
-        if (!mounted.current) {
-          await result?.close()
-          return
+      setMessage('正在下载更新…')
+      let bytes = 0
+      let total = 0
+      await update.download(event => {
+        if (event.event === 'Started') total = event.data.contentLength || 0
+        if (event.event === 'Progress') {
+          bytes += event.data.chunkLength
+          if (total) setProgress(Math.min(100, Math.round(bytes * 100 / total)))
+          setMessage('已下载 ' + (bytes / 1048576).toFixed(1) + ' MB')
         }
-        held.current = result
-        setUpdate(result)
-        if (result) setExpanded(Boolean(result.body?.trim()))
-        setMessage(result ? `发现新版本 v${result.version}` : '已是最新版本')
-      } else {
-        setMessage('正在下载更新…')
-        let bytes = 0
-        let total = 0
-        await update.download(event => {
-          if (event.event === 'Started') total = event.data.contentLength || 0
-          if (event.event === 'Progress') {
-            bytes += event.data.chunkLength
-            if (total) setProgress(Math.min(100, Math.round(bytes * 100 / total)))
-            setMessage('已下载 ' + (bytes / 1048576).toFixed(1) + ' MB')
-          }
-        }, { timeout: 120000 })
-        setMessage('正在保存便签…')
-        await saveOpenNotes()
-        setMessage('正在启动安装程序…')
-        await update.install({ restartAfterInstall: true })
-      }
+      }, { timeout: 120000 })
+      setMessage('正在保存便签…')
+      await saveOpenNotes()
+      setMessage('正在启动安装程序…')
+      await update.install({ restartAfterInstall: true })
     } catch (error) {
-      setMessage((update ? '更新失败：' : '检查失败，请确认网络及更新是否已发布。') + errorText(error))
+      setMessage('更新失败：' + errorText(error))
     } finally { setBusy(false) }
     setProgress(undefined)
   }
