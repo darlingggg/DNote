@@ -8,6 +8,7 @@
 #include <QCheckBox>
 #include <QDebug>
 #include <QFrame>
+#include <QFontDialog>
 #include <QHBoxLayout>
 #include <QKeySequenceEdit>
 #include <QLabel>
@@ -263,6 +264,44 @@ QWidget *PreferencesWindow::buildGeneralPage()
     cardLayout->setContentsMargins(20, 18, 20, 18);
     cardLayout->setSpacing(8);
 
+    auto *fontRow = new QHBoxLayout;
+    auto *fontLabel = new QLabel(QStringLiteral("默认正文字体"), card);
+    fontLabel->setStyleSheet(QStringLiteral("color: #2B2B2B; font-size: 14px;"));
+    fontRow->addWidget(fontLabel, 1);
+    m_resetFontButton = new QPushButton(QStringLiteral("跟随主题"), card);
+    m_resetFontButton->setCursor(Qt::PointingHandCursor);
+    m_resetFontButton->setStyleSheet(QStringLiteral(
+        "QPushButton { border: none; background: transparent; color: #6A6A6A; padding: 4px 6px; }"
+        "QPushButton:hover { color: #2B2B2B; }"));
+    connect(m_resetFontButton, &QPushButton::clicked, this, [this] {
+        setDefaultFontFamily(QString());
+        emit defaultFontFamilyChanged(QString());
+    });
+    fontRow->addWidget(m_resetFontButton);
+    m_defaultFontButton = new QPushButton(card);
+    m_defaultFontButton->setCursor(Qt::PointingHandCursor);
+    m_defaultFontButton->setMinimumWidth(190);
+    m_defaultFontButton->setStyleSheet(QStringLiteral(
+        "QPushButton { border: 1px solid rgba(0,0,0,0.10); background: #FDFDFC; border-radius: 7px; padding: 6px 12px; color: #2B2B2B; }"
+        "QPushButton:hover { background: rgba(0,0,0,0.04); }"));
+    connect(m_defaultFontButton, &QPushButton::clicked, this, [this] {
+        bool accepted = false;
+        QFont initial(m_defaultFontFamily);
+        const QFont picked = QFontDialog::getFont(&accepted, initial, this,
+                                                  QStringLiteral("默认正文字体"));
+        if (!accepted)
+            return;
+        setDefaultFontFamily(picked.family());
+        emit defaultFontFamilyChanged(picked.family());
+    });
+    fontRow->addWidget(m_defaultFontButton);
+    cardLayout->addLayout(fontRow);
+
+    auto *fontHint = new QLabel(QStringLiteral("未单独设置字体的便签都会使用这个字体。"), card);
+    fontHint->setWordWrap(true);
+    fontHint->setStyleSheet(QStringLiteral("color: #7A7A7A; font-size: 11px;"));
+    cardLayout->addWidget(fontHint);
+
     m_dockCheckbox = new QCheckBox(QStringLiteral("拖到屏幕边缘时收纳便签"), card);
     m_dockCheckbox->setCursor(Qt::PointingHandCursor);
     m_dockCheckbox->setStyleSheet(QStringLiteral(
@@ -369,6 +408,18 @@ void PreferencesWindow::setDockAtEdges(bool enabled)
         return;
     QSignalBlocker blocker(m_dockCheckbox);
     m_dockCheckbox->setChecked(enabled);
+}
+
+void PreferencesWindow::setDefaultFontFamily(const QString &family)
+{
+    m_defaultFontFamily = family;
+    if (m_defaultFontButton) {
+        m_defaultFontButton->setText(family.isEmpty()
+                                         ? QStringLiteral("跟随主题字体")
+                                         : family);
+    }
+    if (m_resetFontButton)
+        m_resetFontButton->setVisible(!family.isEmpty());
 }
 
 void PreferencesWindow::emitShortcuts()

@@ -33,6 +33,10 @@ enum class IconType {
     Redo,           ///< Redo.
     HorizontalRule, ///< Horizontal separator.
     ClearFormat,    ///< Clear formatting.
+    Table,          ///< Insert table.
+    AlignLeft,      ///< Left alignment.
+    AlignCenter,    ///< Center alignment.
+    AlignRight,     ///< Right alignment.
     More,           ///< Overflow menu.
     Restore,        ///< Restore from archive.
     Folder,         ///< Data folder.

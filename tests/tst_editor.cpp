@@ -6,12 +6,15 @@
 #include <QClipboard>
 #include <QImage>
 #include <QKeyEvent>
+#include <QLineEdit>
 #include <QMimeData>
 #include <QMouseEvent>
 #include <QTemporaryDir>
 #include <QTextBlock>
 #include <QTextCursor>
+#include <QTextFrame>
 #include <QTextImageFormat>
+#include <QTextTable>
 
 namespace {
 
@@ -385,7 +388,7 @@ private slots:
         editor.resize(400, 300);
         editor.show();
         QTest::keyClick(&editor, Qt::Key_Slash);
-        QCOMPARE(editor.slashMenuRowCount(), 15);
+        QCOMPARE(editor.slashMenuRowCount(), 16);
         typeText(&editor, QStringLiteral("代码"));
         QCOMPARE(editor.slashMenuRowCount(), 1);
         QTest::keyClick(&editor, Qt::Key_Return);
@@ -1077,6 +1080,359 @@ private slots:
         sendMouse(editor, QEvent::MouseButtonRelease, corner - QPoint(1000, 0), Qt::LeftButton, Qt::NoButton);
 
         QCOMPARE(qRound(imageFormatOf(findImageCursor(editor)).width()), 60);
+    }
+
+    static QTextTable *findTable(NoteEditor &editor)
+    {
+        for (QTextFrame *frame : editor.document()->rootFrame()->childFrames()) {
+            if (auto *table = qobject_cast<QTextTable *>(frame))
+                return table;
+        }
+        return nullptr;
+    }
+
+    void defaultFontFallsBackAndNoteOverrideWins()
+    {
+        NoteEditor editor;
+        editor.setDefaultFontFamily(QStringLiteral("DejaVu Sans"));
+        QCOMPARE(editor.document()->defaultFont().family(), QStringLiteral("DejaVu Sans"));
+
+        editor.setNoteFontFamily(QStringLiteral("Noto Sans"));
+        QCOMPARE(editor.document()->defaultFont().family(), QStringLiteral("Noto Sans"));
+
+        editor.setBaseFontPointSize(16);
+        QCOMPARE(editor.document()->defaultFont().family(), QStringLiteral("Noto Sans"));
+
+        editor.setNoteFontFamily(QString());
+        QCOMPARE(editor.document()->defaultFont().family(), QStringLiteral("DejaVu Sans"));
+    }
+
+    // toHtml() writes the body font as an explicit character family, so simply
+    // setting the document default again would leave loaded notes unchanged.
+    void defaultFontReachesLoadedCharacterFormats()
+    {
+        NoteEditor original;
+        original.setPlainText(QStringLiteral("hello"));
+        original.setNoteFontFamily(QStringLiteral("DejaVu Sans"));
+
+        NoteEditor restored;
+        restored.loadHtml(original.noteHtml());
+        restored.setDefaultFontFamily(QStringLiteral("Noto Sans"));
+        QTextCursor probe(restored.document());
+        probe.setPosition(1);
+        QCOMPARE(probe.charFormat().fontFamilies().toStringList().value(0),
+                 QStringLiteral("Noto Sans"));
+    }
+
+    void defaultFontKeepsCodeRunsMonospaced()
+    {
+        NoteEditor editor;
+        editor.setPlainText(QStringLiteral("code"));
+        editor.selectAll();
+        editor.toggleCodeBlock();
+        editor.setNoteFontFamily(QStringLiteral("DejaVu Sans"));
+        QTextCursor probe(editor.document());
+        probe.setPosition(1);
+        const QStringList families = probe.charFormat().fontFamilies().toStringList();
+        QVERIFY(!families.isEmpty());
+        QVERIFY(families.first().contains(QStringLiteral("Mono"), Qt::CaseInsensitive));
+    }
+
+    // Re-applying the same family must not append another invisible undo step;
+    // NoteWindow calls it after every size change.
+    void repeatedFontFamilyDoesNotAddUndoSteps()
+    {
+        NoteEditor editor;
+        editor.setPlainText(QStringLiteral("abc"));
+        const int before = editor.document()->availableUndoSteps();
+        editor.setNoteFontFamily(QStringLiteral("DejaVu Sans"));
+        QCOMPARE(editor.document()->availableUndoSteps(), before);
+        QCOMPARE(editor.document()->defaultFont().family(), QStringLiteral("DejaVu Sans"));
+
+        editor.setBaseFontPointSize(16);
+        const int afterSize = editor.document()->availableUndoSteps();
+        editor.setNoteFontFamily(QStringLiteral("DejaVu Sans"));
+        QCOMPARE(editor.document()->availableUndoSteps(), afterSize);
+    }
+
+    // Opening a saved table must not leave a palette-refresh command on the
+    // undo stack.
+    void tablePaletteRefreshDoesNotAddUndoOnLoad()
+    {
+        NoteEditor source;
+        source.insertTable(2, 2);
+        NoteEditor editor;
+        editor.loadHtml(source.noteHtml());
+        editor.setNoteColor(NoteColor::Blue);
+        QCOMPARE(editor.document()->availableUndoSteps(), 0);
+        QCOMPARE(editor.document()->isModified(), false);
+
+        NoteEditor sameColor;
+        sameColor.loadHtml(source.noteHtml());
+        sameColor.setNoteColor(NoteColor::Yellow);
+        QCOMPARE(sameColor.document()->availableUndoSteps(), 0);
+        QCOMPARE(sameColor.document()->isModified(), false);
+    }
+
+    void alignmentAppliesAndSurvivesHtmlRoundTrip()
+    {
+        NoteEditor editor;
+        editor.setPlainText(QStringLiteral("first\nsecond"));
+        editor.selectAll();
+        editor.setTextAlignment(Qt::AlignHCenter);
+        QCOMPARE(editor.textAlignment(), Qt::AlignHCenter);
+        for (QTextBlock block = editor.document()->firstBlock(); block.isValid(); block = block.next())
+            QCOMPARE(block.blockFormat().alignment(), Qt::AlignHCenter);
+
+        NoteEditor restored;
+        restored.loadHtml(editor.noteHtml());
+        restored.setTextCursor(QTextCursor(restored.document()->firstBlock()));
+        QCOMPARE(restored.textAlignment(), Qt::AlignHCenter);
+    }
+
+    void tableInsertEditAndDelete()
+    {
+        NoteEditor editor;
+        editor.setPlainText(QStringLiteral("before"));
+        QTextCursor cursor = editor.textCursor();
+        cursor.movePosition(QTextCursor::EndOfBlock);
+        editor.setTextCursor(cursor);
+
+        editor.insertTable(3, 3);
+        QVERIFY(editor.inTable());
+        QTextTable *table = findTable(editor);
+        QVERIFY(table);
+        QCOMPARE(table->rows(), 3);
+        QCOMPARE(table->columns(), 3);
+        QCOMPARE(table->format().toTableFormat().headerRowCount(), 1);
+
+        editor.addTableRowAfter();
+        QCOMPARE(table->rows(), 4);
+        editor.addTableColumnAfter();
+        QCOMPARE(table->columns(), 4);
+        editor.toggleTableHeaderRow();
+        QCOMPARE(table->format().toTableFormat().headerRowCount(), 0);
+        editor.deleteTableRow();
+        QCOMPARE(table->rows(), 3);
+        editor.deleteTableColumn();
+        QCOMPARE(table->columns(), 3);
+
+        QTextCursor cell = table->cellAt(1, 1).firstCursorPosition();
+        editor.setTextCursor(cell);
+        editor.insertPlainText(QStringLiteral("cell"));
+
+        const QString html = editor.noteHtml();
+        QVERIFY(html.contains(QStringLiteral("<table")));
+        NoteEditor restored;
+        restored.loadHtml(html);
+        QTextTable *restoredTable = findTable(restored);
+        QVERIFY(restoredTable);
+        QCOMPARE(restoredTable->rows(), 3);
+        QCOMPARE(restoredTable->columns(), 3);
+        QCOMPARE(restoredTable->cellAt(1, 1).firstCursorPosition().block().text(),
+                 QStringLiteral("cell"));
+
+        restored.setTextCursor(restoredTable->cellAt(1, 1).firstCursorPosition());
+        restored.deleteTable();
+        QVERIFY(!restored.inTable());
+        QVERIFY(!findTable(restored));
+    }
+
+    void pasteMarkdownTable()
+    {
+        NoteEditor editor;
+        editor.resize(400, 300);
+        editor.show();
+        paste(editor, QStringLiteral("| 名称 | 数量 |\n| --- | ---: |\n| 苹果 | 3 |\n| 梨 | 5 |"));
+
+        QTextTable *table = findTable(editor);
+        QVERIFY(table);
+        QCOMPARE(table->rows(), 3);
+        QCOMPARE(table->columns(), 2);
+        QCOMPARE(table->cellAt(0, 0).firstCursorPosition().block().text(), QStringLiteral("名称"));
+        QCOMPARE(table->cellAt(2, 1).firstCursorPosition().block().text(), QStringLiteral("5"));
+        QCOMPARE(table->cellAt(1, 1).firstCursorPosition().block().blockFormat().alignment(),
+                 Qt::AlignRight);
+
+        QTextCursor header = table->cellAt(0, 0).firstCursorPosition();
+        header.movePosition(QTextCursor::Right, QTextCursor::KeepAnchor);
+        QVERIFY(header.charFormat().fontWeight() >= QFont::Bold);
+
+        NoteEditor restored;
+        restored.loadHtml(editor.noteHtml());
+        QTextTable *restoredTable = findTable(restored);
+        QVERIFY(restoredTable);
+        QCOMPARE(restoredTable->format().toTableFormat().headerRowCount(), 1);
+        QCOMPARE(restoredTable->cellAt(1, 1).firstCursorPosition().block().blockFormat().alignment()
+                     & (Qt::AlignLeft | Qt::AlignRight | Qt::AlignHCenter | Qt::AlignJustify),
+                 Qt::AlignRight);
+    }
+
+    void pasteMarkdownTableKeepsSurroundingText()
+    {
+        NoteEditor editor;
+        editor.resize(500, 400);
+        editor.show();
+        paste(editor, QStringLiteral("前面\n| A | B |\n| --- | --- |\n| 1 | 2 |\n后面"));
+        QTextTable *table = findTable(editor);
+        QVERIFY(table);
+        QCOMPARE(table->rows(), 2);
+        QCOMPARE(table->columns(), 2);
+        const QString text = editor.toPlainText();
+        QVERIFY(text.contains(QStringLiteral("前面")));
+        QVERIFY(text.contains(QStringLiteral("后面")));
+        QCOMPARE(editor.document()->lastBlock().text(), QStringLiteral("后面"));
+    }
+
+    void pasteMarkdownTableAtParagraphMiddleKeepsText()
+    {
+        NoteEditor editor;
+        editor.resize(500, 400);
+        editor.show();
+        editor.setPlainText(QStringLiteral("abcdef"));
+        QTextCursor cursor = editor.textCursor();
+        cursor.setPosition(3); // between "abc" and "def"
+        editor.setTextCursor(cursor);
+        paste(editor, QStringLiteral("| A | B |\n| --- | --- |\n| 1 | 2 |"));
+
+        QTextTable *table = findTable(editor);
+        QVERIFY(table);
+        QCOMPARE(editor.toPlainText().contains(QStringLiteral("abcdef")), true);
+        QCOMPARE(table->cellAt(0, 0).firstCursorPosition().block().text(), QStringLiteral("A"));
+    }
+
+    void tableDeleteKeepsLastRowAndColumn()
+    {
+        NoteEditor editor;
+        editor.insertTable(1, 1);
+        QTextTable *table = findTable(editor);
+        QVERIFY(table);
+        editor.deleteTableRow();
+        editor.deleteTableColumn();
+        QCOMPARE(table->rows(), 1);
+        QCOMPARE(table->columns(), 1);
+    }
+
+    void tableInsertReplacesSelection()
+    {
+        NoteEditor editor;
+        editor.setPlainText(QStringLiteral("selected"));
+        editor.selectAll();
+        editor.insertTable(2, 2);
+        QVERIFY(findTable(editor));
+        QVERIFY(!editor.toPlainText().contains(QStringLiteral("selected")));
+    }
+
+    void tableInsertIsOneUndoStep()
+    {
+        NoteEditor editor;
+        editor.setPlainText(QStringLiteral("before"));
+        QTextCursor cursor = editor.textCursor();
+        cursor.movePosition(QTextCursor::EndOfBlock);
+        editor.setTextCursor(cursor);
+        editor.insertTable(3, 3);
+        QVERIFY(findTable(editor));
+        editor.undo();
+        QVERIFY(!findTable(editor));
+        QCOMPARE(editor.toPlainText().trimmed(), QStringLiteral("before"));
+    }
+
+    void manualInsertMenuFiltersAndInsertsTable()
+    {
+        NoteEditor editor;
+        editor.resize(400, 300);
+        editor.show();
+        editor.setFocus();
+        editor.openInsertMenu();
+        QVERIFY(editor.isSlashMenuVisible());
+        QCOMPARE(editor.slashMenuRowCount(), 16);
+
+        SlashMenu *menu = editor.viewport()->findChild<SlashMenu *>();
+        QVERIFY(menu);
+        auto *search = menu->findChild<QLineEdit *>();
+        QVERIFY(search);
+        search->setFocus();
+        QApplication::processEvents();
+        QVERIFY(editor.isSlashMenuVisible());
+        search->setText(QStringLiteral("表格"));
+        QCOMPARE(editor.slashMenuRowCount(), 1);
+        QTest::keyClick(search, Qt::Key_Return);
+        QVERIFY(!editor.isSlashMenuVisible());
+        QVERIFY(editor.inTable());
+    }
+
+    void ctrlSlashOpensInsertMenu()
+    {
+        NoteEditor editor;
+        editor.resize(400, 300);
+        editor.show();
+        editor.setFocus();
+        QTest::keyClick(&editor, Qt::Key_Slash, Qt::ControlModifier);
+        QVERIFY(editor.isSlashMenuVisible());
+        QTest::keyClick(&editor, Qt::Key_Escape);
+        QVERIFY(!editor.isSlashMenuVisible());
+    }
+
+    void manualInsertMenuClosesWhenEditingStops()
+    {
+        NoteEditor editor;
+        editor.resize(400, 300);
+        editor.show();
+        editor.openInsertMenu();
+        QVERIFY(editor.isSlashMenuVisible());
+        editor.setEditing(false);
+        QVERIFY(!editor.isSlashMenuVisible());
+        editor.openInsertMenu();
+        QVERIFY(!editor.isSlashMenuVisible()); // read-only must not open it
+    }
+
+    void ctrlSlashRemovesTypedSlashCommand()
+    {
+        NoteEditor editor;
+        editor.resize(400, 300);
+        editor.show();
+        editor.setFocus();
+        QTest::keyClick(&editor, Qt::Key_Slash);
+        QTest::keyClick(&editor, Qt::Key_1);
+        QVERIFY(editor.isSlashMenuVisible());
+        QTest::keyClick(&editor, Qt::Key_Slash, Qt::ControlModifier);
+        QVERIFY(editor.isSlashMenuVisible());
+        QCOMPARE(editor.toPlainText(), QString());
+    }
+
+    void typedUrlAndEmailBecomeLinks()
+    {
+        NoteEditor editor;
+        editor.resize(400, 300);
+        editor.show();
+        editor.setEditing(true);
+        editor.setFocus();
+        QTest::keyClicks(&editor, QStringLiteral("https://example.com"));
+        QTest::keyClick(&editor, Qt::Key_Space);
+
+        const QString text = editor.toPlainText();
+        const int urlPosition = text.indexOf(QStringLiteral("example"));
+        QVERIFY(urlPosition >= 0);
+        QTextCursor probe(editor.document());
+        probe.setPosition(urlPosition + 1);
+        QVERIFY(probe.charFormat().isAnchor());
+        QCOMPARE(probe.charFormat().anchorHref(), QStringLiteral("https://example.com"));
+
+        QTest::keyClicks(&editor, QStringLiteral("mail@example.com"));
+        QTest::keyClick(&editor, Qt::Key_Space);
+        const int mailPosition = editor.toPlainText().indexOf(QStringLiteral("mail@example.com"));
+        QVERIFY(mailPosition >= 0);
+        QTextCursor mailProbe(editor.document());
+        mailProbe.setPosition(mailPosition + 1);
+        QVERIFY(mailProbe.charFormat().isAnchor());
+        QCOMPARE(mailProbe.charFormat().anchorHref(), QStringLiteral("mailto:mail@example.com"));
+
+        QTest::keyClicks(&editor, QStringLiteral(" next"));
+        const int nextPosition = editor.toPlainText().indexOf(QStringLiteral("next"));
+        QVERIFY(nextPosition >= 0);
+        QTextCursor nextProbe(editor.document());
+        nextProbe.setPosition(nextPosition + 1);
+        QVERIFY(!nextProbe.charFormat().isAnchor());
     }
 };
 

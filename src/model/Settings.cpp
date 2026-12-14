@@ -73,6 +73,20 @@ void Settings::setDockAtEdges(bool enabled)
     m_settings.sync();
 }
 
+QString Settings::defaultFontFamily() const
+{
+    return m_settings.value(QStringLiteral("appearance/defaultFontFamily")).toString();
+}
+
+void Settings::setDefaultFontFamily(const QString &family)
+{
+    if (family.isEmpty())
+        m_settings.remove(QStringLiteral("appearance/defaultFontFamily"));
+    else
+        m_settings.setValue(QStringLiteral("appearance/defaultFontFamily"), family);
+    m_settings.sync();
+}
+
 bool Settings::firstRun() const
 {
     return m_settings.value(QStringLiteral("app/firstRun"), true).toBool();

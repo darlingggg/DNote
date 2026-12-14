@@ -10,6 +10,7 @@
 #include <functional>
 
 class SlashMenu;
+class QTextTable;
 
 /**
  * @brief Rich-text note editor with slash commands, Markdown shortcuts and block styles.
@@ -32,9 +33,68 @@ public:
 
     /**
      * @brief Applies the note's font family to the document.
-     * @param family Font family, empty for the theme font.
+     * @param family Font family, empty for the default font.
      */
     void setNoteFontFamily(const QString &family);
+
+    /**
+     * @brief Applies the application-wide default body font.
+     * @param family Font family, empty for the theme font.
+     */
+    void setDefaultFontFamily(const QString &family);
+
+    /**
+     * @brief Applies an alignment to every paragraph in the selection.
+     * @param alignment Left, center or right alignment.
+     */
+    void setTextAlignment(Qt::Alignment alignment);
+
+    /**
+     * @brief Returns the alignment of the current paragraph.
+     */
+    Qt::Alignment textAlignment() const;
+
+    /**
+     * @brief Inserts a table at the cursor.
+     * @param rows Initial row count.
+     * @param columns Initial column count.
+     */
+    void insertTable(int rows, int columns);
+
+    /**
+     * @brief Inserts one row below the current table cell.
+     */
+    void addTableRowAfter();
+
+    /**
+     * @brief Inserts one column right of the current table cell.
+     */
+    void addTableColumnAfter();
+
+    /**
+     * @brief Toggles the header row of the current table.
+     */
+    void toggleTableHeaderRow();
+
+    /**
+     * @brief Deletes the current table row, keeping at least one row.
+     */
+    void deleteTableRow();
+
+    /**
+     * @brief Deletes the current table column, keeping at least one column.
+     */
+    void deleteTableColumn();
+
+    /**
+     * @brief Removes the current table from the document.
+     */
+    void deleteTable();
+
+    /**
+     * @brief Returns whether the cursor is inside a table.
+     */
+    bool inTable() const;
 
     /**
      * @brief Replaces the document with saved HTML.
@@ -190,6 +250,11 @@ public:
      * @brief Returns whether the command palette is currently shown.
      */
     bool isSlashMenuVisible() const;
+
+    /**
+     * @brief Opens the command palette without typing a "/" prefix.
+     */
+    void openInsertMenu();
 
     /**
      * @brief Returns whether the placeholder would be painted right now.
@@ -363,6 +428,50 @@ private:
     void applyParagraphFont(int level, const QTextBlock &block);
 
     /**
+     * @brief Returns the note font family or the application default.
+     */
+    QString effectiveFontFamily() const;
+
+    /**
+     * @brief Applies the effective font family to the document.
+     */
+    void applyFontFamily();
+
+    /**
+     * @brief Returns the effective body family, falling back to the theme font.
+     */
+    QString bodyFontFamily() const;
+
+    /**
+     * @brief Recolors table borders and header cells after a palette change.
+     */
+    void refreshTablePalette();
+
+    /**
+     * @brief Creates the command palette on first use and wires its signals.
+     */
+    void ensureSlashMenu();
+
+    /**
+     * @brief Rebuilds palette rows from a filter string.
+     */
+    void rebuildSlashMatches(const QString &filter);
+
+    /**
+     * @brief Converts a URL immediately before the cursor into a link.
+     */
+    bool tryAutoLinkBeforeCursor();
+
+    /**
+     * @brief Inserts consecutive Markdown table lines at the cursor.
+     * @param lines All pasted lines.
+     * @param index Index of the header line; updated past the table.
+     * @param cursor Insertion cursor.
+     * @return true when a table was inserted.
+     */
+    bool insertMarkdownTable(const QStringList &lines, int &index, QTextCursor &cursor);
+
+    /**
      * @brief Opens the link under a position when its scheme is allowed.
      * @return true when a link was opened.
      */
@@ -521,6 +630,8 @@ private:
     NoteColor m_color = NoteColor::Yellow;
     Theme::NotePalette m_palette = Theme::notePalette(NoteColor::Yellow);
     QString m_fontFamily;
+    QString m_defaultFontFamily;
+    QString m_appliedFontFamily;
     bool m_codeBlockMode = false;
     int m_baseFontPointSize = 13;
     QTextCursor m_imageCursor;
@@ -534,6 +645,7 @@ private:
     qreal m_resizeAspect = 1;
     SlashMenu *m_slashMenu = nullptr;
     int m_slashStart = -1;
+    bool m_slashManual = false;
     QList<int> m_slashMatches;
     QString m_placeholder;
 };

@@ -243,6 +243,7 @@ NoteWindow *NoteManager::createWindow(Note &note)
         return existing;
     }
     auto *window = new NoteWindow(note);
+    window->setDefaultFontFamily(m_settings->defaultFontFamily());
     const QString noteId = note.id;
     window->setAttachmentFileSaver([this, noteId](const QString &path) {
         QString error;
@@ -542,6 +543,12 @@ void NoteManager::showPreferences()
         connect(m_preferencesWindow, &PreferencesWindow::dockAtEdgesChanged, this, [this](bool enabled) {
             m_settings->setDockAtEdges(enabled);
         });
+        connect(m_preferencesWindow, &PreferencesWindow::defaultFontFamilyChanged, this,
+                [this](const QString &family) {
+                    m_settings->setDefaultFontFamily(family);
+                    for (NoteWindow *window : m_windows)
+                        window->setDefaultFontFamily(family);
+                });
         connect(m_preferencesWindow, &PreferencesWindow::visibilityChanged, this,
                 &NoteManager::preferencesVisibilityChanged);
     }
@@ -549,6 +556,7 @@ void NoteManager::showPreferences()
                                       m_settings->showAllShortcut(),
                                       m_settings->hideAllShortcut());
     m_preferencesWindow->setDockAtEdges(m_settings->dockAtEdges());
+    m_preferencesWindow->setDefaultFontFamily(m_settings->defaultFontFamily());
     m_preferencesWindow->setDataCounts(activeCount(), archivedCount());
     m_preferencesWindow->show();
     m_preferencesWindow->raise();

@@ -15,6 +15,9 @@
 
 namespace {
 
+constexpr Qt::Alignment HorizontalAlignmentMask =
+    Qt::AlignLeft | Qt::AlignRight | Qt::AlignHCenter | Qt::AlignJustify;
+
 // One colour swatch per highlight entry, shared by both highlight menus.
 QIcon highlightIcon(const QColor &color)
 {
@@ -73,6 +76,9 @@ void EditorToolBar::buildUi()
     m_layout->addWidget(m_styleCombo);
     addSeparator();
 
+    auto *insert = addButton(IconType::Plus, QStringLiteral("插入内容  Ctrl+/"),
+                             Action::InsertMenu, false);
+
     const QColor iconColor = m_palette.ink;
     auto add = [this](IconType type, const QString &tip, Action action, bool checkable) {
         return addButton(type, tip, action, checkable);
@@ -120,8 +126,33 @@ void EditorToolBar::buildUi()
     m_textColor->setMenu(buildTextColorMenu());
     m_layout->addWidget(m_textColor);
 
+    m_table = new IconButton(IconType::Table, iconColor, 20, this);
+    m_table->setFixedSize(28, 28);
+    m_table->setToolTip(QStringLiteral("表格"));
+    m_table->setPopupMode(QToolButton::InstantPopup);
+    auto *tableMenu = new QMenu(this);
+    tableMenu->setStyleSheet(QStringLiteral(
+        "QMenu { background: #FFFDF7; border: 1px solid rgba(0,0,0,0.12); border-radius: 8px; padding: 5px; }"
+        "QMenu::item { padding: 6px 18px 6px 10px; border-radius: 5px; color: #2B2B2B; }"
+        "QMenu::item:selected { background: rgba(0,0,0,0.07); }"
+        "QMenu::item:disabled { color: #ADADAD; }"));
+    populateTableMenu(tableMenu);
+    m_table->setMenu(tableMenu);
+    m_layout->addWidget(m_table);
+
+    m_alignment = new IconButton(IconType::AlignLeft, iconColor, 20, this);
+    m_alignment->setFixedSize(28, 28);
+    m_alignment->setToolTip(QStringLiteral("对齐"));
+    m_alignment->setPopupMode(QToolButton::InstantPopup);
+    auto *alignmentMenu = new QMenu(this);
+    alignmentMenu->setStyleSheet(tableMenu->styleSheet());
+    populateAlignmentMenu(alignmentMenu);
+    m_alignment->setMenu(alignmentMenu);
+    m_layout->addWidget(m_alignment);
+
     m_primaryWidgets = {link, image, undo, redo, m_fontCombo};
-    m_compactWidgets = {underline, strike, code, codeBlock, rule, m_highlight, m_textColor};
+    m_compactWidgets = {insert, underline, strike, code, codeBlock, rule, m_highlight,
+                        m_textColor, m_table, m_alignment};
 
     m_more = new IconButton(IconType::More, iconColor, 20, this);
     m_more->setFixedSize(28, 28);
@@ -130,6 +161,9 @@ void EditorToolBar::buildUi()
     m_more->setPopupMode(QToolButton::InstantPopup);
     addMoreMenu();
     m_layout->addWidget(m_more);
+
+    setTableState(false);
+    setTextAlignment(Qt::AlignLeft);
 
     m_layout->addStretch(1);
     m_status = new QLabel(QStringLiteral("已保存"), this);
@@ -201,6 +235,46 @@ QMenu *EditorToolBar::buildTextColorMenu()
     return menu;
 }
 
+void EditorToolBar::populateTableMenu(QMenu *menu)
+{
+    QAction *insert = menu->addAction(QStringLiteral("插入 3×3 表格"));
+    connect(insert, &QAction::triggered, this, [this] {
+        emit tableActionRequested(TableAction::Insert);
+    });
+    menu->addSeparator();
+
+    auto addEditAction = [menu, this](const QString &text, TableAction action) {
+        QAction *item = menu->addAction(text);
+        connect(item, &QAction::triggered, this, [this, action] {
+            emit tableActionRequested(action);
+        });
+        m_tableEditActions.append(item);
+    };
+    addEditAction(QStringLiteral("下方插入行"), TableAction::AddRowAfter);
+    addEditAction(QStringLiteral("右侧插入列"), TableAction::AddColumnAfter);
+    addEditAction(QStringLiteral("切换表头"), TableAction::ToggleHeader);
+    menu->addSeparator();
+    addEditAction(QStringLiteral("删除当前行"), TableAction::DeleteRow);
+    addEditAction(QStringLiteral("删除当前列"), TableAction::DeleteColumn);
+    addEditAction(QStringLiteral("删除表格"), TableAction::DeleteTable);
+}
+
+void EditorToolBar::populateAlignmentMenu(QMenu *menu)
+{
+    auto addAlignment = [menu, this](const QString &text, Qt::Alignment alignment) {
+        QAction *item = menu->addAction(text);
+        item->setCheckable(true);
+        item->setData(static_cast<int>(alignment));
+        connect(item, &QAction::triggered, this, [this, alignment] {
+            emit alignmentRequested(alignment);
+        });
+        m_alignmentActions.append(item);
+    };
+    addAlignment(QStringLiteral("左对齐"), Qt::AlignLeft);
+    addAlignment(QStringLiteral("居中"), Qt::AlignHCenter);
+    addAlignment(QStringLiteral("右对齐"), Qt::AlignRight);
+}
+
 void EditorToolBar::addMoreMenu()
 {
     auto *menu = new QMenu(this);
@@ -227,6 +301,16 @@ void EditorToolBar::addMoreMenu()
             emit textColorRequested(color);
         });
     }
+    menu->addSeparator();
+
+    QAction *insertItem = menu->addAction(QStringLiteral("插入内容…"));
+    connect(insertItem, &QAction::triggered, this, &EditorToolBar::insertMenuRequested);
+    QMenu *tableMenu = menu->addMenu(QStringLiteral("表格"));
+    tableMenu->setStyleSheet(menu->styleSheet());
+    populateTableMenu(tableMenu);
+    QMenu *alignmentMenu = menu->addMenu(QStringLiteral("对齐"));
+    alignmentMenu->setStyleSheet(menu->styleSheet());
+    populateAlignmentMenu(alignmentMenu);
     menu->addSeparator();
 
     auto addMenuAction = [menu, this](const QString &text, Action action) {
@@ -271,6 +355,10 @@ void EditorToolBar::setNoteColor(NoteColor color, const QString &customColor)
         m_highlight->setIconColor(m_palette.ink);
     if (m_textColor)
         m_textColor->setIconColor(m_palette.ink);
+    if (m_table)
+        m_table->setIconColor(m_palette.ink);
+    if (m_alignment)
+        m_alignment->setIconColor(m_palette.ink);
     if (m_more)
         m_more->setIconColor(m_palette.ink);
     if (m_status)
@@ -315,6 +403,33 @@ void EditorToolBar::setHeadingLevel(int level)
 {
     QSignalBlocker blocker(m_styleCombo);
     m_styleCombo->setCurrentIndex(qBound(0, level, 3));
+}
+
+void EditorToolBar::setTableState(bool inTable)
+{
+    for (QAction *action : m_tableEditActions)
+        action->setEnabled(inTable);
+    if (m_table)
+        m_table->setToolTip(inTable ? QStringLiteral("表格（编辑当前表格）")
+                                    : QStringLiteral("插入表格"));
+}
+
+void EditorToolBar::setTextAlignment(Qt::Alignment alignment)
+{
+    const Qt::Alignment current = alignment & HorizontalAlignmentMask;
+    for (QAction *action : m_alignmentActions) {
+        const Qt::Alignment value =
+            static_cast<Qt::Alignment>(action->data().toInt()) & HorizontalAlignmentMask;
+        action->setChecked(value == current);
+    }
+    if (m_alignment) {
+        if (current == Qt::AlignHCenter)
+            m_alignment->setIconType(IconType::AlignCenter);
+        else if (current == Qt::AlignRight)
+            m_alignment->setIconType(IconType::AlignRight);
+        else
+            m_alignment->setIconType(IconType::AlignLeft);
+    }
 }
 
 void EditorToolBar::setFontSize(int pointSize)

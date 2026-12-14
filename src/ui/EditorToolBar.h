@@ -24,6 +24,7 @@ public:
      * @brief Formatting actions emitted by toolbar buttons.
      */
     enum class Action {
+        InsertMenu,       ///< Open the searchable insert palette.
         Bold,             ///< Toggle bold.
         Italic,           ///< Toggle italic.
         Underline,        ///< Toggle underline.
@@ -39,6 +40,19 @@ public:
         Redo,             ///< Redo.
         HorizontalRule,   ///< Insert horizontal rule.
         ClearFormat,      ///< Clear formatting.
+    };
+
+    /**
+     * @brief Table commands emitted by the table menu.
+     */
+    enum class TableAction {
+        Insert,           ///< Insert a 3x3 table.
+        AddRowAfter,      ///< Add a row below the current cell.
+        AddColumnAfter,   ///< Add a column right of the current cell.
+        ToggleHeader,     ///< Toggle the header row.
+        DeleteRow,        ///< Delete the current row.
+        DeleteColumn,     ///< Delete the current column.
+        DeleteTable,      ///< Delete the whole table.
     };
 
     /**
@@ -79,11 +93,36 @@ public:
      */
     void setHeadingLevel(int level);
 
+    /**
+     * @brief Enables or disables table editing commands.
+     */
+    void setTableState(bool inTable);
+
+    /**
+     * @brief Checks the alignment menu item for the current paragraph.
+     */
+    void setTextAlignment(Qt::Alignment alignment);
+
 signals:
     /**
      * @brief Emitted when a formatting action is requested.
      */
     void actionTriggered(EditorToolBar::Action action);
+
+    /**
+     * @brief Emitted when the searchable insert palette is requested.
+     */
+    void insertMenuRequested();
+
+    /**
+     * @brief Emitted when a table command is requested.
+     */
+    void tableActionRequested(EditorToolBar::TableAction action);
+
+    /**
+     * @brief Emitted when a paragraph alignment is requested.
+     */
+    void alignmentRequested(Qt::Alignment alignment);
 
     /**
      * @brief Emitted when the paragraph style combo changes.
@@ -152,6 +191,16 @@ private:
      */
     QMenu *buildTextColorMenu();
 
+    /**
+     * @brief Fills a menu with table insert and edit commands.
+     */
+    void populateTableMenu(QMenu *menu);
+
+    /**
+     * @brief Fills a menu with the three paragraph alignments.
+     */
+    void populateAlignmentMenu(QMenu *menu);
+
     QHBoxLayout *m_layout = nullptr;
     QComboBox *m_styleCombo = nullptr;
     QComboBox *m_fontCombo = nullptr;
@@ -159,9 +208,13 @@ private:
     IconButton *m_more = nullptr;
     IconButton *m_highlight = nullptr;
     IconButton *m_textColor = nullptr;
+    IconButton *m_table = nullptr;
+    IconButton *m_alignment = nullptr;
     QMap<Action, IconButton *> m_buttons;
     QList<QWidget *> m_primaryWidgets;
     QList<QWidget *> m_compactWidgets;
+    QList<QAction *> m_tableEditActions;
+    QList<QAction *> m_alignmentActions;
     NoteColor m_color = NoteColor::Yellow;
     Theme::NotePalette m_palette = Theme::notePalette(NoteColor::Yellow);
     int m_notePointSize = 13;

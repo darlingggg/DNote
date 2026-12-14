@@ -220,6 +220,26 @@ void NoteWindow::connectSignals()
     connect(m_editor, &NoteEditor::imageInsertRequested, this, &NoteWindow::insertImageFromDialog);
 
     connect(m_toolBar, &EditorToolBar::headingLevelChanged, m_editor, &NoteEditor::setHeadingLevel);
+    connect(m_toolBar, &EditorToolBar::insertMenuRequested, m_editor, &NoteEditor::openInsertMenu);
+    connect(m_toolBar, &EditorToolBar::alignmentRequested, this, [this](Qt::Alignment alignment) {
+        m_editor->setTextAlignment(alignment);
+        updateFormatState();
+        scheduleSave();
+    });
+    connect(m_toolBar, &EditorToolBar::tableActionRequested, this,
+            [this](EditorToolBar::TableAction action) {
+                switch (action) {
+                case EditorToolBar::TableAction::Insert: m_editor->insertTable(3, 3); break;
+                case EditorToolBar::TableAction::AddRowAfter: m_editor->addTableRowAfter(); break;
+                case EditorToolBar::TableAction::AddColumnAfter: m_editor->addTableColumnAfter(); break;
+                case EditorToolBar::TableAction::ToggleHeader: m_editor->toggleTableHeaderRow(); break;
+                case EditorToolBar::TableAction::DeleteRow: m_editor->deleteTableRow(); break;
+                case EditorToolBar::TableAction::DeleteColumn: m_editor->deleteTableColumn(); break;
+                case EditorToolBar::TableAction::DeleteTable: m_editor->deleteTable(); break;
+                }
+                updateFormatState();
+                scheduleSave();
+            });
     connect(m_toolBar, &EditorToolBar::highlightRequested, m_editor, &NoteEditor::setHighlight);
     connect(m_toolBar, &EditorToolBar::textColorRequested, this, [this](const QColor &color) {
         m_editor->setTextColor(color);
@@ -231,6 +251,7 @@ void NoteWindow::connectSignals()
     });
     connect(m_toolBar, &EditorToolBar::actionTriggered, this, [this](EditorToolBar::Action action) {
         switch (action) {
+        case EditorToolBar::Action::InsertMenu: m_editor->openInsertMenu(); break;
         case EditorToolBar::Action::Bold: m_editor->toggleBold(); break;
         case EditorToolBar::Action::Italic: m_editor->toggleItalic(); break;
         case EditorToolBar::Action::Underline: m_editor->toggleUnderline(); break;
@@ -284,6 +305,15 @@ void NoteWindow::setNote(const Note &note)
     applyPinned();
     updateReminderLabel();
     updateFormatState();
+}
+
+void NoteWindow::setDefaultFontFamily(const QString &family)
+{
+    if (m_defaultFontFamily == family)
+        return;
+    m_defaultFontFamily = family;
+    if (m_editor)
+        m_editor->setDefaultFontFamily(family);
 }
 
 void NoteWindow::setSaveState(const QString &state)
@@ -380,6 +410,8 @@ void NoteWindow::updateFormatState()
                               m_editor->inCodeBlock());
     m_toolBar->setHeadingLevel(m_editor->headingLevel());
     m_toolBar->setTextPointSize(qRound(m_editor->currentTextPointSize()));
+    m_toolBar->setTableState(m_editor->inTable());
+    m_toolBar->setTextAlignment(m_editor->textAlignment());
 }
 
 void NoteWindow::scheduleSave()
@@ -672,6 +704,7 @@ void NoteWindow::applyOpacity()
 void NoteWindow::applyFontSize()
 {
     if (m_editor) {
+        m_editor->setDefaultFontFamily(m_defaultFontFamily);
         m_editor->setBaseFontPointSize(m_note.fontPointSize);
         m_editor->setNoteFontFamily(m_note.fontFamily);
     }

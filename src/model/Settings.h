@@ -67,6 +67,16 @@ public:
     void setDockAtEdges(bool enabled);
 
     /**
+     * @brief Returns the default body font family, empty for the theme font.
+     */
+    QString defaultFontFamily() const;
+
+    /**
+     * @brief Stores the default body font family; empty restores the theme font.
+     */
+    void setDefaultFontFamily(const QString &family);
+
+    /**
      * @brief Returns true until the welcome note has been created.
      */
     bool firstRun() const;

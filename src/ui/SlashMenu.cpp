@@ -1,8 +1,13 @@
 #include "SlashMenu.h"
 
+#include <QApplication>
 #include <QBrush>
 #include <QHeaderView>
 #include <QHideEvent>
+#include <QKeyEvent>
+#include <QLineEdit>
+#include <QSignalBlocker>
+#include <QTimer>
 #include <QTreeWidget>
 #include <QVBoxLayout>
 
@@ -11,6 +16,7 @@ namespace {
 constexpr int MaxVisibleRows = 8;
 constexpr int RowHeight = 34;
 constexpr int MenuWidth = 268;
+constexpr int SearchHeight = 34;
 
 } // namespace
 
@@ -24,6 +30,19 @@ SlashMenu::SlashMenu(QWidget *parent)
 
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(6, 6, 6, 6);
+    layout->setSpacing(4);
+
+    m_search = new QLineEdit(this);
+    m_search->setPlaceholderText(QStringLiteral("搜索插入内容"));
+    m_search->setFixedHeight(SearchHeight);
+    m_search->setStyleSheet(QStringLiteral(
+        "QLineEdit { background: #FFFDF7; border: 1px solid rgba(0,0,0,0.12);"
+        " border-radius: 8px; padding: 0 10px; color: #2B2B2B; }"
+        "QLineEdit:focus { border-color: rgba(0,0,0,0.24); }"));
+    m_search->hide();
+    m_search->installEventFilter(this);
+    connect(m_search, &QLineEdit::textChanged, this, &SlashMenu::searchChanged);
+    layout->addWidget(m_search);
 
     m_tree = new QTreeWidget(this);
     m_tree->setColumnCount(2);
@@ -67,9 +86,79 @@ void SlashMenu::setItems(const QStringList &titles, const QStringList &hints)
     }
     const int rows = qMin(titles.size(), MaxVisibleRows);
     const int scrollbar = titles.size() > MaxVisibleRows ? 16 : 0;
-    setFixedHeight(rows * RowHeight + 12 + scrollbar);
+    setFixedHeight(rows * RowHeight + 12 + scrollbar
+                   + (m_searchVisible ? SearchHeight + 4 : 0));
     if (m_tree->topLevelItemCount() > 0)
         m_tree->setCurrentItem(m_tree->topLevelItem(0));
+}
+
+void SlashMenu::setSearchVisible(bool visible)
+{
+    m_searchVisible = visible;
+    m_search->setVisible(visible);
+    updateSize();
+}
+
+void SlashMenu::clearSearch()
+{
+    QSignalBlocker blocker(m_search);
+    m_search->clear();
+}
+
+void SlashMenu::focusSearch()
+{
+    if (m_searchVisible && m_search)
+        m_search->setFocus(Qt::OtherFocusReason);
+}
+
+bool SlashMenu::searchHasFocus() const
+{
+    return m_search && m_search->hasFocus();
+}
+
+bool SlashMenu::eventFilter(QObject *watched, QEvent *event)
+{
+    if (watched != m_search)
+        return QWidget::eventFilter(watched, event);
+    if (event->type() == QEvent::FocusOut && m_searchVisible) {
+        // The new focus widget is only final after the event loop returns.
+        QTimer::singleShot(0, this, [this] {
+            if (!m_searchVisible)
+                return;
+            QWidget *focus = QApplication::focusWidget();
+            if (!focus || (focus != this && !isAncestorOf(focus)))
+                emit focusLost();
+        });
+        return QWidget::eventFilter(watched, event);
+    }
+    if (event->type() != QEvent::KeyPress)
+        return QWidget::eventFilter(watched, event);
+    auto *keyEvent = static_cast<QKeyEvent *>(event);
+    switch (keyEvent->key()) {
+    case Qt::Key_Down:
+        moveSelection(1);
+        return true;
+    case Qt::Key_Up:
+        moveSelection(-1);
+        return true;
+    case Qt::Key_Return:
+    case Qt::Key_Enter:
+        activateCurrent();
+        return true;
+    case Qt::Key_Escape:
+        emit dismissed();
+        return true;
+    default:
+        return QWidget::eventFilter(watched, event);
+    }
+}
+
+void SlashMenu::updateSize()
+{
+    const int rows = qMin(m_tree->topLevelItemCount(), MaxVisibleRows);
+    const int scrollbar = m_tree->topLevelItemCount() > MaxVisibleRows ? 16 : 0;
+    setFixedHeight(rows * RowHeight + 12 + scrollbar
+                   + (m_searchVisible ? SearchHeight + 4 : 0));
 }
 
 void SlashMenu::showAt(const QPoint &position)
@@ -77,6 +166,8 @@ void SlashMenu::showAt(const QPoint &position)
     move(position);
     show();
     raise();
+    if (m_searchVisible)
+        focusSearch();
 }
 
 void SlashMenu::moveSelection(int delta)

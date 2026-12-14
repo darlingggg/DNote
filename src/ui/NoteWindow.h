@@ -38,6 +38,11 @@ public:
     void setNote(const Note &note);
 
     /**
+     * @brief Applies the application-wide default body font.
+     */
+    void setDefaultFontFamily(const QString &family);
+
+    /**
      * @brief Updates the toolbar save status.
      */
     void setSaveState(const QString &state);
@@ -268,6 +273,7 @@ private:
     Qt::Edges edgesAt(const QPoint &position) const;
 
     Note m_note;
+    QString m_defaultFontFamily;
     NoteTopBar *m_topBar = nullptr;
     NoteEditor *m_editor = nullptr;
     EditorToolBar *m_toolBar = nullptr;

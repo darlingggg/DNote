@@ -208,6 +208,30 @@ QIcon make(IconType type, const QColor &color, int size)
         painter.drawLine(QPointF(14, 14), QPointF(20, 20));
         painter.drawLine(QPointF(20, 14), QPointF(14, 20));
         break;
+    case IconType::Table:
+        painter.drawRoundedRect(QRectF(3.5, 5, 17, 14), 2, 2);
+        painter.drawLine(QPointF(3.5, 9.5), QPointF(20.5, 9.5));
+        painter.drawLine(QPointF(3.5, 14.5), QPointF(20.5, 14.5));
+        painter.drawLine(QPointF(12, 5), QPointF(12, 19));
+        break;
+    case IconType::AlignLeft:
+        painter.drawLine(QPointF(4, 6.5), QPointF(20, 6.5));
+        painter.drawLine(QPointF(4, 11), QPointF(15, 11));
+        painter.drawLine(QPointF(4, 15.5), QPointF(20, 15.5));
+        painter.drawLine(QPointF(4, 20), QPointF(13, 20));
+        break;
+    case IconType::AlignCenter:
+        painter.drawLine(QPointF(4, 6.5), QPointF(20, 6.5));
+        painter.drawLine(QPointF(6.5, 11), QPointF(17.5, 11));
+        painter.drawLine(QPointF(4, 15.5), QPointF(20, 15.5));
+        painter.drawLine(QPointF(7.5, 20), QPointF(16.5, 20));
+        break;
+    case IconType::AlignRight:
+        painter.drawLine(QPointF(4, 6.5), QPointF(20, 6.5));
+        painter.drawLine(QPointF(9, 11), QPointF(20, 11));
+        painter.drawLine(QPointF(4, 15.5), QPointF(20, 15.5));
+        painter.drawLine(QPointF(11, 20), QPointF(20, 20));
+        break;
     case IconType::More:
         painter.setPen(Qt::NoPen);
         painter.setBrush(color);

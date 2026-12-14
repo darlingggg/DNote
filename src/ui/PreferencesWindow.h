@@ -38,6 +38,11 @@ public:
      */
     void setDockAtEdges(bool enabled);
 
+    /**
+     * @brief Updates the default body font shown on the general page.
+     */
+    void setDefaultFontFamily(const QString &family);
+
 signals:
     /**
      * @brief Emitted when any shortcut editor changes.
@@ -60,6 +65,11 @@ signals:
      * @brief Emitted when the edge-docking checkbox changes.
      */
     void dockAtEdgesChanged(bool enabled);
+
+    /**
+     * @brief Emitted when the default body font changes; empty restores the theme font.
+     */
+    void defaultFontFamilyChanged(const QString &family);
 
     /**
      * @brief Emitted when the preferences window is shown or hidden.
@@ -112,6 +122,9 @@ private:
     QKeySequenceEdit *m_hideAllEdit = nullptr;
     QCheckBox *m_dockCheckbox = nullptr;
     QLabel *m_countsLabel = nullptr;
+    QPushButton *m_defaultFontButton = nullptr;
+    QPushButton *m_resetFontButton = nullptr;
+    QString m_defaultFontFamily;
     QKeySequence m_acceptedNew;
     QKeySequence m_acceptedShowAll;
     QKeySequence m_acceptedHideAll;

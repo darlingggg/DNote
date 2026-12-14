@@ -69,6 +69,24 @@ private slots:
         reloaded.setDockAtEdges(true);
         QVERIFY(reloaded.dockAtEdges());
     }
+
+    // An empty default font means "follow the theme" and must clear the key.
+    void defaultFontFamilySetting()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const QString path = directory.path() + QStringLiteral("/DNote.conf");
+        Settings settings(path);
+        QVERIFY(settings.defaultFontFamily().isEmpty());
+
+        settings.setDefaultFontFamily(QStringLiteral("DejaVu Sans"));
+        QCOMPARE(settings.defaultFontFamily(), QStringLiteral("DejaVu Sans"));
+        Settings reloaded(path);
+        QCOMPARE(reloaded.defaultFontFamily(), QStringLiteral("DejaVu Sans"));
+
+        reloaded.setDefaultFontFamily(QString());
+        QVERIFY(reloaded.defaultFontFamily().isEmpty());
+    }
 };
 
 QTEST_MAIN(TestSettings)
