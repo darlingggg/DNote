@@ -20,9 +20,9 @@ const MIN_WIDTH: f64 = 236.0;
 const MIN_HEIGHT: f64 = 176.0;
 const TAB_THICKNESS: f64 = 23.0;
 const DELETE_ZONE: &str = "delete-zone";
-const DELETE_ZONE_WIDTH: f64 = 480.0;
-const DELETE_ZONE_HEIGHT: f64 = 112.0;
-const DELETE_ZONE_HIT_HEIGHT: f64 = 62.0;
+const DELETE_ZONE_WIDTH: f64 = 960.0;
+const DELETE_ZONE_HEIGHT: f64 = 176.0;
+const DELETE_ZONE_HIT_WIDTH: f64 = 480.0;
 
 #[derive(Default)]
 pub struct Desktop {
@@ -812,11 +812,19 @@ impl DeleteZone {
             ),
             width,
             scale,
-            hovered: point.x >= left
-                && ((point.x - left) as f64) < width * scale
-                && point.y >= bottom - (DELETE_ZONE_HIT_HEIGHT * scale).round() as i32
-                && point.y < bottom,
+            hovered: false,
         })
+    }
+
+    fn place_note(&mut self, position: &mut PhysicalPosition<i32>, bounds: Bounds) {
+        let desktop_bottom = self.position.y + (DELETE_ZONE_HEIGHT * self.scale).round() as i32;
+        let note_height = (bounds.height * self.scale).round() as i32;
+        let note_center = position.x as f64 + bounds.width * self.scale / 2.0;
+        let zone_center = self.position.x as f64 + self.width * self.scale / 2.0;
+        let hit_radius = self.width.min(DELETE_ZONE_HIT_WIDTH) * self.scale / 2.0;
+        self.hovered = position.y + note_height >= desktop_bottom
+            && (note_center - zone_center).abs() <= hit_radius;
+        position.y = position.y.min(desktop_bottom - note_height);
     }
 
     fn show(self, window: &WebviewWindow, previous: Option<Self>) -> Result<()> {
@@ -844,6 +852,39 @@ impl DeleteZone {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn delete_zone_checks_the_note_bottom_and_horizontal_center() {
+        let mut zone = DeleteZone {
+            position: PhysicalPosition::new(0, 936),
+            width: DELETE_ZONE_WIDTH,
+            scale: 1.5,
+            hovered: false,
+        };
+        let bounds = Bounds {
+            x: 0,
+            y: 0,
+            width: 380.0,
+            height: 276.0,
+        };
+        let mut before_contact = PhysicalPosition::new(435, 785);
+        zone.place_note(&mut before_contact, bounds);
+        assert!(!zone.hovered);
+
+        let mut at_bottom = PhysicalPosition::new(435, 786);
+        zone.place_note(&mut at_bottom, bounds);
+        assert!(zone.hovered);
+
+        let mut outside_center = PhysicalPosition::new(850, 810);
+        zone.place_note(&mut outside_center, bounds);
+        assert!(!zone.hovered);
+        assert_eq!(outside_center.y, 786);
+    }
+}
+
 pub fn begin_drag(window: &WebviewWindow, id: String, offset: PhysicalPosition<i32>) -> Result<()> {
     let app = window.app_handle().clone();
     let desktop = app.state::<Desktop>();
@@ -853,7 +894,7 @@ pub fn begin_drag(window: &WebviewWindow, id: String, offset: PhysicalPosition<i
     }
     let initial = window.outer_position().map_err(err)?;
     let Some(start) = cursor() else { return Ok(()) };
-    let height = bounds_of(window).map(|bounds| bounds.height);
+    let bounds = bounds_of(window);
     *dragging = Some(id.clone());
     drop(dragging);
 
@@ -884,13 +925,10 @@ pub fn begin_drag(window: &WebviewWindow, id: String, offset: PhysicalPosition<i
                 || (point.y - start.y).abs() >= 3
                 || (point.x - offset.x - initial.x).abs() >= 5
                 || (point.y - offset.y - initial.y).abs() >= 5;
-            let next_zone = moved.then(|| DeleteZone::at(&monitors, point)).flatten();
+            let mut next_zone = moved.then(|| DeleteZone::at(&monitors, point)).flatten();
             let mut position = PhysicalPosition::new(point.x - offset.x, point.y - offset.y);
-            if let (Some(target), Some(height)) = (next_zone, height) {
-                let bottom = target.position.y + (DELETE_ZONE_HEIGHT * target.scale).round() as i32;
-                position.y = position
-                    .y
-                    .min(bottom - (height * target.scale).round() as i32);
+            if let (Some(target), Some(bounds)) = (next_zone.as_mut(), bounds) {
+                target.place_note(&mut position, bounds);
             }
             if moved && position != last {
                 let _ = window.set_position(position);
@@ -899,11 +937,14 @@ pub fn begin_drag(window: &WebviewWindow, id: String, offset: PhysicalPosition<i
             if !held {
                 let handle = app.clone();
                 let _ = app.run_on_main_thread(move || {
-                    let dropped = next_zone == zone
-                        && next_zone.is_some_and(|target| target.hovered)
-                        && overlay
-                            .as_ref()
-                            .is_some_and(|overlay| overlay.is_visible().unwrap_or(false));
+                    let dropped = next_zone.is_some_and(|target| {
+                        target.hovered
+                            && zone.is_some_and(|previous: DeleteZone| {
+                                previous.position == target.position
+                            })
+                    }) && overlay
+                        .as_ref()
+                        .is_some_and(|overlay| overlay.is_visible().unwrap_or(false));
                     if let Some(overlay) = overlay {
                         let _ = overlay.hide();
                     }

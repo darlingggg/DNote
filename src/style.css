@@ -26,7 +26,7 @@ svg { flex: none; width: 16px; height: 16px; stroke-width: 1.8; }
   height: 100%;
   align-items: flex-end;
   justify-content: center;
-  padding: 0 10px 8px;
+  padding: 0 10px 16px;
   isolation: isolate;
   user-select: none;
   font-family: "Segoe UI Variable", "Microsoft YaHei UI", system-ui, sans-serif;
@@ -36,10 +36,10 @@ svg { flex: none; width: 16px; height: 16px; stroke-width: 1.8; }
   position: absolute;
   inset: 0;
   z-index: -1;
-  background: radial-gradient(ellipse 54% 100% at 50% 100%, #ff3b30db 0%, #fb375b8c 48%, transparent 100%);
+  background: radial-gradient(ellipse 49% 92% at 50% 100%, #ff3b30aa 0%, #fb375b65 42%, #fb375b22 72%, transparent 100%);
 }
 .delete-zone::after {
-  background: radial-gradient(ellipse 60% 100% at 50% 100%, #ff2d45 0%, #fb375b99 55%, transparent 100%);
+  background: radial-gradient(ellipse 50% 100% at 50% 100%, #ff2d45d9 0%, #fb375b99 40%, #fb375b2b 71%, transparent 100%);
   opacity: 0;
   transition: opacity 150ms var(--ease-out);
 }
