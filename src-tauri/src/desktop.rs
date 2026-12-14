@@ -1,4 +1,11 @@
-use std::{collections::BTreeMap, sync::Mutex, time::Duration};
+use std::{
+    collections::BTreeMap,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Mutex,
+    },
+    time::Duration,
+};
 
 use tauri::{
     AppHandle, Emitter, EventTarget, Manager, Monitor, PhysicalPosition, WebviewUrl, WebviewWindow,
@@ -12,11 +19,16 @@ const HEIGHT: f64 = 276.0;
 const MIN_WIDTH: f64 = 236.0;
 const MIN_HEIGHT: f64 = 176.0;
 const TAB_THICKNESS: f64 = 23.0;
+const DELETE_ZONE: &str = "delete-zone";
+const DELETE_ZONE_WIDTH: f64 = 480.0;
+const DELETE_ZONE_HEIGHT: f64 = 112.0;
+const DELETE_ZONE_HIT_HEIGHT: f64 = 62.0;
 
 #[derive(Default)]
 pub struct Desktop {
     taskbar_window: Mutex<Option<String>>,
     dragging: Mutex<Option<String>>,
+    delete_zone_ready: AtomicBool,
     docks: Mutex<BTreeMap<String, DockGroup>>,
     presenting: Mutex<BTreeMap<String, (Edge, Option<Bounds>)>>,
     preview: Mutex<Option<(String, DockPreview)>>,
@@ -739,6 +751,99 @@ fn keep_reachable(window: &WebviewWindow) {
     }
 }
 
+pub fn create_delete_zone(app: &AppHandle) -> Result<()> {
+    WebviewWindowBuilder::new(app, DELETE_ZONE, WebviewUrl::App("index.html".into()))
+        .title("拖动删除便签")
+        .inner_size(DELETE_ZONE_WIDTH, DELETE_ZONE_HEIGHT)
+        .decorations(false)
+        .transparent(true)
+        .shadow(false)
+        .visible(false)
+        .focused(false)
+        .focusable(false)
+        .skip_taskbar(true)
+        .always_on_top(true)
+        .resizable(false)
+        .drag_and_drop(false)
+        .build()
+        .map_err(err)?
+        .set_ignore_cursor_events(true)
+        .map_err(err)
+}
+
+#[tauri::command]
+pub fn delete_zone_ready(window: WebviewWindow) {
+    if window.label() == DELETE_ZONE {
+        window
+            .state::<Desktop>()
+            .delete_zone_ready
+            .store(true, Ordering::Relaxed);
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct DeleteZone {
+    position: PhysicalPosition<i32>,
+    width: f64,
+    scale: f64,
+    hovered: bool,
+}
+
+impl DeleteZone {
+    fn at(monitors: &[Monitor], point: PhysicalPosition<i32>) -> Option<Self> {
+        let monitor = monitors.iter().find(|monitor| {
+            let origin = monitor.position();
+            let size = monitor.size();
+            point.x >= origin.x
+                && point.x < origin.x + size.width as i32
+                && point.y >= origin.y
+                && point.y < origin.y + size.height as i32
+        })?;
+        let area = monitor.work_area();
+        let scale = monitor.scale_factor();
+        let width = (area.size.width as f64 / scale).min(DELETE_ZONE_WIDTH);
+        let left =
+            area.position.x + ((area.size.width as f64 - width * scale) / 2.0).round() as i32;
+        let bottom = area.position.y + area.size.height as i32;
+        Some(Self {
+            position: PhysicalPosition::new(
+                left,
+                bottom - (DELETE_ZONE_HEIGHT * scale).round() as i32,
+            ),
+            width,
+            scale,
+            hovered: point.x >= left
+                && ((point.x - left) as f64) < width * scale
+                && point.y >= bottom - (DELETE_ZONE_HIT_HEIGHT * scale).round() as i32
+                && point.y < bottom,
+        })
+    }
+
+    fn show(self, window: &WebviewWindow, previous: Option<Self>) -> Result<()> {
+        if previous.is_none_or(|zone| {
+            zone.position != self.position || zone.scale != self.scale || zone.width != self.width
+        }) {
+            move_to_current_desktop(window);
+            set_window_bounds(
+                window,
+                self.position.x,
+                self.position.y,
+                self.width,
+                DELETE_ZONE_HEIGHT,
+                self.scale,
+            )?;
+        }
+        window
+            .emit_to(
+                EventTarget::webview_window(DELETE_ZONE),
+                "delete-zone-hover",
+                self.hovered,
+            )
+            .map_err(err)?;
+        window.show().map_err(err)
+    }
+}
+
 pub fn begin_drag(window: &WebviewWindow, id: String, offset: PhysicalPosition<i32>) -> Result<()> {
     let app = window.app_handle().clone();
     let desktop = app.state::<Desktop>();
@@ -748,21 +853,45 @@ pub fn begin_drag(window: &WebviewWindow, id: String, offset: PhysicalPosition<i
     }
     let initial = window.outer_position().map_err(err)?;
     let Some(start) = cursor() else { return Ok(()) };
+    let height = bounds_of(window).map(|bounds| bounds.height);
     *dragging = Some(id.clone());
     drop(dragging);
 
     let window = window.clone();
     std::thread::spawn(move || {
+        let overlay = app
+            .state::<Desktop>()
+            .delete_zone_ready
+            .load(Ordering::Relaxed)
+            .then(|| app.get_webview_window(DELETE_ZONE))
+            .flatten();
+        let monitors = if overlay.is_some() {
+            app.available_monitors().unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        let mut zone = None;
         let mut last = initial;
         let mut moved = false;
         loop {
             let Some(point) = cursor() else { break };
             let held = mouse_down();
+            if escape_down() {
+                let _ = window.set_position(initial);
+                break;
+            }
             moved |= (point.x - start.x).abs() >= 3
                 || (point.y - start.y).abs() >= 3
                 || (point.x - offset.x - initial.x).abs() >= 5
                 || (point.y - offset.y - initial.y).abs() >= 5;
-            let position = PhysicalPosition::new(point.x - offset.x, point.y - offset.y);
+            let next_zone = moved.then(|| DeleteZone::at(&monitors, point)).flatten();
+            let mut position = PhysicalPosition::new(point.x - offset.x, point.y - offset.y);
+            if let (Some(target), Some(height)) = (next_zone, height) {
+                let bottom = target.position.y + (DELETE_ZONE_HEIGHT * target.scale).round() as i32;
+                position.y = position
+                    .y
+                    .min(bottom - (height * target.scale).round() as i32);
+            }
             if moved && position != last {
                 let _ = window.set_position(position);
                 last = position;
@@ -770,8 +899,29 @@ pub fn begin_drag(window: &WebviewWindow, id: String, offset: PhysicalPosition<i
             if !held {
                 let handle = app.clone();
                 let _ = app.run_on_main_thread(move || {
+                    let dropped = next_zone == zone
+                        && next_zone.is_some_and(|target| target.hovered)
+                        && overlay
+                            .as_ref()
+                            .is_some_and(|overlay| overlay.is_visible().unwrap_or(false));
+                    if let Some(overlay) = overlay {
+                        let _ = overlay.hide();
+                    }
                     if moved {
-                        if let Err(error) = finish_drag(&window, &id, point) {
+                        let requested = dropped
+                            && window
+                                .emit_to(
+                                    EventTarget::webview_window(window.label()),
+                                    "note-dropped-for-deletion",
+                                    (),
+                                )
+                                .is_ok();
+                        if let Err(error) = if requested {
+                            keep_reachable(&window);
+                            Ok(())
+                        } else {
+                            finish_drag(&window, &id, point)
+                        } {
                             let _ = window.emit_to(
                                 EventTarget::webview_window(window.label()),
                                 "app-error",
@@ -783,9 +933,27 @@ pub fn begin_drag(window: &WebviewWindow, id: String, offset: PhysicalPosition<i
                 });
                 return;
             }
+            if next_zone != zone {
+                if let Some(overlay) = overlay.clone() {
+                    let previous = zone;
+                    let _ = app.run_on_main_thread(move || {
+                        if !next_zone.is_some_and(|target| target.show(&overlay, previous).is_ok())
+                        {
+                            let _ = overlay.hide();
+                        }
+                    });
+                }
+                zone = next_zone;
+            }
             std::thread::sleep(Duration::from_millis(12));
         }
-        *app.state::<Desktop>().dragging.lock().unwrap() = None;
+        let handle = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            if let Some(overlay) = overlay {
+                let _ = overlay.hide();
+            }
+            *handle.state::<Desktop>().dragging.lock().unwrap() = None;
+        });
     });
     Ok(())
 }
@@ -983,7 +1151,27 @@ fn mouse_down() -> bool {
 }
 
 #[cfg(windows)]
+fn escape_down() -> bool {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_ESCAPE};
+    unsafe { GetAsyncKeyState(VK_ESCAPE.0 as i32) < 0 }
+}
+
+#[cfg(not(windows))]
+fn escape_down() -> bool {
+    false
+}
+
 fn follow_window(window: &WebviewWindow) {
+    if window
+        .state::<Store>()
+        .read(|data| data.preferences.follow_desktop)
+    {
+        move_to_current_desktop(window);
+    }
+}
+
+#[cfg(windows)]
+fn move_to_current_desktop(window: &WebviewWindow) {
     use windows::Win32::{
         Foundation::HWND,
         System::Com::{CoCreateInstance, CLSCTX_ALL},
@@ -992,12 +1180,6 @@ fn follow_window(window: &WebviewWindow) {
             WindowsAndMessaging::GetForegroundWindow,
         },
     };
-    if !window
-        .state::<Store>()
-        .read(|data| data.preferences.follow_desktop)
-    {
-        return;
-    }
     let Ok(hwnd) = window.hwnd() else { return };
     let target = HWND(hwnd.0);
     unsafe {
@@ -1022,4 +1204,4 @@ fn follow_window(window: &WebviewWindow) {
 }
 
 #[cfg(not(windows))]
-fn follow_window(_window: &WebviewWindow) {}
+fn move_to_current_desktop(_window: &WebviewWindow) {}

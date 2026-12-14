@@ -13,7 +13,7 @@ import { FormatBar } from './format'
 import { FontPicker, noteFontStack } from './fonts'
 import { Reminder } from './reminder'
 import { Confirm, NoteActions, ResizeHandles, ToolButton } from './ui'
-import { animateSurface, MotionLayer } from './motion'
+import { animateSurface, dissolveSurface, MotionLayer } from './motion'
 
 type LinkForm = { href: string; text: string; from: number; to: number }
 const focusOnReady = (globalThis as { dstickyFocus?: boolean }).dstickyFocus ?? true
@@ -46,6 +46,7 @@ export function StickyNote({ initial }: { initial: Note }) {
   }, [])
   const [menu, setMenu] = useState<string | null>(null)
   const [confirm, setConfirm] = useState(false)
+  const [deleting, setDeleting] = useState(false)
   const [link, setLink] = useState<LinkForm | null>(null)
   const [error, setError] = useState('')
   const [status, setStatus] = useState('已保存')
@@ -152,6 +153,7 @@ export function StickyNote({ initial }: { initial: Note }) {
           }
         })
       }),
+      getCurrentWebviewWindow().listen('note-dropped-for-deletion', () => void perform('delete')),
       getCurrentWebviewWindow().listen<NonNullable<Note['edge']>>('note-expanded', ({ payload }) => {
         setExpandedFrom(payload)
         editor.commands.focus()
@@ -215,23 +217,24 @@ export function StickyNote({ initial }: { initial: Note }) {
   async function perform(action: 'new' | 'hide' | 'archive' | 'delete') {
     if (acting.current) return
     acting.current = true
-    let exit: Animation | undefined
+    let exit: ReturnType<typeof dissolveSurface>
+    if (action === 'delete') setDeleting(true)
     try {
       await flush()
       setConfirm(false)
       setMenu(null)
       if (action === 'new') await appAction('new')
       else {
-        if (action !== 'hide') {
-          exit = animateSurface(paper.current, false)
-          await exit?.finished
-        }
+        if (action === 'delete') exit = dissolveSurface(paper.current)
+        if (action === 'archive') exit = animateSurface(paper.current, false)
+        await exit?.finished
         await noteAction(initial.id, action)
       }
     } catch (error) { report(error) }
     finally {
       exit?.cancel()
       acting.current = false
+      if (action === 'delete') setDeleting(false)
     }
   }
 
@@ -270,7 +273,7 @@ export function StickyNote({ initial }: { initial: Note }) {
     file.current?.click()
   }
 
-  return <main ref={paper} className="sticky" data-color={note.color} data-expanded-from={expandedFrom ?? undefined}
+  return <main ref={paper} className="sticky" inert={deleting} data-color={note.color} data-expanded-from={expandedFrom ?? undefined}
     style={customColorStyle(note.customColor)}
     data-controls={focused || hovered || !!menu || !!link || confirm}
     onAnimationEnd={event => { if (event.animationName === 'unfold-note') setExpandedFrom(null) }}

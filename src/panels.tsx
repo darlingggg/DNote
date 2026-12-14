@@ -9,7 +9,7 @@ import { appAction, customColorStyle, errorText, formatDate, hasNoteContent, not
 import type { Note, Overview, Preferences } from './api'
 import { Confirm, Panel, ToolButton } from './ui'
 import { SoftwareUpdate } from './update'
-import { animateSurface, MotionLayer } from './motion'
+import { animateSurface, dissolveSurface, MotionLayer } from './motion'
 
 function useOverview() {
   const [data, setData] = useState<Overview>()
@@ -24,25 +24,31 @@ function useOverview() {
 }
 
 export function ArchivePanel() {
-  const { data, error, setError } = useOverview()
+  const { data, error, setError, setData } = useOverview()
   const [remove, setRemove] = useState<Note>()
   const [pending, setPending] = useState<string[]>([])
-  const act = (note: Note, action: 'restore' | 'delete') => {
+  const act = async (note: Note, action: 'restore' | 'delete') => {
     if (pending.includes(note.id)) return
     setRemove(undefined)
     setPending(current => [...current, note.id])
-    const duration = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 120
-    setTimeout(() => {
-      void noteAction(note.id, action).catch(value => setError(errorText(value)))
-        .finally(() => setPending(current => current.filter(id => id !== note.id)))
-    }, duration)
+    const row = document.getElementById(`archive-note-${note.id}`)
+    const exit = action === 'delete' ? dissolveSurface(row, row?.querySelector<HTMLElement>('.swatch')) : animateSurface(row, false)
+    try {
+      await exit?.finished
+      await noteAction(note.id, action)
+      if (action === 'delete') setData(current => current && { ...current, archived: current.archived.filter(item => item.id !== note.id) })
+    } catch (value) { setError(errorText(value)) }
+    finally {
+      exit?.cancel()
+      setPending(current => current.filter(id => id !== note.id))
+    }
   }
   return <Panel title="已归档的便签">
     <div className="panel-body archive-list">
       {data?.archived.length === 0 &&
         <div className="empty-archive"><Archive /><strong>暂无已归档的便签</strong><p>标记完成的便签会出现在这里。</p></div>}
-      {data?.archived.map(note => <article className="archive-row" key={note.id}
-        data-exiting={pending.includes(note.id)} inert={pending.includes(note.id)}>
+      {data?.archived.map(note => <article className="archive-row" key={note.id} id={`archive-note-${note.id}`}
+        inert={pending.includes(note.id)}>
         <i className="swatch" data-color={note.color} style={customColorStyle(note.customColor)} />
         <div className="archive-text"><strong>{note.preview || '空白便签'}</strong>
           <small>{note.archivedAt && formatDate(note.archivedAt)}</small></div>

@@ -5,6 +5,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window'
 import { errorText } from './api'
 import type { Note } from './api'
 import { DockPreview, DockRail } from './dock'
+import { DeleteZone } from './delete-zone'
 import { StickyNote } from './note'
 import { AboutPanel, ArchivePanel, ErrorPanel, SettingsPanel, UndoPopup } from './panels'
 import { TrayMenu } from './tray-menu'
@@ -27,6 +28,7 @@ function App() {
   if (!isTauri()) return <div className="browser-message">请通过「DNote 便签」Windows 应用打开便签。</div>
   const label = getCurrentWindow().label
   if (label === 'tray-menu') return <TrayMenu />
+  if (label === 'delete-zone') return <DeleteZone />
   if (label.startsWith('note-')) return <NoteWindow id={label.slice(5)} />
   if (label === 'dock-preview') return <DockPreview />
   if (label.startsWith('dock-')) return <DockRail />

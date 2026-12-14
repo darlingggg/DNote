@@ -741,6 +741,9 @@ fn main() {
                 .read(|data| data.preferences.shortcuts.clone());
             let _ = apply_shortcuts(app.handle(), &shortcuts, &[]);
             tray_menu::install(app.handle())?;
+            if let Err(error) = desktop::create_delete_zone(app.handle()) {
+                eprintln!("无法创建拖动删除区域：{error}");
+            }
             start(app.handle()).map_err(std::io::Error::other)?;
             let app = app.handle().clone();
             std::thread::spawn(move || loop {
@@ -811,6 +814,7 @@ fn main() {
             desktop::dock_preview_content,
             desktop::dock_preview_ready,
             desktop::dock_preview_hidden,
+            desktop::delete_zone_ready,
             save_document,
             change_note,
             start_note_drag,
