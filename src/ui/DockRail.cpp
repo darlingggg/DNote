@@ -1,6 +1,6 @@
 #include "DockRail.h"
 
-#include "platform/X11Window.h"
+#include "OverlayWindow.h"
 
 #include <QEasingCurve>
 #include <QFontMetricsF>
@@ -53,17 +53,6 @@ QColor mixColor(const QColor &from, const QColor &to, qreal factor)
                             from.alphaF() + (to.alphaF() - from.alphaF()) * clamped);
 }
 
-void applyOverlayWindowState(QWidget *widget)
-{
-    if (!widget || !X11Window::isAvailable())
-        return;
-    const WId id = widget->winId();
-    X11Window::setWindowTypeNormal(id);
-    X11Window::setAllDesktops(id, true);
-    X11Window::setSkipTaskbar(id, true);
-    X11Window::setAbove(id, true);
-}
-
 } // namespace
 
 DockPreview::DockPreview(QWidget *parent)
@@ -76,6 +65,7 @@ DockPreview::DockPreview(QWidget *parent)
     setAttribute(Qt::WA_ShowWithoutActivating);
     setAttribute(Qt::WA_TransparentForMouseEvents);
     setFocusPolicy(Qt::NoFocus);
+    OverlayWindow::apply(this);
     setFixedSize(PreviewWidth, PreviewHeight);
     setObjectName(QStringLiteral("dockPreview"));
 
@@ -264,17 +254,7 @@ void DockPreview::paintEvent(QPaintEvent *)
 void DockPreview::showEvent(QShowEvent *event)
 {
     QWidget::showEvent(event);
-    applyOverlayWindowState(this);
-    // KWin drops EWMH messages sent before the window is mapped; re-apply them
-    // once the event loop has mapped the preview window.
-    QTimer::singleShot(0, this, [this] {
-        if (isVisible())
-            applyOverlayWindowState(this);
-    });
-    QTimer::singleShot(200, this, [this] {
-        if (isVisible())
-            applyOverlayWindowState(this);
-    });
+    OverlayWindow::schedule(this);
 }
 
 DockRail::DockRail(DockEdge edge, const QString &screenName, QWidget *parent)
@@ -288,6 +268,7 @@ DockRail::DockRail(DockEdge edge, const QString &screenName, QWidget *parent)
     setAttribute(Qt::WA_ShowWithoutActivating);
     setMouseTracking(true);
     setWindowTitle(QStringLiteral("DNote 收纳"));
+    OverlayWindow::apply(this);
 
     m_previewTimer = new QTimer(this);
     m_previewTimer->setSingleShot(true);
@@ -407,6 +388,17 @@ QRect DockRail::tabRect(int index) const
         return QRect(4 + index * TabStep, TabInset, 28, RailThickness - TabInset * 2);
     }
     return QRect(TabInset, 4 + index * TabStep, RailThickness - TabInset * 2, 28);
+}
+
+QRect DockRail::tabGlobalRect(const QString &id) const
+{
+    for (int i = 0; i < m_tabs.size(); ++i) {
+        if (m_tabs.at(i).id != id)
+            continue;
+        const QRect local = tabRect(i);
+        return QRect(mapToGlobal(local.topLeft()), local.size());
+    }
+    return QRect();
 }
 
 int DockRail::tabAt(const QPoint &position) const
@@ -616,17 +608,7 @@ void DockRail::hidePreview(bool immediate)
 void DockRail::showEvent(QShowEvent *event)
 {
     QWidget::showEvent(event);
-    applyOverlayWindowState(this);
-    // KWin drops EWMH messages sent before the window is mapped; re-apply them
-    // once the event loop has mapped the rail window.
-    QTimer::singleShot(0, this, [this] {
-        if (isVisible())
-            applyOverlayWindowState(this);
-    });
-    QTimer::singleShot(200, this, [this] {
-        if (isVisible())
-            applyOverlayWindowState(this);
-    });
+    OverlayWindow::schedule(this);
 }
 
 void DockRail::leaveEvent(QEvent *event)

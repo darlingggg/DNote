@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(DNote VERSION 0.6.6 LANGUAGES CXX)
+project(DNote VERSION 0.6.7 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -49,9 +49,11 @@ add_executable(DNote
     src/ui/EditorToolBar.cpp
     src/ui/IconButton.cpp
     src/ui/IconFactory.cpp
+    src/ui/MagicLampAnimation.cpp
     src/ui/NoteEditor.cpp
     src/ui/NoteTopBar.cpp
     src/ui/NoteWindow.cpp
+    src/ui/OverlayWindow.cpp
     src/ui/PreferencesWindow.cpp
     src/ui/ReminderPopup.cpp
     src/ui/SlashMenu.cpp
@@ -119,9 +121,11 @@ add_executable(tst_notemanager tests/tst_notemanager.cpp
     src/ui/EditorToolBar.cpp
     src/ui/IconButton.cpp
     src/ui/IconFactory.cpp
+    src/ui/MagicLampAnimation.cpp
     src/ui/NoteEditor.cpp
     src/ui/NoteTopBar.cpp
     src/ui/NoteWindow.cpp
+    src/ui/OverlayWindow.cpp
     src/ui/PreferencesWindow.cpp
     src/ui/ReminderPopup.cpp
     src/ui/SlashMenu.cpp
@@ -154,6 +158,8 @@ set_tests_properties(tst_tray PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
 add_executable(tst_dock tests/tst_dock.cpp
     resources/dnote.qrc
     src/ui/DockRail.cpp
+    src/ui/MagicLampAnimation.cpp
+    src/ui/OverlayWindow.cpp
     src/ui/Theme.cpp
     src/platform/X11Window.cpp
 )

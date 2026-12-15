@@ -1,12 +1,15 @@
 #include <QtTest>
 
 #include "DockRail.h"
+#include "MagicLampAnimation.h"
 
 #include <QApplication>
 #include <QImage>
 #include <QMouseEvent>
 #include <QPixmap>
+#include <QPointer>
 #include <QScreen>
+#include <QSignalSpy>
 
 class TestDock : public QObject
 {
@@ -217,6 +220,82 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(preview->isVisible(), 1000);
         rail.hide();
         QVERIFY(!preview->isVisible());
+    }
+
+    void magicLampBoundsCoverStartAndEnd()
+    {
+        const QRect start(100, 100, 240, 160);
+        const QRect end(10, 200, 17, 28);
+        const QRect bounds = MagicLampAnimation::animationBounds(start, end);
+        QVERIFY(bounds.contains(start));
+        QVERIFY(bounds.contains(end));
+
+        // KWin's quadratic displacement stretches the mesh toward the dock edge
+        // beyond the simple start/end union.
+        const QRect area(100, 100, 400, 300);
+        const QRect leftBounds = MagicLampAnimation::animationBounds(
+            area, QRect(10, 300, 17, 28), DockEdge::Left);
+        QVERIFY(leftBounds.left() < area.left());
+        const QRect topBounds = MagicLampAnimation::animationBounds(
+            area, QRect(500, 20, 17, 28), DockEdge::Top);
+        QVERIFY(topBounds.top() < area.top());
+    }
+
+    void magicLampAnimationFinishesAndDeletes()
+    {
+        QPixmap snapshot(120, 80);
+        snapshot.fill(QColor(QStringLiteral("#FFF3C4")));
+        const QRect start(100, 100, 120, 80);
+        const QRect end(20, 200, 17, 28);
+        auto *animation = new MagicLampAnimation(snapshot, start, end, DockEdge::Left);
+        QCOMPARE(animation->startRect(), start);
+        QCOMPARE(animation->endRect(), end);
+        QCOMPARE(animation->edge(), DockEdge::Left);
+        QCOMPARE(animation->geometry(),
+                 MagicLampAnimation::animationBounds(start, end, DockEdge::Left));
+        QPointer<MagicLampAnimation> guard(animation);
+        QSignalSpy finished(animation, &MagicLampAnimation::finished);
+        bool hiddenOnFinished = false;
+        connect(animation, &MagicLampAnimation::finished, this,
+                [&hiddenOnFinished, &guard] {
+                    hiddenOnFinished = guard && !guard->isVisible();
+                });
+
+        animation->start();
+        QVERIFY(guard);
+        QVERIFY(guard->isVisible());
+        QTRY_VERIFY_WITH_TIMEOUT(guard && guard->progress() > 0.0, 1000);
+        QTRY_VERIFY_WITH_TIMEOUT(guard.isNull(), 2000);
+        QCOMPARE(finished.count(), 1);
+        QVERIFY(hiddenOnFinished);
+    }
+
+    void magicLampAnimationDoesNotDoubleBlendTranslucentPixels()
+    {
+        QPixmap snapshot(80, 80);
+        snapshot.fill(QColor(255, 0, 0, 100));
+        MagicLampAnimation animation(snapshot, QRect(100, 100, 80, 80),
+                                     QRect(10, 200, 17, 28), DockEdge::Left);
+        animation.setProgress(0.0);
+        animation.show();
+        QApplication::processEvents();
+        const QImage image = animation.grab().toImage()
+            .convertToFormat(QImage::Format_ARGB32);
+        int maxAlpha = 0;
+        int translucentPixels = 0;
+        for (int y = 0; y < image.height(); ++y) {
+            for (int x = 0; x < image.width(); ++x) {
+                const int alpha = qAlpha(image.pixel(x, y));
+                maxAlpha = std::max(maxAlpha, alpha);
+                if (alpha > 0)
+                    ++translucentPixels;
+            }
+        }
+        QVERIFY(translucentPixels > 1000);
+        QVERIFY2(maxAlpha <= 101,
+                 qPrintable(QStringLiteral("shared triangle edge doubled alpha to %1")
+                                .arg(maxAlpha)));
+        animation.hide();
     }
 
     void railDragRequestsMoveAndClickExpands()

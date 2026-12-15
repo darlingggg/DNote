@@ -2,6 +2,7 @@
 
 #include "ArchiveWindow.h"
 #include "DockRail.h"
+#include "MagicLampAnimation.h"
 #include "Notification.h"
 #include "NoteStore.h"
 #include "NoteWindow.h"
@@ -775,9 +776,31 @@ bool NoteManager::dockNote(const QString &id, DockEdge edge, const QString &scre
         note->dockScreen.clear();
         return false;
     }
+    QPixmap snapshot;
+    if (window && window->isVisible())
+        snapshot = window->grab();
     if (window)
         closeWindow(id);
     rebuildDockRails();
+    if (!snapshot.isNull()) {
+        const Note *docked = findNote(id);
+        const QString resolvedScreen = docked ? screenNameFor(*docked) : screenName;
+        DockRail *targetRail = nullptr;
+        for (DockRail *rail : m_dockRails) {
+            if (rail->edge() == edge && rail->screenName() == resolvedScreen) {
+                targetRail = rail;
+                break;
+            }
+        }
+        if (targetRail) {
+            const QRect target = targetRail->tabGlobalRect(id);
+            if (target.isValid()) {
+                auto *animation = new MagicLampAnimation(snapshot, geometry, target,
+                                                         edge, targetRail);
+                animation->start();
+            }
+        }
+    }
     return true;
 }
 

@@ -152,6 +152,11 @@ public:
     const QList<DockTab> &tabs() const { return m_tabs; }
 
     /**
+     * @brief Returns the global rectangle of one tab, or an invalid rect.
+     */
+    QRect tabGlobalRect(const QString &id) const;
+
+    /**
      * @brief Returns the rail size for an edge and a number of tabs.
      */
     static QSize railSize(DockEdge edge, int count);

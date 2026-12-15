@@ -4,6 +4,7 @@
 #include "DockRail.h"
 #include "IconButton.h"
 #include "IconFactory.h"
+#include "MagicLampAnimation.h"
 #include "NoteManager.h"
 #include "NoteStore.h"
 #include "NoteTopBar.h"
@@ -18,6 +19,7 @@
 #include <QImage>
 #include <QLayout>
 #include <QMouseEvent>
+#include <QPointer>
 #include <QPushButton>
 #include <QScreen>
 #include <QSignalSpy>
@@ -180,6 +182,59 @@ private slots:
         QVERIFY(manager.notes().first().dockEdge == DockEdge::None);
         QVERIFY(visibleWindowFor(id));
         QCOMPARE(visibleDockRails(), 0);
+    }
+
+    void collapseStartsMagicLampAnimation()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        NoteStore store(directory.path());
+        Settings settings(directory.path() + QStringLiteral("/DNote.conf"));
+        NoteManager manager(&store, &settings);
+        manager.load();
+        const QString id = manager.notes().first().id;
+        NoteWindow *window = visibleWindowFor(id);
+        QVERIFY(window);
+        const QRect startGeometry = window->geometry();
+
+        manager.collapseNote(id);
+        QVERIFY(!visibleWindowFor(id));
+        DockRail *rail = visibleDockRail();
+        QVERIFY(rail);
+        QPointer<MagicLampAnimation> animation = rail->findChild<MagicLampAnimation *>();
+        QVERIFY(animation);
+        QVERIFY(animation->isVisible());
+        QCOMPARE(animation->startRect(), startGeometry);
+        QCOMPARE(animation->endRect(), rail->tabGlobalRect(id));
+        QTRY_VERIFY_WITH_TIMEOUT(animation.isNull(), 2000);
+        QVERIFY(visibleDockRail());
+    }
+
+    void failedDockDoesNotStartMagicLampAnimation()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        // A file named "notes" blocks layout creation so every save fails.
+        QFile blocker(directory.path() + QStringLiteral("/notes"));
+        QVERIFY(blocker.open(QIODevice::WriteOnly));
+        blocker.write("blocked");
+        blocker.close();
+
+        NoteStore store(directory.path());
+        Settings settings(directory.path() + QStringLiteral("/DNote.conf"));
+        settings.setFirstRun(false);
+        NoteManager manager(&store, &settings);
+        manager.load();
+        const QString id = manager.notes().first().id;
+        QScreen *screen = QGuiApplication::primaryScreen();
+        QVERIFY(screen);
+        QVERIFY(visibleWindowFor(id));
+
+        QVERIFY(!manager.dockNote(id, DockEdge::Left, screen->name()));
+        QVERIFY(visibleWindowFor(id));
+        QCOMPARE(visibleDockRails(), 0);
+        for (QWidget *widget : QApplication::topLevelWidgets())
+            QVERIFY(!qobject_cast<MagicLampAnimation *>(widget));
     }
 
     void railDragMovesDockedNoteToNewEdge()
