@@ -136,6 +136,54 @@ private slots:
         QCOMPARE(visibleDockRails(), 0);
     }
 
+    void expandingDockedNotePlacesFirstClickCaretAtClick()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        NoteStore store(directory.path());
+        Settings settings(directory.path() + QStringLiteral("/DNote.conf"));
+        settings.setFirstRun(false);
+        Note note;
+        note.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        note.contentHtml = QStringLiteral("<p>hello world</p><p>second line</p>");
+        note.plainText = QStringLiteral("hello world\nsecond line");
+        QVERIFY(store.save(note));
+
+        NoteManager manager(&store, &settings);
+        manager.load();
+        QScreen *screen = QGuiApplication::primaryScreen();
+        QVERIFY(screen);
+        QVERIFY(manager.dockNote(note.id, DockEdge::Left, screen->name()));
+        QCOMPARE(visibleDockRails(), 1);
+
+        manager.expandDockedNote(note.id);
+        NoteWindow *window = visibleWindowFor(note.id);
+        QVERIFY(window);
+        NoteEditor *editor = window->findChild<NoteEditor *>();
+        QVERIFY(editor);
+        QApplication::processEvents();
+        QVERIFY(editor->isReadOnly());
+
+        QTextCursor probe(editor->document()->firstBlock());
+        probe.setPosition(probe.position() + 6);
+        const QRect rect = editor->cursorRect(probe);
+        const QPoint click(rect.center().x() + 2, rect.center().y());
+        const int expected = editor->cursorForPosition(click).position();
+        QVERIFY(expected > 0);
+        QVERIFY(expected < editor->document()->firstBlock().length() - 1);
+
+        QMouseEvent press(QEvent::MouseButtonPress, click, click,
+                          Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(editor->viewport(), &press);
+        QMouseEvent release(QEvent::MouseButtonRelease, click, click,
+                            Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+        QApplication::sendEvent(editor->viewport(), &release);
+        QApplication::processEvents();
+
+        QVERIFY(!editor->isReadOnly());
+        QCOMPARE(editor->textCursor().position(), expected);
+    }
+
     void dockedTabCarriesPreviewTextAndPaper()
     {
         QTemporaryDir directory;

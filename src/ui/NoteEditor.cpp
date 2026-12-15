@@ -3469,7 +3469,17 @@ void NoteEditor::mousePressEvent(QMouseEvent *event)
             }
             if (event->modifiers().testFlag(Qt::ControlModifier) && openAnchorAt(event->pos()))
                 return;
+            const QTextCursor clicked = cursorForPosition(event->pos());
             emit editRequested();
+            if (!isReadOnly()) {
+                // The first click after a view-mode window opens (for example
+                // from the dock rail) both enters edit mode and places the
+                // caret where the user clicked; blank space past a line maps
+                // to that line's end and blank space below content to the end.
+                setTextCursor(clicked);
+                ensureCursorVisible();
+            }
+            event->accept();
             return;
         }
         if (isTodoBlock(block)) {

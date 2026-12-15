@@ -1666,6 +1666,109 @@ private slots:
                 == nullptr);
     }
 
+    void firstViewModeClickPlacesCaretAtClick()
+    {
+        NoteEditor editor;
+        editor.resize(400, 300);
+        editor.setPlainText(QStringLiteral("hello world\nsecond line"));
+        editor.show();
+        QApplication::processEvents();
+        editor.setEditing(false);
+        connect(&editor, &NoteEditor::editRequested, &editor, [&editor] {
+            editor.setEditing(true);
+        });
+
+        QTextCursor probe(editor.document()->firstBlock());
+        probe.setPosition(probe.position() + 6);
+        const QRect rect = editor.cursorRect(probe);
+        const QPoint click(rect.center().x() + 2, rect.center().y());
+        const int expected = editor.cursorForPosition(click).position();
+        QVERIFY(expected > 0);
+        QVERIFY(expected < editor.document()->firstBlock().length() - 1);
+
+        sendMouse(editor, QEvent::MouseButtonPress, click, Qt::LeftButton, Qt::LeftButton);
+        sendMouse(editor, QEvent::MouseButtonRelease, click, Qt::LeftButton, Qt::NoButton);
+        QApplication::processEvents();
+
+        QVERIFY(!editor.isReadOnly());
+        QCOMPARE(editor.textCursor().position(), expected);
+        QVERIFY(!editor.textCursor().hasSelection());
+    }
+
+    void firstViewModeClickOnBlankAreaGoesToLineOrDocumentEnd()
+    {
+        NoteEditor lineEditor;
+        lineEditor.resize(400, 300);
+        lineEditor.setPlainText(QStringLiteral("hello world\nsecond line"));
+        lineEditor.show();
+        QApplication::processEvents();
+        lineEditor.setEditing(false);
+        connect(&lineEditor, &NoteEditor::editRequested, &lineEditor, [&lineEditor] {
+            lineEditor.setEditing(true);
+        });
+
+        const QTextBlock firstBlock = lineEditor.document()->firstBlock();
+        QTextCursor firstLineProbe(firstBlock);
+        firstLineProbe.movePosition(QTextCursor::EndOfBlock);
+        const QRect firstLineRect = lineEditor.cursorRect(firstLineProbe);
+        const QPoint lineEndClick(lineEditor.viewport()->width() - 20,
+                                  firstLineRect.center().y());
+        const int expectedLineEnd = lineEditor.cursorForPosition(lineEndClick).position();
+        QCOMPARE(expectedLineEnd, firstBlock.position() + firstBlock.length() - 1);
+
+        sendMouse(lineEditor, QEvent::MouseButtonPress, lineEndClick,
+                  Qt::LeftButton, Qt::LeftButton);
+        sendMouse(lineEditor, QEvent::MouseButtonRelease, lineEndClick,
+                  Qt::LeftButton, Qt::NoButton);
+        QApplication::processEvents();
+        QVERIFY(!lineEditor.isReadOnly());
+        QCOMPARE(lineEditor.textCursor().position(), expectedLineEnd);
+
+        NoteEditor belowEditor;
+        belowEditor.resize(400, 300);
+        belowEditor.setPlainText(QStringLiteral("hello\nworld"));
+        belowEditor.show();
+        QApplication::processEvents();
+        belowEditor.setEditing(false);
+        connect(&belowEditor, &NoteEditor::editRequested, &belowEditor, [&belowEditor] {
+            belowEditor.setEditing(true);
+        });
+
+        QTextCursor endProbe(belowEditor.document());
+        endProbe.movePosition(QTextCursor::End);
+        const int documentEnd = endProbe.position();
+        const QPoint belowClick(belowEditor.viewport()->width() / 2,
+                                belowEditor.viewport()->height() - 30);
+        QCOMPARE(belowEditor.cursorForPosition(belowClick).position(), documentEnd);
+
+        sendMouse(belowEditor, QEvent::MouseButtonPress, belowClick,
+                  Qt::LeftButton, Qt::LeftButton);
+        sendMouse(belowEditor, QEvent::MouseButtonRelease, belowClick,
+                  Qt::LeftButton, Qt::NoButton);
+        QApplication::processEvents();
+        QVERIFY(!belowEditor.isReadOnly());
+        QCOMPARE(belowEditor.textCursor().position(), documentEnd);
+
+        NoteEditor emptyEditor;
+        emptyEditor.resize(400, 300);
+        emptyEditor.setPlainText(QString());
+        emptyEditor.show();
+        QApplication::processEvents();
+        emptyEditor.setEditing(false);
+        connect(&emptyEditor, &NoteEditor::editRequested, &emptyEditor, [&emptyEditor] {
+            emptyEditor.setEditing(true);
+        });
+        const QPoint emptyClick(emptyEditor.viewport()->width() / 2,
+                                emptyEditor.viewport()->height() / 2);
+        sendMouse(emptyEditor, QEvent::MouseButtonPress, emptyClick,
+                  Qt::LeftButton, Qt::LeftButton);
+        sendMouse(emptyEditor, QEvent::MouseButtonRelease, emptyClick,
+                  Qt::LeftButton, Qt::NoButton);
+        QApplication::processEvents();
+        QVERIFY(!emptyEditor.isReadOnly());
+        QCOMPARE(emptyEditor.textCursor().position(), 0);
+    }
+
     void typedUrlAndEmailBecomeLinks()
     {
         NoteEditor editor;
