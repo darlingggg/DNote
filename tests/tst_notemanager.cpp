@@ -22,6 +22,7 @@
 #include <QScreen>
 #include <QSignalSpy>
 #include <QTemporaryDir>
+#include <QUuid>
 
 class TestNoteManager : public QObject
 {
@@ -129,6 +130,35 @@ private slots:
         QCOMPARE(manager.notes().first().dockEdge, DockEdge::None);
         QVERIFY(manager.notes().first().archived);
         QCOMPARE(visibleDockRails(), 0);
+    }
+
+    void dockedTabCarriesPreviewTextAndPaper()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        NoteStore store(directory.path());
+        Settings settings(directory.path() + QStringLiteral("/DNote.conf"));
+        settings.setFirstRun(false);
+        Note note;
+        note.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        note.color = NoteColor::Pink;
+        note.customColor = QStringLiteral("#202126");
+        note.contentHtml = QStringLiteral("<p>第一行</p><p>第二行内容</p>");
+        note.plainText = QStringLiteral("第一行\n第二行内容");
+        QVERIFY(store.save(note));
+
+        NoteManager manager(&store, &settings);
+        manager.load();
+        QScreen *screen = QGuiApplication::primaryScreen();
+        QVERIFY(screen);
+        QVERIFY(manager.dockNote(note.id, DockEdge::Left, screen->name()));
+        DockRail *rail = visibleDockRail();
+        QVERIFY(rail);
+        QCOMPARE(rail->tabs().size(), 1);
+        const DockTab tab = rail->tabs().first();
+        QCOMPARE(tab.title, QStringLiteral("第一行"));
+        QCOMPARE(tab.preview, QStringLiteral("第一行 第二行内容"));
+        QCOMPARE(tab.paper, Theme::notePalette(NoteColor::Pink, QStringLiteral("#202126")).paper);
     }
 
     void collapseButtonDocksToNearestEdge()

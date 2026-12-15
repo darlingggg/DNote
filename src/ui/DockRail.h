@@ -12,23 +12,115 @@
 class QHideEvent;
 class QMenu;
 class QMouseEvent;
+class QPaintEvent;
+class QPropertyAnimation;
 class QShowEvent;
+class QTimer;
 
 /**
  * @brief One tab on a dock rail.
  */
 struct DockTab {
     QString id;      ///< Note identifier.
-    QString title;   ///< Tooltip title.
+    QString title;   ///< Short title used as fallback preview text.
+    QString preview; ///< Full plain-text preview shown in the hover card.
     QColor paper;    ///< Tab background.
     QColor ink;      ///< Accent color.
 };
 
 /**
+ * @brief Win-style hover preview card for a docked note.
+ *
+ * A transparent, non-activating tool window that draws a paper-tinted card
+ * with a note color strip and a two-line preview snippet.
+ */
+class DockPreview : public QWidget
+{
+    Q_OBJECT
+    Q_PROPERTY(qreal progress READ progress WRITE setProgress)
+public:
+    /**
+     * @brief Creates a hidden preview card.
+     */
+    explicit DockPreview(QWidget *parent = nullptr);
+
+    /**
+     * @brief Returns the reveal progress in [0, 1].
+     */
+    qreal progress() const { return m_progress; }
+
+    /**
+     * @brief Updates the reveal progress (0 hidden, 1 fully shown).
+     */
+    void setProgress(qreal progress);
+
+    /**
+     * @brief Sets the text, paper color and rail edge of the preview.
+     */
+    void setContent(const QString &preview, const QColor &paper, DockEdge edge);
+
+    /**
+     * @brief Returns the display text, falling back to 空白便签.
+     */
+    QString previewText() const;
+
+    /**
+     * @brief Returns the note paper color.
+     */
+    QColor paper() const { return m_paper; }
+
+    /**
+     * @brief Returns the edge the preview opens from.
+     */
+    DockEdge edge() const { return m_edge; }
+
+    /**
+     * @brief Shows the card and animates its reveal.
+     */
+    void animateIn();
+
+    /**
+     * @brief Animates the card out and hides it when finished.
+     */
+    void animateOut();
+
+    /**
+     * @brief Stops animations and hides the card immediately.
+     */
+    void hideImmediately();
+
+protected:
+    /**
+     * @brief Paints the card, color strip and clamped preview text.
+     */
+    void paintEvent(QPaintEvent *event) override;
+
+    /**
+     * @brief Applies X11 always-on-top and skip-taskbar state.
+     */
+    void showEvent(QShowEvent *event) override;
+
+private:
+    /**
+     * @brief Recomputes wrapped and ellipsized preview lines.
+     */
+    void rebuildLines();
+
+    QString m_text;
+    QColor m_paper;
+    DockEdge m_edge = DockEdge::None;
+    QStringList m_lines;
+    QFont m_font;
+    qreal m_progress = 0.0;
+    QPropertyAnimation *m_animation = nullptr;
+    bool m_hideOnFinish = false;
+};
+
+/**
  * @brief Narrow always-on-top strip that holds docked notes for one screen edge.
  *
- * The rail renders colored tabs; hovering a tab shows its title and clicking it
- * asks the manager to expand the note back into a window.
+ * The rail renders colored tabs; hovering a tab shows the Win-style preview
+ * card and clicking it asks the manager to expand the note back into a window.
  */
 class DockRail : public QWidget
 {
@@ -55,6 +147,11 @@ public:
     QString screenName() const { return m_screenName; }
 
     /**
+     * @brief Returns the current tabs.
+     */
+    const QList<DockTab> &tabs() const { return m_tabs; }
+
+    /**
      * @brief Returns the rail size for an edge and a number of tabs.
      */
     static QSize railSize(DockEdge edge, int count);
@@ -63,6 +160,16 @@ public:
      * @brief Returns the rail geometry centered on one screen edge.
      */
     static QRect railGeometry(const QRect &available, DockEdge edge, int count);
+
+    /**
+     * @brief Returns the Win-style preview card geometry for a hovered tab.
+     * @param railRect Rail geometry in global coordinates.
+     * @param tabRect Hovered tab geometry in global coordinates.
+     * @param edge Screen edge the rail is docked to.
+     * @param available Screen work area in global coordinates.
+     */
+    static QRect previewGeometry(const QRect &railRect, const QRect &tabRect,
+                                 DockEdge edge, const QRect &available);
 
     /**
      * @brief Returns the edge a global point is close to, or None.
@@ -136,11 +243,6 @@ protected:
     void hideEvent(QHideEvent *event) override;
 
     /**
-     * @brief Shows a preview tooltip for the hovered tab.
-     */
-    bool event(QEvent *event) override;
-
-    /**
      * @brief Applies X11 always-on-top and skip-taskbar state.
      */
     void showEvent(QShowEvent *event) override;
@@ -166,6 +268,26 @@ private:
      */
     void cancelDrag();
 
+    /**
+     * @brief Schedules the preview card after the hover delay.
+     */
+    void schedulePreview(int index);
+
+    /**
+     * @brief Shows or updates the preview card for the hovered tab.
+     */
+    void showPreviewForHover();
+
+    /**
+     * @brief Hides the preview card, either immediately or with a fade.
+     */
+    void hidePreview(bool immediate);
+
+    /**
+     * @brief Creates the preview card on first use.
+     */
+    DockPreview *ensurePreview();
+
     DockEdge m_edge = DockEdge::None;
     QString m_screenName;
     QList<DockTab> m_tabs;
@@ -175,4 +297,6 @@ private:
     int m_pressedTab = -1;
     QPoint m_pressGlobal;
     QPoint m_dragOffset;
+    QTimer *m_previewTimer = nullptr;
+    DockPreview *m_preview = nullptr;
 };

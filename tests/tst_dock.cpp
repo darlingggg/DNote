@@ -3,7 +3,10 @@
 #include "DockRail.h"
 
 #include <QApplication>
+#include <QImage>
 #include <QMouseEvent>
+#include <QPixmap>
+#include <QScreen>
 
 class TestDock : public QObject
 {
@@ -76,6 +79,144 @@ private slots:
         QCOMPARE(rail.size(), QSize(23, 98));
         QCOMPARE(rail.edge(), DockEdge::Left);
         QCOMPARE(rail.screenName(), QStringLiteral("TEST-1"));
+    }
+
+    void previewGeometryFollowsEdgeAndClamps()
+    {
+        const QRect available(100, 50, 1000, 800);
+        const QRect leftRail(100, 300, 23, 100);
+        const QRect leftTab(103, 304, 17, 28);
+        QCOMPARE(DockRail::previewGeometry(leftRail, leftTab, DockEdge::Left, available),
+                 QRect(131, 288, 208, 58));
+
+        const QRect rightRail(1077, 300, 23, 100);
+        const QRect rightTab(1080, 304, 17, 28);
+        QCOMPARE(DockRail::previewGeometry(rightRail, rightTab, DockEdge::Right, available),
+                 QRect(861, 288, 208, 58));
+
+        const QRect topRail(400, 50, 100, 23);
+        const QRect topTab(404, 53, 28, 17);
+        QCOMPARE(DockRail::previewGeometry(topRail, topTab, DockEdge::Top, available),
+                 QRect(313, 81, 208, 58));
+
+        // The card must stay inside the work area even next to a screen corner.
+        QCOMPARE(DockRail::previewGeometry(QRect(1060, 300, 23, 36), leftTab,
+                                           DockEdge::Left, available),
+                 QRect(892, 288, 208, 58));
+        QCOMPARE(DockRail::previewGeometry(QRect(100, 300, 23, 36), leftTab,
+                                           DockEdge::Right, available),
+                 QRect(100, 288, 208, 58));
+        QCOMPARE(DockRail::previewGeometry(QRect(400, 830, 100, 23), topTab,
+                                           DockEdge::Top, available),
+                 QRect(313, 792, 208, 58));
+    }
+
+    void previewContentNormalizesTextAndFallsBack()
+    {
+        DockPreview preview;
+        const QColor paper(QStringLiteral("#FFF3C4"));
+        preview.setContent(QStringLiteral("第一行\n\t第二行"), paper, DockEdge::Top);
+        QCOMPARE(preview.previewText(), QStringLiteral("第一行 第二行"));
+        QCOMPARE(preview.paper(), paper);
+        QCOMPARE(preview.edge(), DockEdge::Top);
+
+        preview.setContent(QStringLiteral("   "), paper, DockEdge::Left);
+        QCOMPARE(preview.previewText(), QStringLiteral("空白便签"));
+        QCOMPARE(preview.edge(), DockEdge::Left);
+
+        // Long previews are truncated without leaving a lone surrogate.
+        QString longText(399, QLatin1Char('a'));
+        longText.append(QStringLiteral("😀尾巴"));
+        preview.setContent(longText, paper, DockEdge::Left);
+        QVERIFY(preview.previewText().size() <= 401);
+        QVERIFY(preview.previewText().endsWith(QStringLiteral("…")));
+        QVERIFY(!preview.previewText().at(preview.previewText().size() - 2).isHighSurrogate());
+    }
+
+    void previewPaintsTintedCardAndColorStrip()
+    {
+        DockPreview preview;
+        const QColor paper(QStringLiteral("#FFF3C4"));
+        preview.setContent(QStringLiteral("预览文字"), paper, DockEdge::Left);
+        preview.setProgress(1.0);
+        preview.show();
+        QApplication::processEvents();
+        const QPixmap shot = preview.grab();
+        QVERIFY(!shot.isNull());
+        const QImage image = shot.toImage().convertToFormat(QImage::Format_ARGB32);
+        int opaque = 0;
+        for (int y = 0; y < image.height(); ++y) {
+            for (int x = 0; x < image.width(); ++x) {
+                if (image.pixelColor(x, y).alpha() > 200)
+                    ++opaque;
+            }
+        }
+        QVERIFY(opaque > 1000);
+        QCOMPARE(image.pixelColor(16, 28), paper);
+        preview.hide();
+    }
+
+    void hoverShowsPreviewCardAndLeaveOrDragHidesIt()
+    {
+        DockRail rail(DockEdge::Left, QStringLiteral("TEST-1"));
+        DockTab tab;
+        tab.id = QStringLiteral("note-1");
+        tab.title = QStringLiteral("标题");
+        tab.preview = QStringLiteral("第一行\n第二行");
+        tab.paper = QColor(QStringLiteral("#D8F6E5"));
+        tab.ink = QColor(QStringLiteral("#2B2B2B"));
+        rail.setTabs({tab});
+        rail.move(100, 100);
+        rail.show();
+        QApplication::processEvents();
+
+        QVERIFY(!rail.findChild<DockPreview *>());
+        const QPoint local(10, 18);
+        const QPoint global = rail.mapToGlobal(local);
+        QMouseEvent move(QEvent::MouseMove, local, global,
+                         Qt::NoButton, Qt::NoButton, Qt::NoModifier);
+        QApplication::sendEvent(&rail, &move);
+        QVERIFY(!rail.findChild<DockPreview *>());
+
+        DockPreview *preview = nullptr;
+        QTRY_VERIFY_WITH_TIMEOUT((preview = rail.findChild<DockPreview *>()) != nullptr, 1000);
+        QTRY_VERIFY_WITH_TIMEOUT(preview->isVisible(), 1000);
+        QTRY_VERIFY_WITH_TIMEOUT(preview->progress() >= 0.999, 1000);
+        QCOMPARE(preview->previewText(), QStringLiteral("第一行 第二行"));
+        QCOMPARE(preview->paper(), tab.paper);
+        QCOMPARE(preview->edge(), DockEdge::Left);
+
+        QScreen *screen = QGuiApplication::primaryScreen();
+        QVERIFY(screen);
+        const QPoint railOrigin = rail.mapToGlobal(QPoint(0, 0));
+        const QRect railRect(railOrigin, rail.size());
+        const QRect localTab(3, 4, 17, 28);
+        const QRect globalTab(railOrigin + localTab.topLeft(), localTab.size());
+        QCOMPARE(preview->geometry(),
+                 DockRail::previewGeometry(railRect, globalTab, DockEdge::Left,
+                                           screen->availableGeometry()));
+
+        QEvent leave(QEvent::Leave);
+        QApplication::sendEvent(&rail, &leave);
+        QTRY_VERIFY_WITH_TIMEOUT(!preview->isVisible(), 1000);
+
+        // Hovering again and starting a drag cancels the preview immediately.
+        QApplication::sendEvent(&rail, &move);
+        QTRY_VERIFY_WITH_TIMEOUT(preview->isVisible(), 1000);
+        QMouseEvent press(QEvent::MouseButtonPress, local, global,
+                          Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(&rail, &press);
+        QVERIFY(!preview->isVisible());
+        QMouseEvent release(QEvent::MouseButtonRelease, local, global,
+                            Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+        QApplication::sendEvent(&rail, &release);
+        QApplication::sendEvent(&rail, &leave);
+
+        // Hiding the rail must also hide its preview card immediately.
+        QApplication::sendEvent(&rail, &move);
+        QTRY_VERIFY_WITH_TIMEOUT(preview->isVisible(), 1000);
+        rail.hide();
+        QVERIFY(!preview->isVisible());
     }
 
     void railDragRequestsMoveAndClickExpands()

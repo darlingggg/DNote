@@ -2,16 +2,20 @@
 
 #include "platform/X11Window.h"
 
+#include <QEasingCurve>
+#include <QFontMetricsF>
 #include <QGuiApplication>
-#include <QHelpEvent>
 #include <QHideEvent>
 #include <QMenu>
 #include <QMouseEvent>
 #include <QPainter>
-#include <QPainterPath>
+#include <QPropertyAnimation>
 #include <QScreen>
 #include <QShowEvent>
-#include <QToolTip>
+#include <QTextLayout>
+#include <QTextLine>
+#include <QTextOption>
+#include <QTimer>
 
 #include <algorithm>
 
@@ -22,7 +26,238 @@ constexpr int TabStep = 31;
 constexpr int TabInset = 3;
 constexpr int TabRound = 6;
 
+// Win branch dock preview geometry and styling.
+constexpr int PreviewWidth = 208;
+constexpr int PreviewHeight = 58;
+constexpr int PreviewGap = 8;
+constexpr int PreviewRadius = 10;
+constexpr int PreviewHoverDelay = 210;
+constexpr int PreviewRevealDuration = 155;
+constexpr int PreviewHideDuration = 180;
+constexpr int PreviewMaxTextLength = 400;
+
+constexpr qreal CardLeft = 4;
+constexpr qreal CardTop = 3;
+constexpr qreal CardWidth = 200;
+constexpr qreal CardHeight = 50;
+constexpr qreal TextLeft = CardLeft + 23;
+constexpr qreal TextWidth = CardWidth - 33;
+constexpr qreal TextLineHeight = 16.8;
+
+QColor mixColor(const QColor &from, const QColor &to, qreal factor)
+{
+    const qreal clamped = std::clamp(factor, 0.0, 1.0);
+    return QColor::fromRgbF(from.redF() + (to.redF() - from.redF()) * clamped,
+                            from.greenF() + (to.greenF() - from.greenF()) * clamped,
+                            from.blueF() + (to.blueF() - from.blueF()) * clamped,
+                            from.alphaF() + (to.alphaF() - from.alphaF()) * clamped);
+}
+
 } // namespace
+
+DockPreview::DockPreview(QWidget *parent)
+    : QWidget(parent)
+{
+    setWindowFlags(Qt::Tool | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint
+                   | Qt::NoDropShadowWindowHint | Qt::WindowTransparentForInput
+                   | Qt::WindowDoesNotAcceptFocus);
+    setAttribute(Qt::WA_TranslucentBackground);
+    setAttribute(Qt::WA_ShowWithoutActivating);
+    setAttribute(Qt::WA_TransparentForMouseEvents);
+    setFocusPolicy(Qt::NoFocus);
+    setFixedSize(PreviewWidth, PreviewHeight);
+    setObjectName(QStringLiteral("dockPreview"));
+
+    m_font = Theme::uiFont();
+    m_font.setPixelSize(12);
+
+    m_animation = new QPropertyAnimation(this, "progress", this);
+    m_animation->setEasingCurve(QEasingCurve::OutCubic);
+    connect(m_animation, &QPropertyAnimation::finished, this, [this] {
+        if (m_hideOnFinish)
+            hide();
+    });
+}
+
+void DockPreview::setProgress(qreal progress)
+{
+    const qreal clamped = std::clamp(progress, 0.0, 1.0);
+    if (qFuzzyCompare(m_progress + 1.0, clamped + 1.0))
+        return;
+    m_progress = clamped;
+    update();
+}
+
+void DockPreview::setContent(const QString &preview, const QColor &paper, DockEdge edge)
+{
+    QString normalized = preview.simplified();
+    if (normalized.size() > PreviewMaxTextLength) {
+        int cut = PreviewMaxTextLength;
+        // Do not split a UTF-16 surrogate pair at the truncation point.
+        if (cut > 0 && normalized.at(cut - 1).isHighSurrogate())
+            --cut;
+        normalized = normalized.left(cut) + QStringLiteral("…");
+    }
+    m_text = normalized;
+    m_paper = paper.isValid() ? paper : Theme::notePalette(NoteColor::Yellow).paper;
+    m_edge = edge;
+    rebuildLines();
+    update();
+}
+
+QString DockPreview::previewText() const
+{
+    return m_text.isEmpty() ? QStringLiteral("空白便签") : m_text;
+}
+
+void DockPreview::animateIn()
+{
+    if (!isVisible()) {
+        setProgress(0.0);
+        show();
+    }
+    if (m_progress >= 1.0) {
+        update();
+        return;
+    }
+    m_animation->stop();
+    m_hideOnFinish = false;
+    m_animation->setDuration(PreviewRevealDuration);
+    m_animation->setStartValue(m_progress);
+    m_animation->setEndValue(1.0);
+    m_animation->start();
+}
+
+void DockPreview::animateOut()
+{
+    if (!isVisible())
+        return;
+    m_animation->stop();
+    m_hideOnFinish = true;
+    m_animation->setDuration(PreviewHideDuration);
+    m_animation->setStartValue(m_progress);
+    m_animation->setEndValue(0.0);
+    m_animation->start();
+}
+
+void DockPreview::hideImmediately()
+{
+    m_animation->stop();
+    m_hideOnFinish = false;
+    m_progress = 0.0;
+    hide();
+    update();
+}
+
+void DockPreview::rebuildLines()
+{
+    m_lines.clear();
+    const QString text = previewText();
+    const QFontMetricsF metrics(m_font);
+    QString remaining = text;
+    for (int lineIndex = 0; lineIndex < 2 && !remaining.isEmpty(); ++lineIndex) {
+        if (lineIndex == 1) {
+            const QString elided = metrics.elidedText(remaining, Qt::ElideRight, TextWidth);
+            if (!elided.isEmpty())
+                m_lines.append(elided);
+            break;
+        }
+        QTextLayout layout(remaining, m_font);
+        QTextOption option;
+        option.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
+        layout.setTextOption(option);
+        layout.beginLayout();
+        QTextLine line = layout.createLine();
+        if (!line.isValid()) {
+            layout.endLayout();
+            break;
+        }
+        line.setLineWidth(TextWidth);
+        layout.endLayout();
+        const int length = line.textLength();
+        if (length <= 0 || length >= remaining.size()) {
+            m_lines.append(remaining);
+            remaining.clear();
+            break;
+        }
+        const QString segment = remaining.left(length).trimmed();
+        if (!segment.isEmpty())
+            m_lines.append(segment);
+        remaining = remaining.mid(length);
+        while (!remaining.isEmpty() && remaining.at(0).isSpace())
+            remaining.remove(0, 1);
+    }
+}
+
+void DockPreview::paintEvent(QPaintEvent *)
+{
+    QPainter painter(this);
+    painter.setRenderHint(QPainter::Antialiasing, true);
+    const qreal progress = std::clamp(m_progress, 0.0, 1.0);
+    painter.setOpacity(progress);
+
+    const QRectF card(CardLeft, CardTop, CardWidth, CardHeight);
+    const QRectF clipBase = card.adjusted(-5, -5, 5, 5).intersected(QRectF(rect()));
+    QRectF reveal = clipBase;
+    switch (m_edge) {
+    case DockEdge::Left:
+        reveal.setWidth(clipBase.width() * (0.45 + 0.55 * progress));
+        break;
+    case DockEdge::Right: {
+        const qreal width = clipBase.width() * (0.45 + 0.55 * progress);
+        reveal.setLeft(clipBase.right() - width);
+        break;
+    }
+    case DockEdge::Top: {
+        const qreal width = clipBase.width() * (0.44 + 0.56 * progress);
+        reveal.setLeft(clipBase.center().x() - width / 2.0);
+        reveal.setWidth(width);
+        break;
+    }
+    case DockEdge::None:
+    default:
+        break;
+    }
+    painter.setClipRect(reveal);
+
+    painter.setPen(Qt::NoPen);
+    for (int i = 4; i >= 1; --i) {
+        painter.setBrush(QColor(23, 27, 41, 12));
+        const qreal grow = i * 0.5;
+        painter.drawRoundedRect(card.adjusted(-grow, -grow + 2.0, grow, grow + 2.0),
+                                PreviewRadius + grow, PreviewRadius + grow);
+    }
+
+    const QColor background = mixColor(m_paper, QColor(251, 251, 253), 0.64);
+    painter.setPen(QPen(QColor(0x29, 0x2d, 0x36, 0x29), 1));
+    painter.setBrush(background);
+    painter.drawRoundedRect(card, PreviewRadius, PreviewRadius);
+
+    const QRectF strip(card.left() + 10.0, card.center().y() - 10.5, 4.0, 21.0);
+    painter.setBrush(m_paper);
+    painter.setPen(QPen(QColor(0, 0, 0, 0x15), 1));
+    painter.drawRoundedRect(strip.adjusted(0.5, 0.5, -0.5, -0.5), 3, 3);
+
+    painter.setFont(m_font);
+    painter.setPen(QColor(0x29, 0x2d, 0x36));
+    const QFontMetricsF metrics(m_font);
+    qreal y = card.top() + 7.0
+        + (card.height() - 14.0 - m_lines.size() * TextLineHeight) / 2.0;
+    for (const QString &line : m_lines) {
+        const qreal baseline = y + (TextLineHeight - metrics.height()) / 2.0 + metrics.ascent();
+        painter.drawText(QPointF(TextLeft, baseline), line);
+        y += TextLineHeight;
+    }
+}
+
+void DockPreview::showEvent(QShowEvent *event)
+{
+    QWidget::showEvent(event);
+    X11Window::setWindowTypeNormal(winId());
+    X11Window::setSkipTaskbar(winId(), true);
+    X11Window::setAllDesktops(winId(), true);
+    X11Window::setAbove(winId(), true);
+}
 
 DockRail::DockRail(DockEdge edge, const QString &screenName, QWidget *parent)
     : QWidget(parent)
@@ -35,11 +270,16 @@ DockRail::DockRail(DockEdge edge, const QString &screenName, QWidget *parent)
     setAttribute(Qt::WA_ShowWithoutActivating);
     setMouseTracking(true);
     setWindowTitle(QStringLiteral("DNote 收纳"));
-    setToolTip(QString());
+
+    m_previewTimer = new QTimer(this);
+    m_previewTimer->setSingleShot(true);
+    m_previewTimer->setInterval(PreviewHoverDelay);
+    connect(m_previewTimer, &QTimer::timeout, this, &DockRail::showPreviewForHover);
 }
 
 void DockRail::setTabs(const QList<DockTab> &tabs)
 {
+    hidePreview(true);
     m_tabs = tabs;
     m_hoverIndex = -1;
     const QSize size = railSize(m_edge, m_tabs.size());
@@ -77,6 +317,37 @@ QRect DockRail::railGeometry(const QRect &available, DockEdge edge, int count)
     default:
         break;
     }
+    return QRect(QPoint(x, y), size);
+}
+
+QRect DockRail::previewGeometry(const QRect &railRect, const QRect &tabRect,
+                                DockEdge edge, const QRect &available)
+{
+    const QSize size(PreviewWidth, PreviewHeight);
+    const QPoint center = tabRect.center();
+    int x = railRect.left();
+    int y = railRect.top();
+    switch (edge) {
+    case DockEdge::Left:
+        x = railRect.x() + railRect.width() + PreviewGap;
+        y = center.y() - size.height() / 2;
+        break;
+    case DockEdge::Right:
+        x = railRect.x() - size.width() - PreviewGap;
+        y = center.y() - size.height() / 2;
+        break;
+    case DockEdge::Top:
+        x = center.x() - size.width() / 2;
+        y = railRect.y() + railRect.height() + PreviewGap;
+        break;
+    case DockEdge::None:
+    default:
+        break;
+    }
+    const int maxX = std::max(available.x(), available.x() + available.width() - size.width());
+    const int maxY = std::max(available.y(), available.y() + available.height() - size.height());
+    x = std::clamp(x, available.x(), maxX);
+    y = std::clamp(y, available.y(), maxY);
     return QRect(QPoint(x, y), size);
 }
 
@@ -154,13 +425,13 @@ void DockRail::mousePressEvent(QMouseEvent *event)
     const int index = tabAt(event->pos());
     if (event->button() == Qt::LeftButton) {
         cancelDrag();
+        hidePreview(true);
         m_dragging = true;
         m_moved = false;
         m_pressedTab = index;
         m_pressGlobal = event->globalPosition().toPoint();
         m_dragOffset = m_pressGlobal - frameGeometry().topLeft();
         grabMouse();
-        QToolTip::hideText();
         update();
         event->accept();
         return;
@@ -169,6 +440,7 @@ void DockRail::mousePressEvent(QMouseEvent *event)
         // A right click during a left drag consumes the left release; reset the
         // drag before entering the nested menu event loop.
         cancelDrag();
+        hidePreview(true);
         if (index >= 0) {
             QMenu menu(this);
             const QString id = m_tabs.at(index).id;
@@ -202,7 +474,7 @@ void DockRail::mouseMoveEvent(QMouseEvent *event)
                 return;
             m_moved = true;
             m_hoverIndex = -1;
-            QToolTip::hideText();
+            hidePreview(true);
             update();
         }
         move(global - m_dragOffset);
@@ -213,6 +485,9 @@ void DockRail::mouseMoveEvent(QMouseEvent *event)
     if (index != m_hoverIndex) {
         m_hoverIndex = index;
         update();
+        hidePreview(false);
+        if (index >= 0)
+            schedulePreview(index);
     }
     QWidget::mouseMoveEvent(event);
 }
@@ -226,6 +501,7 @@ void DockRail::mouseReleaseEvent(QMouseEvent *event)
         const int pressedTab = m_pressedTab;
         m_moved = false;
         m_pressedTab = -1;
+        hidePreview(true);
         if (moved) {
             QScreen *screen = QGuiApplication::screenAt(event->globalPosition().toPoint());
             if (!screen)
@@ -248,7 +524,7 @@ void DockRail::mouseReleaseEvent(QMouseEvent *event)
 void DockRail::hideEvent(QHideEvent *event)
 {
     cancelDrag();
-    QToolTip::hideText();
+    hidePreview(true);
     QWidget::hideEvent(event);
 }
 
@@ -262,25 +538,61 @@ void DockRail::cancelDrag()
     releaseMouse();
 }
 
-bool DockRail::event(QEvent *event)
+void DockRail::schedulePreview(int index)
 {
-    if (event->type() == QEvent::ToolTip) {
-        auto *help = static_cast<QHelpEvent *>(event);
-        const int index = tabAt(help->pos());
-        if (index >= 0) {
-            const DockTab &tab = m_tabs.at(index);
-            const QString text = tab.title.isEmpty()
-                ? QStringLiteral("空白便签")
-                : tab.title.toHtmlEscaped();
-            QToolTip::showText(help->globalPos(),
-                               QStringLiteral("<b>%1</b><br>点击展开").arg(text),
-                               this, tabRect(index));
-        } else {
-            QToolTip::hideText();
+    if (m_dragging || index < 0 || index >= m_tabs.size())
+        return;
+    m_previewTimer->start();
+}
+
+DockPreview *DockRail::ensurePreview()
+{
+    if (!m_preview)
+        m_preview = new DockPreview(this);
+    return m_preview;
+}
+
+void DockRail::showPreviewForHover()
+{
+    if (m_dragging || m_hoverIndex < 0 || m_hoverIndex >= m_tabs.size())
+        return;
+    const DockTab &tab = m_tabs.at(m_hoverIndex);
+    DockPreview *preview = ensurePreview();
+    const QPoint origin = mapToGlobal(QPoint(0, 0));
+    const QRect railRect(origin, size());
+    const QRect localTab = tabRect(m_hoverIndex);
+    const QRect globalTab(origin + localTab.topLeft(), localTab.size());
+
+    QScreen *screen = nullptr;
+    for (QScreen *candidate : QGuiApplication::screens()) {
+        if (candidate->name() == m_screenName) {
+            screen = candidate;
+            break;
         }
-        return true;
     }
-    return QWidget::event(event);
+    if (!screen)
+        screen = QGuiApplication::screenAt(globalTab.center());
+    if (!screen)
+        screen = QGuiApplication::primaryScreen();
+    const QRect available = screen ? screen->availableGeometry() : railRect;
+
+    const QString text = tab.preview.isEmpty() ? tab.title : tab.preview;
+    preview->setContent(text, tab.paper, m_edge);
+    preview->setGeometry(previewGeometry(railRect, globalTab, m_edge, available));
+    preview->animateIn();
+    preview->raise();
+}
+
+void DockRail::hidePreview(bool immediate)
+{
+    if (m_previewTimer)
+        m_previewTimer->stop();
+    if (!m_preview)
+        return;
+    if (immediate)
+        m_preview->hideImmediately();
+    else
+        m_preview->animateOut();
 }
 
 void DockRail::showEvent(QShowEvent *event)
@@ -296,5 +608,6 @@ void DockRail::leaveEvent(QEvent *event)
 {
     m_hoverIndex = -1;
     update();
+    hidePreview(false);
     QWidget::leaveEvent(event);
 }

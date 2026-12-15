@@ -707,6 +707,10 @@ void NoteManager::rebuildDockRails()
         DockTab tab;
         tab.id = note.id;
         tab.title = note.displayTitle();
+        QString preview = note.plainText.simplified();
+        if (preview.size() > 500)
+            preview = preview.left(500);
+        tab.preview = preview;
         const Theme::NotePalette palette = Theme::notePalette(note.color, note.customColor);
         tab.paper = palette.paper;
         tab.ink = palette.ink;
