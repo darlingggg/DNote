@@ -4,7 +4,6 @@
 #include "DockRail.h"
 #include "IconButton.h"
 #include "IconFactory.h"
-#include "MagicLampAnimation.h"
 #include "NoteEditor.h"
 #include "NoteManager.h"
 #include "NoteStore.h"
@@ -20,7 +19,6 @@
 #include <QImage>
 #include <QLayout>
 #include <QMouseEvent>
-#include <QPointer>
 #include <QPushButton>
 #include <QScreen>
 #include <QSignalSpy>
@@ -188,33 +186,7 @@ private slots:
         QCOMPARE(visibleDockRails(), 0);
     }
 
-    void collapseStartsMagicLampAnimation()
-    {
-        QTemporaryDir directory;
-        QVERIFY(directory.isValid());
-        NoteStore store(directory.path());
-        Settings settings(directory.path() + QStringLiteral("/DNote.conf"));
-        NoteManager manager(&store, &settings);
-        manager.load();
-        const QString id = manager.notes().first().id;
-        NoteWindow *window = visibleWindowFor(id);
-        QVERIFY(window);
-        const QRect startGeometry = window->geometry();
-
-        manager.collapseNote(id);
-        QVERIFY(!visibleWindowFor(id));
-        DockRail *rail = visibleDockRail();
-        QVERIFY(rail);
-        QPointer<MagicLampAnimation> animation = rail->findChild<MagicLampAnimation *>();
-        QVERIFY(animation);
-        QVERIFY(animation->isVisible());
-        QCOMPARE(animation->startRect(), startGeometry);
-        QCOMPARE(animation->endRect(), rail->tabGlobalRect(id));
-        QTRY_VERIFY_WITH_TIMEOUT(animation.isNull(), 2000);
-        QVERIFY(visibleDockRail());
-    }
-
-    void failedDockDoesNotStartMagicLampAnimation()
+    void failedDockKeepsWindowOpen()
     {
         QTemporaryDir directory;
         QVERIFY(directory.isValid());
@@ -237,8 +209,6 @@ private slots:
         QVERIFY(!manager.dockNote(id, DockEdge::Left, screen->name()));
         QVERIFY(visibleWindowFor(id));
         QCOMPARE(visibleDockRails(), 0);
-        for (QWidget *widget : QApplication::topLevelWidgets())
-            QVERIFY(!qobject_cast<MagicLampAnimation *>(widget));
     }
 
     void railDragMovesDockedNoteToNewEdge()

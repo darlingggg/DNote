@@ -390,17 +390,6 @@ QRect DockRail::tabRect(int index) const
     return QRect(TabInset, 4 + index * TabStep, RailThickness - TabInset * 2, 28);
 }
 
-QRect DockRail::tabGlobalRect(const QString &id) const
-{
-    for (int i = 0; i < m_tabs.size(); ++i) {
-        if (m_tabs.at(i).id != id)
-            continue;
-        const QRect local = tabRect(i);
-        return QRect(mapToGlobal(local.topLeft()), local.size());
-    }
-    return QRect();
-}
-
 int DockRail::tabAt(const QPoint &position) const
 {
     for (int i = 0; i < m_tabs.size(); ++i) {
