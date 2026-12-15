@@ -526,8 +526,8 @@ NoteEditor::NoteEditor(QWidget *parent)
     pal.setColor(QPalette::Base, Qt::transparent);
     pal.setColor(QPalette::Text, m_palette.ink);
     pal.setColor(QPalette::PlaceholderText, m_palette.muted);
-    pal.setColor(QPalette::Highlight, QColor(0, 0, 0, 35));
-    pal.setColor(QPalette::HighlightedText, m_palette.ink);
+    pal.setColor(QPalette::Highlight, m_palette.selection);
+    pal.setColor(QPalette::HighlightedText, m_palette.selectionText);
     setPalette(pal);
     viewport()->setAutoFillBackground(false);
 
@@ -549,10 +549,8 @@ void NoteEditor::setNoteColor(NoteColor color, const QString &customColor)
     QPalette pal = palette();
     pal.setColor(QPalette::Text, m_palette.ink);
     pal.setColor(QPalette::PlaceholderText, m_palette.muted);
-    pal.setColor(QPalette::Highlight,
-                 Theme::isDarkPaper(m_palette.paper) ? m_palette.paper.lighter(130)
-                                                     : m_palette.paper.darker(112));
-    pal.setColor(QPalette::HighlightedText, m_palette.ink);
+    pal.setColor(QPalette::Highlight, m_palette.selection);
+    pal.setColor(QPalette::HighlightedText, m_palette.selectionText);
     setPalette(pal);
     if (oldPalette.ink != m_palette.ink || oldPalette.secondary != m_palette.secondary
         || oldPalette.muted != m_palette.muted || oldPalette.link != m_palette.link)

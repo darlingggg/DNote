@@ -41,6 +41,46 @@ QColor mixColor(const QColor &from, const QColor &to, qreal factor)
                             from.alphaF() + (to.alphaF() - from.alphaF()) * clamped);
 }
 
+qreal relativeLuminance(const QColor &color)
+{
+    auto linear = [](qreal channel) {
+        return channel <= 0.04045 ? channel / 12.92
+                                  : std::pow((channel + 0.055) / 1.055, 2.4);
+    };
+    return 0.2126 * linear(color.redF()) + 0.7152 * linear(color.greenF())
+        + 0.0722 * linear(color.blueF());
+}
+
+qreal contrastRatio(const QColor &left, const QColor &right)
+{
+    const qreal leftLuminance = relativeLuminance(left);
+    const qreal rightLuminance = relativeLuminance(right);
+    return (std::max(leftLuminance, rightLuminance) + 0.05)
+        / (std::min(leftLuminance, rightLuminance) + 0.05);
+}
+
+// Blends the paper toward whichever extreme (black or white) gives the larger
+// achievable contrast, stopping at the softest mix that still reaches the
+// target selection contrast. This keeps arbitrary custom colors legible.
+QColor selectionColorForPaper(const QColor &paper)
+{
+    constexpr qreal TargetContrast = 1.55;
+    const qreal paperLuminance = relativeLuminance(paper);
+    const qreal darkenMax = (paperLuminance + 0.05) / 0.05;
+    const qreal lightenMax = 1.05 / (paperLuminance + 0.05);
+    const QColor toward = darkenMax >= lightenMax ? QColor(Qt::black) : QColor(Qt::white);
+    qreal low = 0.0;
+    qreal high = 1.0;
+    for (int iteration = 0; iteration < 24; ++iteration) {
+        const qreal middle = (low + high) / 2.0;
+        if (contrastRatio(mixColor(paper, toward, middle), paper) >= TargetContrast)
+            high = middle;
+        else
+            low = middle;
+    }
+    return mixColor(paper, toward, high);
+}
+
 bool validCustomColor(const QString &color)
 {
     static const QRegularExpression pattern(QStringLiteral("^#[0-9A-Fa-f]{6}$"));
@@ -87,17 +127,29 @@ NotePalette notePalette(NoteColor color, const QString &customColor)
         palette.paper = QColor(customColor);
     }
 
-    palette.topBar = isDarkPaper(palette.paper) ? palette.paper.lighter(115)
-                                                : palette.paper.darker(103);
-    palette.ink = isDarkPaper(palette.paper) ? QColor(QStringLiteral("#F4F4F4"))
-                                             : QColor(QStringLiteral("#2B2B2B"));
+    const bool darkPaper = isDarkPaper(palette.paper);
+    palette.topBar = darkPaper ? palette.paper.lighter(115)
+                               : palette.paper.darker(103);
+    palette.ink = darkPaper ? QColor(QStringLiteral("#F4F4F4"))
+                            : QColor(QStringLiteral("#2B2B2B"));
     palette.secondary = mixColor(palette.ink, palette.paper, 0.30);
     palette.muted = mixColor(palette.ink, palette.paper, 0.55);
-    const QColor separatorBase = isDarkPaper(palette.paper) ? QColor(Qt::white) : QColor(Qt::black);
+    const QColor separatorBase = darkPaper ? QColor(Qt::white) : QColor(Qt::black);
     palette.separator = separatorBase;
-    palette.separator.setAlpha(isDarkPaper(palette.paper) ? 30 : 22);
-    palette.link = isDarkPaper(palette.paper) ? QColor(QStringLiteral("#8AB4FF"))
-                                              : QColor(QStringLiteral("#2F6FEB"));
+    palette.separator.setAlpha(darkPaper ? 30 : 22);
+    palette.link = darkPaper ? QColor(QStringLiteral("#8AB4FF"))
+                             : QColor(QStringLiteral("#2F6FEB"));
+    // Keep the selection hue derived from the paper instead of a saturated
+    // accent: the softest ink/paper blend that clears the contrast target stays
+    // distinct on every gradient while remaining understated. Choose the
+    // high-contrast black/white text color for the resulting selection.
+    palette.selection = selectionColorForPaper(palette.paper);
+    const QColor darkText(Qt::black);
+    const QColor lightText(Qt::white);
+    palette.selectionText = contrastRatio(darkText, palette.selection)
+            >= contrastRatio(lightText, palette.selection)
+        ? darkText
+        : lightText;
     return palette;
 }
 

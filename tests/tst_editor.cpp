@@ -16,6 +16,7 @@
 #include <QMimeData>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPalette>
 #include <QPixmap>
 #include <QTemporaryDir>
 #include <QTextBlock>
@@ -25,6 +26,9 @@
 #include <QTextLayout>
 #include <QTextImageFormat>
 #include <QTextTable>
+
+#include <algorithm>
+#include <cmath>
 
 namespace {
 
@@ -250,6 +254,64 @@ private slots:
         // An invalid override is ignored instead of producing a broken palette.
         QCOMPARE(Theme::notePalette(NoteColor::Pink, QStringLiteral("bad")).paper,
                  Theme::notePalette(NoteColor::Pink).paper);
+    }
+
+    void selectionColorsDeriveFromPaperWithReadableContrast()
+    {
+        auto linear = [](qreal channel) {
+            return channel <= 0.04045 ? channel / 12.92
+                                      : std::pow((channel + 0.055) / 1.055, 2.4);
+        };
+        auto luminance = [&linear](const QColor &color) {
+            return 0.2126 * linear(color.redF()) + 0.7152 * linear(color.greenF())
+                + 0.0722 * linear(color.blueF());
+        };
+        auto contrast = [&luminance](const QColor &left, const QColor &right) {
+            const qreal a = luminance(left);
+            const qreal b = luminance(right);
+            return (std::max(a, b) + 0.05) / (std::min(a, b) + 0.05);
+        };
+
+        for (NoteColor color : {NoteColor::Yellow, NoteColor::Mint,
+                                NoteColor::Blue, NoteColor::Pink}) {
+            const Theme::NotePalette palette = Theme::notePalette(color);
+            QVERIFY(palette.selection != palette.paper);
+            QVERIFY2(contrast(palette.selection, palette.paper) >= 1.5,
+                     qPrintable(Theme::colorName(color)));
+            QVERIFY2(contrast(palette.selectionText, palette.selection) >= 7.0,
+                     qPrintable(Theme::colorName(color)));
+            QVERIFY(contrast(palette.selectionText, palette.paper)
+                    > contrast(palette.ink, palette.paper));
+        }
+
+        const QStringList customColors = {
+            QStringLiteral("#3E4254"), QStringLiteral("#777777"),
+            QStringLiteral("#757575"), QStringLiteral("#7F7F7F"),
+            QStringLiteral("#808080"), QStringLiteral("#0000A0"),
+            QStringLiteral("#000000"), QStringLiteral("#FFFFFF"),
+        };
+        for (const QString &custom : customColors) {
+            const Theme::NotePalette palette = Theme::notePalette(NoteColor::Yellow, custom);
+            QVERIFY2(contrast(palette.selection, palette.paper) >= 1.5,
+                     qPrintable(custom));
+            QVERIFY2(contrast(palette.selectionText, palette.selection) >= 4.5,
+                     qPrintable(custom));
+        }
+        const Theme::NotePalette dark =
+            Theme::notePalette(NoteColor::Yellow, QStringLiteral("#3E4254"));
+        QCOMPARE(dark.selectionText, QColor(Qt::white));
+
+        NoteEditor editor;
+        const Theme::NotePalette yellow = Theme::notePalette(NoteColor::Yellow);
+        QCOMPARE(editor.palette().color(QPalette::Highlight), yellow.selection);
+        QCOMPARE(editor.palette().color(QPalette::HighlightedText), yellow.selectionText);
+        editor.setNoteColor(NoteColor::Pink);
+        const Theme::NotePalette pink = Theme::notePalette(NoteColor::Pink);
+        QCOMPARE(editor.palette().color(QPalette::Highlight), pink.selection);
+        QCOMPARE(editor.palette().color(QPalette::HighlightedText), pink.selectionText);
+        editor.setNoteColor(NoteColor::Yellow, QStringLiteral("#3E4254"));
+        QCOMPARE(editor.palette().color(QPalette::Highlight), dark.selection);
+        QCOMPARE(editor.palette().color(QPalette::HighlightedText), dark.selectionText);
     }
 
     void noteFontFamilySurvivesBaseSizeChange()

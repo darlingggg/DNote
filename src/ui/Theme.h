@@ -22,6 +22,8 @@ struct NotePalette {
     QColor muted;     ///< Placeholder and disabled text.
     QColor separator; ///< Separator line.
     QColor link;      ///< Hyperlink color.
+    QColor selection; ///< Text selection background derived from paper and ink.
+    QColor selectionText; ///< Selected text color kept high-contrast.
 };
 
 /**
