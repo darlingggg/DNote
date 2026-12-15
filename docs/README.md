@@ -49,7 +49,7 @@ QT_QPA_PLATFORM=offscreen ./build/DNote --smoke-test
 cmake -S . -B build-deb -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build-deb -j"$(nproc)"
 cd build-deb && cpack -G DEB
-sudo apt install ./dnote_0.6.5_amd64.deb
+sudo apt install ./dnote_0.6.6_amd64.deb
 ```
 
 安装后可从应用菜单启动 DNote，或直接执行 `DNote`。

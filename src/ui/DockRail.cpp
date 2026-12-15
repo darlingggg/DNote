@@ -53,6 +53,17 @@ QColor mixColor(const QColor &from, const QColor &to, qreal factor)
                             from.alphaF() + (to.alphaF() - from.alphaF()) * clamped);
 }
 
+void applyOverlayWindowState(QWidget *widget)
+{
+    if (!widget || !X11Window::isAvailable())
+        return;
+    const WId id = widget->winId();
+    X11Window::setWindowTypeNormal(id);
+    X11Window::setAllDesktops(id, true);
+    X11Window::setSkipTaskbar(id, true);
+    X11Window::setAbove(id, true);
+}
+
 } // namespace
 
 DockPreview::DockPreview(QWidget *parent)
@@ -253,10 +264,17 @@ void DockPreview::paintEvent(QPaintEvent *)
 void DockPreview::showEvent(QShowEvent *event)
 {
     QWidget::showEvent(event);
-    X11Window::setWindowTypeNormal(winId());
-    X11Window::setSkipTaskbar(winId(), true);
-    X11Window::setAllDesktops(winId(), true);
-    X11Window::setAbove(winId(), true);
+    applyOverlayWindowState(this);
+    // KWin drops EWMH messages sent before the window is mapped; re-apply them
+    // once the event loop has mapped the preview window.
+    QTimer::singleShot(0, this, [this] {
+        if (isVisible())
+            applyOverlayWindowState(this);
+    });
+    QTimer::singleShot(200, this, [this] {
+        if (isVisible())
+            applyOverlayWindowState(this);
+    });
 }
 
 DockRail::DockRail(DockEdge edge, const QString &screenName, QWidget *parent)
@@ -598,10 +616,17 @@ void DockRail::hidePreview(bool immediate)
 void DockRail::showEvent(QShowEvent *event)
 {
     QWidget::showEvent(event);
-    X11Window::setWindowTypeNormal(winId());
-    X11Window::setSkipTaskbar(winId(), true);
-    X11Window::setAllDesktops(winId(), true);
-    X11Window::setAbove(winId(), true);
+    applyOverlayWindowState(this);
+    // KWin drops EWMH messages sent before the window is mapped; re-apply them
+    // once the event loop has mapped the rail window.
+    QTimer::singleShot(0, this, [this] {
+        if (isVisible())
+            applyOverlayWindowState(this);
+    });
+    QTimer::singleShot(200, this, [this] {
+        if (isVisible())
+            applyOverlayWindowState(this);
+    });
 }
 
 void DockRail::leaveEvent(QEvent *event)
