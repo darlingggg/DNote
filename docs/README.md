@@ -9,7 +9,7 @@ DNote 是 macOS 便签工具 [DSticky](https://juejin.cn/post/768555982403431633
 - 圆角卡片、轻阴影、四边四角缩放、位置尺寸记忆。
 - 置顶切换、跨虚拟桌面常驻、不进入任务栏和多任务视图。
 - 富文本编辑器：正文/H1–H3、加粗、斜体、下划线、删除线、四色高亮、无序/有序/待办列表、行内代码、代码块、引用、链接、图片、分隔线、撤销/重做、清除格式。
-- 默认字体：内置 JetBrains Mono（含 Regular/Bold/Italic/Bold Italic，SIL OFL 1.1），中文回退到 Source Han Sans SC / Noto Sans CJK SC / WenQuanYi Micro Hei；可在偏好设置中更换默认正文字体，或在单张便签中覆盖字体，字号、加粗/斜体等格式保持不变。
+- 默认字体：内置 JetBrains Mono（含 Regular/Bold/Italic/Bold Italic，SIL OFL 1.1），中文优先回退 WenQuanYi Micro Hei，再回退 Source Han Sans SC / Noto Sans CJK SC；可在偏好设置中更换默认正文字体，或在单张便签中覆盖字体，字号、加粗/斜体等格式保持不变。
 - 排版与语雀笔记对齐：正文 11pt（15px）/行高 26.1px，H1–H3 为 28/24/20px（行高 38/34/30px），段后 7.83px、列表项 3.915px；引用 2px 竖条、16px 圆角待办框、圆角代码块卡片与行号、表格网格线和 1px 全宽分隔线；旧便签加载时自动迁移，保存/加载往返保持。
 - 全部工具栏、顶栏和菜单图标使用 Lucide 0.545.0 线性 SVG（ISC 许可），按当前文字颜色渲染并适配高分屏。
 - 斜杠命令：行首或空格后输入 `/` 唤起命令面板，`/1` `/2` `/3` 回车出标题，可过滤、方向键选择、Esc 取消。

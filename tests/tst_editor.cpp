@@ -2685,9 +2685,9 @@ private slots:
         QCOMPARE(Theme::builtinFontDisplayName(), QStringLiteral("JetBrains Mono（内置）"));
         QCOMPARE(Theme::defaultFontFamilies(),
                  QStringList({QStringLiteral("JetBrains Mono"),
+                              QStringLiteral("WenQuanYi Micro Hei"),
                               QStringLiteral("Source Han Sans SC"),
-                              QStringLiteral("Noto Sans CJK SC"),
-                              QStringLiteral("WenQuanYi Micro Hei")}));
+                              QStringLiteral("Noto Sans CJK SC")}));
 
         const QStringList families = QFontDatabase::families();
         QVERIFY(families.contains(QStringLiteral("JetBrains Mono")));
@@ -2839,6 +2839,54 @@ private slots:
         QVERIFY(!codeHighlightFamilies.isEmpty());
         QVERIFY(codeHighlightFamilies.first().contains(QStringLiteral("Mono"), Qt::CaseInsensitive));
         QVERIFY(codeHighlightFamilies.first() != QStringLiteral("DejaVu Sans"));
+    }
+
+    void cjkFallbackMatchesLatinLineMetrics()
+    {
+        auto checkBlocks = [](NoteEditor &editor, int expectedBlocks) {
+            QCOMPARE(editor.document()->blockCount(), expectedBlocks);
+            const QTextBlock first = editor.document()->firstBlock();
+            QVERIFY(first.layout());
+            const QTextLine reference = first.layout()->lineAt(0);
+            QVERIFY(reference.isValid());
+            for (int i = 0; i < expectedBlocks; ++i) {
+                const QTextBlock block = editor.document()->findBlockByNumber(i);
+                QVERIFY(block.isValid());
+                QVERIFY(block.textList());
+                QVERIFY(block.layout());
+                const QTextLine line = block.layout()->lineAt(0);
+                QVERIFY(line.isValid());
+                QCOMPARE(line.height(), reference.height());
+                QCOMPARE(line.ascent(), reference.ascent());
+                QCOMPARE(line.descent(), reference.descent());
+                QCOMPARE(line.y(), reference.y());
+                const QRect cursor = editor.cursorRect(QTextCursor(block));
+                QCOMPARE(cursor.height(), qRound(reference.height()));
+            }
+        };
+
+        NoteEditor ordered;
+        ordered.resize(800, 400);
+        ordered.show();
+        ordered.setEditing(true);
+        ordered.setFocus();
+        paste(ordered, QStringLiteral(
+            "1. abcdefg\n"
+            "2. 中文展示\n"
+            "3. https://github.com/linuxdeepin/treeland/pull/1859 中文说明\n"
+            "4. zhong'wen'zhan'shi"));
+        QApplication::processEvents();
+        checkBlocks(ordered, 4);
+        const QTextLine reference = ordered.document()->firstBlock().layout()->lineAt(0);
+        QVERIFY(reference.height() <= 20.5);
+        QVERIFY(reference.ascent() <= 15.5);
+
+        NoteEditor bullet;
+        bullet.resize(500, 400);
+        bullet.show();
+        paste(bullet, QStringLiteral("- aasdb\n- 中文展示\n- 链接说明"));
+        QApplication::processEvents();
+        checkBlocks(bullet, 3);
     }
 
     void lineHeightsApplyToBodyHeadingsAndCodeAndSurviveRoundTrip()

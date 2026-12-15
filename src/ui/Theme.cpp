@@ -17,10 +17,14 @@ const QString &bundledFamily()
 
 const QStringList &cjkFallbacks()
 {
+    // WenQuanYi's vertical metrics fit inside JetBrains Mono's line box, so
+    // CJK lines keep the same line height as Latin text and Qt list markers
+    // stay aligned with the text baseline. Keep the other CJK fonts as
+    // fallbacks for glyphs WenQuanYi lacks.
     static const QStringList families = {
+        QStringLiteral("WenQuanYi Micro Hei"),
         QStringLiteral("Source Han Sans SC"),
         QStringLiteral("Noto Sans CJK SC"),
-        QStringLiteral("WenQuanYi Micro Hei"),
     };
     return families;
 }
