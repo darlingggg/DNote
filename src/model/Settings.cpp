@@ -28,17 +28,17 @@ void Settings::writeShortcut(const QString &key, const QKeySequence &sequence)
 
 QKeySequence Settings::newShortcut() const
 {
-    return readShortcut(QStringLiteral("shortcuts/new"), QKeySequence(QStringLiteral("Ctrl+Alt+1")));
+    return readShortcut(QStringLiteral("shortcuts/new"), QKeySequence(QStringLiteral("Alt+1")));
 }
 
 QKeySequence Settings::showAllShortcut() const
 {
-    return readShortcut(QStringLiteral("shortcuts/showAll"), QKeySequence(QStringLiteral("Ctrl+Alt+2")));
+    return readShortcut(QStringLiteral("shortcuts/showAll"), QKeySequence(QStringLiteral("Alt+2")));
 }
 
 QKeySequence Settings::hideAllShortcut() const
 {
-    return readShortcut(QStringLiteral("shortcuts/hideAll"), QKeySequence(QStringLiteral("Ctrl+Alt+3")));
+    return readShortcut(QStringLiteral("shortcuts/hideAll"), QKeySequence(QStringLiteral("Alt+3")));
 }
 
 void Settings::setNewShortcut(const QKeySequence &sequence)

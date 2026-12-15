@@ -62,7 +62,7 @@ void NoteManager::load()
                 "<ul>"
                 "<li>顶栏：拖动、换色、新建、置顶、提醒、隐藏、归档</li>"
                 "<li>托盘菜单：显示/隐藏全部、归档、偏好设置、退出</li>"
-                "<li>全局快捷键：Ctrl+Alt+1 新建，Ctrl+Alt+2 显示全部，Ctrl+Alt+3 隐藏全部</li>"
+                "<li>全局快捷键：Alt+1 新建，Alt+2 显示全部，Alt+3 隐藏全部</li>"
                 "</ul>"
                 "<h2>编辑</h2>"
                 "<ul>"
@@ -76,7 +76,7 @@ void NoteManager::load()
                 "让重要的事，始终留在眼前。\n"
                 "常用操作：顶栏拖动、换色、新建、置顶、提醒、隐藏、归档。\n"
                 "托盘菜单：显示/隐藏全部、归档、偏好设置、退出。\n"
-                "全局快捷键：Ctrl+Alt+1 新建，Ctrl+Alt+2 显示全部，Ctrl+Alt+3 隐藏全部。\n"
+                "全局快捷键：Alt+1 新建，Alt+2 显示全部，Alt+3 隐藏全部。\n"
                 "编辑：直接输入自动保存；Ctrl+B/I/U 加粗、斜体、下划线；底部工具栏可切换标题、列表、待办、链接和图片。\n"
                 "完成后点顶栏 ✓ 归档，4 秒内可以撤销。");
         }
@@ -588,9 +588,9 @@ void NoteManager::showPreferences()
                 });
         connect(m_preferencesWindow, &PreferencesWindow::restoreDefaultsRequested, this, [this] {
             m_settings->restoreShortcutDefaults();
-            const QKeySequence newShortcut(QStringLiteral("Ctrl+Alt+1"));
-            const QKeySequence showAll(QStringLiteral("Ctrl+Alt+2"));
-            const QKeySequence hideAll(QStringLiteral("Ctrl+Alt+3"));
+            const QKeySequence newShortcut(QStringLiteral("Alt+1"));
+            const QKeySequence showAll(QStringLiteral("Alt+2"));
+            const QKeySequence hideAll(QStringLiteral("Alt+3"));
             emit shortcutsChanged(newShortcut, showAll, hideAll);
         });
         connect(m_preferencesWindow, &PreferencesWindow::openDataDirRequested, this, [] {

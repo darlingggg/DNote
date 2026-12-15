@@ -238,9 +238,9 @@ QWidget *PreferencesWindow::buildShortcutsPage()
         "QPushButton { border: none; background: transparent; color: #6A6A6A; padding: 6px 10px; }"
         "QPushButton:hover { color: #2B2B2B; }"));
     connect(restore, &QPushButton::clicked, this, [this] {
-        setShortcuts(QKeySequence(QStringLiteral("Ctrl+Alt+1")),
-                     QKeySequence(QStringLiteral("Ctrl+Alt+2")),
-                     QKeySequence(QStringLiteral("Ctrl+Alt+3")));
+        setShortcuts(QKeySequence(QStringLiteral("Alt+1")),
+                     QKeySequence(QStringLiteral("Alt+2")),
+                     QKeySequence(QStringLiteral("Alt+3")));
         emit restoreDefaultsRequested();
     });
     bottom->addWidget(restore);

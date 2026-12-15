@@ -14,9 +14,9 @@ private slots:
         QVERIFY(directory.isValid());
         const QString path = directory.path() + QStringLiteral("/DNote.conf");
         Settings settings(path);
-        QCOMPARE(settings.newShortcut(), QKeySequence(QStringLiteral("Ctrl+Alt+1")));
-        QCOMPARE(settings.showAllShortcut(), QKeySequence(QStringLiteral("Ctrl+Alt+2")));
-        QCOMPARE(settings.hideAllShortcut(), QKeySequence(QStringLiteral("Ctrl+Alt+3")));
+        QCOMPARE(settings.newShortcut(), QKeySequence(QStringLiteral("Alt+1")));
+        QCOMPARE(settings.showAllShortcut(), QKeySequence(QStringLiteral("Alt+2")));
+        QCOMPARE(settings.hideAllShortcut(), QKeySequence(QStringLiteral("Alt+3")));
         QCOMPARE(settings.firstRun(), true);
 
         settings.setNewShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+N")));
@@ -32,9 +32,9 @@ private slots:
         QCOMPARE(reloaded.firstRun(), false);
 
         reloaded.restoreShortcutDefaults();
-        QCOMPARE(reloaded.newShortcut(), QKeySequence(QStringLiteral("Ctrl+Alt+1")));
-        QCOMPARE(reloaded.showAllShortcut(), QKeySequence(QStringLiteral("Ctrl+Alt+2")));
-        QCOMPARE(reloaded.hideAllShortcut(), QKeySequence(QStringLiteral("Ctrl+Alt+3")));
+        QCOMPARE(reloaded.newShortcut(), QKeySequence(QStringLiteral("Alt+1")));
+        QCOMPARE(reloaded.showAllShortcut(), QKeySequence(QStringLiteral("Alt+2")));
+        QCOMPARE(reloaded.hideAllShortcut(), QKeySequence(QStringLiteral("Alt+3")));
     }
 
     // Clearing a shortcut must survive a restart; only a missing key may fall
@@ -50,7 +50,7 @@ private slots:
 
         Settings reloaded(path);
         QVERIFY(reloaded.newShortcut().isEmpty());
-        QCOMPARE(reloaded.showAllShortcut(), QKeySequence(QStringLiteral("Ctrl+Alt+2")));
+        QCOMPARE(reloaded.showAllShortcut(), QKeySequence(QStringLiteral("Alt+2")));
     }
     // Edge docking is on by default and its state survives a restart.
     void dockAtEdgesSetting()
