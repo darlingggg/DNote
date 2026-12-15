@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(DNote VERSION 0.5.1 LANGUAGES CXX)
+project(DNote VERSION 0.6.1 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -87,6 +87,7 @@ target_include_directories(tst_reminder PRIVATE ${DNOTE_INCLUDE_DIRS})
 add_test(NAME tst_reminder COMMAND tst_reminder)
 
 add_executable(tst_editor tests/tst_editor.cpp
+    src/ui/IconFactory.cpp
     src/ui/NoteEditor.cpp
     src/ui/SlashMenu.cpp
     src/ui/Theme.cpp

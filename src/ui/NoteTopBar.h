@@ -75,9 +75,9 @@ signals:
     void archiveRequested();
 
     /**
-     * @brief Emitted when the delete button is clicked.
+     * @brief Emitted when the collapse button is clicked.
      */
-    void deleteRequested();
+    void collapseRequested();
 
     /**
      * @brief Emitted when the appearance button is clicked.

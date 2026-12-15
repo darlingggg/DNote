@@ -11,6 +11,7 @@
 
 class SlashMenu;
 class QTextTable;
+class QResizeEvent;
 
 /**
  * @brief Rich-text note editor with slash commands, Markdown shortcuts and block styles.
@@ -407,6 +408,16 @@ protected:
     void focusOutEvent(QFocusEvent *event) override;
 
     /**
+     * @brief Shows the selection toolbar when editing receives focus.
+     */
+    void focusInEvent(QFocusEvent *event) override;
+
+    /**
+     * @brief Re-positions the selection toolbar after a resize.
+     */
+    void resizeEvent(QResizeEvent *event) override;
+
+    /**
      * @brief Closes the command palette when the editor is hidden.
      */
     void hideEvent(QHideEvent *event) override;
@@ -453,6 +464,16 @@ private:
     void ensureSlashMenu();
 
     /**
+     * @brief Creates the floating selection toolbar on first use.
+     */
+    void ensureSelectionBar();
+
+    /**
+     * @brief Shows, positions or hides the floating selection toolbar.
+     */
+    void updateSelectionBar();
+
+    /**
      * @brief Rebuilds palette rows from a filter string.
      */
     void rebuildSlashMatches(const QString &filter);
@@ -491,6 +512,16 @@ private:
      * @brief Returns the corner handle at a position, or -1 for none.
      */
     int imageHandleAt(const QPoint &position) const;
+
+    /**
+     * @brief Returns whether the image owns its paragraph and can use left handles.
+     */
+    bool imageIsBlockLevel(const QTextCursor &imageCursor) const;
+
+    /**
+     * @brief Applies a left margin to the paragraph that owns an image.
+     */
+    void setImageBlockMargin(const QTextCursor &imageCursor, qreal margin);
 
     /**
      * @brief Applies a new size to the selected image.
@@ -642,8 +673,10 @@ private:
     int m_resizeHandle = -1;
     QPoint m_resizeOrigin;
     qreal m_resizeStartWidth = 0;
+    qreal m_resizeStartMargin = 0;
     qreal m_resizeAspect = 1;
     SlashMenu *m_slashMenu = nullptr;
+    QWidget *m_selectionBar = nullptr;
     int m_slashStart = -1;
     bool m_slashManual = false;
     QList<int> m_slashMatches;

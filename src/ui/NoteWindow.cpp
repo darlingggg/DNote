@@ -25,8 +25,10 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QScreen>
+#include <QSlider>
 #include <QTextList>
 #include <QVBoxLayout>
+#include <QWidgetAction>
 #include <QWindow>
 
 #include <algorithm>
@@ -159,8 +161,8 @@ void NoteWindow::connectSignals()
     connect(m_topBar, &NoteTopBar::archiveRequested, this, [this] {
         emit archiveRequested(m_note.id);
     });
-    connect(m_topBar, &NoteTopBar::deleteRequested, this, [this] {
-        emit deleteRequested(m_note.id);
+    connect(m_topBar, &NoteTopBar::collapseRequested, this, [this] {
+        emit collapseRequested(m_note.id);
     });
     connect(m_topBar, &NoteTopBar::appearanceRequested, this, &NoteWindow::showMoreMenu);
     connect(m_topBar, &NoteTopBar::dragStarted, this, [this](const QPoint &globalPosition) {
@@ -276,6 +278,7 @@ void NoteWindow::connectSignals()
 
     connect(m_reminderPopup, &ReminderPopup::reminderSet, this, [this](const QDateTime &dateTime) {
         m_note.reminderAt = dateTime;
+        m_note.reminderFired = false;
         updateReminderLabel();
         m_topBar->setReminderActive(true);
         emit reminderChanged(m_note.id, dateTime);
@@ -283,6 +286,7 @@ void NoteWindow::connectSignals()
     });
     connect(m_reminderPopup, &ReminderPopup::reminderCleared, this, [this] {
         m_note.reminderAt = QDateTime();
+        m_note.reminderFired = false;
         updateReminderLabel();
         m_topBar->setReminderActive(false);
         emit reminderChanged(m_note.id, QDateTime());
@@ -349,9 +353,10 @@ void NoteWindow::showReminderPopup()
     m_reminderPopup->showFor(this);
 }
 
-void NoteWindow::setReminder(const QDateTime &dateTime)
+void NoteWindow::setReminder(const QDateTime &dateTime, bool fired)
 {
     m_note.reminderAt = dateTime;
+    m_note.reminderFired = fired;
     updateReminderLabel();
     m_topBar->setReminderActive(dateTime.isValid());
 }
@@ -387,12 +392,15 @@ void NoteWindow::updateReminderLabel()
     }
     const QDateTime now = QDateTime::currentDateTime();
     QString text;
-    if (m_note.reminderAt.date() == now.date())
+    if (m_note.reminderFired) {
+        text = QStringLiteral("提醒 已到");
+    } else if (m_note.reminderAt.date() == now.date()) {
         text = QStringLiteral("提醒 今天 %1").arg(m_note.reminderAt.toString(QStringLiteral("HH:mm")));
-    else if (m_note.reminderAt.date() == now.date().addDays(1))
+    } else if (m_note.reminderAt.date() == now.date().addDays(1)) {
         text = QStringLiteral("提醒 明天 %1").arg(m_note.reminderAt.toString(QStringLiteral("HH:mm")));
-    else
+    } else {
         text = QStringLiteral("提醒 %1").arg(m_note.reminderAt.toString(QStringLiteral("yyyy/MM/dd HH:mm")));
+    }
     m_reminderLabel->setText(text);
     m_reminderLabel->setVisible(m_chromeVisible);
     m_topBar->setReminderActive(true);
@@ -715,15 +723,20 @@ void NoteWindow::applyFontSize()
 
 void NoteWindow::insertImageFromDialog()
 {
-    const QString path = QFileDialog::getOpenFileName(this, QStringLiteral("插入图片"), QString(),
+    const QStringList paths = QFileDialog::getOpenFileNames(this, QStringLiteral("插入图片"), QString(),
         QStringLiteral("图片 (*.png *.jpg *.jpeg *.webp *.gif)"));
-    if (path.isEmpty() || !m_fileSaver)
+    if (paths.isEmpty() || !m_fileSaver)
         return;
-    const QString saved = m_fileSaver(path);
-    if (saved.isEmpty())
-        return;
-    m_editor->insertImagePath(saved);
-    scheduleSave();
+    bool inserted = false;
+    for (const QString &path : paths) {
+        const QString saved = m_fileSaver(path);
+        if (saved.isEmpty())
+            continue;
+        m_editor->insertImagePath(saved);
+        inserted = true;
+    }
+    if (inserted)
+        scheduleSave();
 }
 
 void NoteWindow::showMoreMenu()
@@ -778,19 +791,33 @@ void NoteWindow::showMoreMenu()
 
     QMenu *opacityMenu = menu.addMenu(QStringLiteral("透明度"));
     opacityMenu->setStyleSheet(menu.styleSheet());
-    QActionGroup *opacityGroup = new QActionGroup(opacityMenu);
-    opacityGroup->setExclusive(true);
-    for (int percent : {100, 90, 80, 70, 60, 50}) {
-        QAction *action = opacityMenu->addAction(QStringLiteral("%1%").arg(percent));
-        action->setCheckable(true);
-        action->setChecked(qRound(m_note.opacity * 100) == percent);
-        opacityGroup->addAction(action);
-        connect(action, &QAction::triggered, this, [this, percent] {
-            m_note.opacity = percent / 100.0;
-            applyOpacity();
+    auto *opacityWidget = new QWidget(opacityMenu);
+    auto *opacityLayout = new QHBoxLayout(opacityWidget);
+    opacityLayout->setContentsMargins(10, 6, 10, 6);
+    opacityLayout->setSpacing(8);
+    auto *opacityValue = new QLabel(opacityWidget);
+    opacityValue->setFixedWidth(38);
+    opacityValue->setStyleSheet(QStringLiteral("color: #4A4A4A; font-size: 11px;"));
+    auto *opacitySlider = new QSlider(Qt::Horizontal, opacityWidget);
+    opacitySlider->setRange(35, 100);
+    opacitySlider->setValue(qRound(m_note.opacity * 100));
+    opacitySlider->setFixedWidth(170);
+    opacityValue->setText(QStringLiteral("%1%").arg(opacitySlider->value()));
+    opacityLayout->addWidget(opacityValue);
+    opacityLayout->addWidget(opacitySlider);
+    auto *opacityAction = new QWidgetAction(opacityMenu);
+    opacityAction->setDefaultWidget(opacityWidget);
+    opacityMenu->addAction(opacityAction);
+    const qreal originalOpacity = m_note.opacity;
+    connect(opacitySlider, &QSlider::valueChanged, this, [this, opacityValue](int value) {
+        opacityValue->setText(QStringLiteral("%1%").arg(value));
+        m_note.opacity = value / 100.0;
+        applyOpacity();
+    });
+    connect(opacityMenu, &QMenu::aboutToHide, this, [this, originalOpacity] {
+        if (!qFuzzyCompare(m_note.opacity, originalOpacity))
             saveNow();
-        });
-    }
+    });
 
     QMenu *fontMenu = menu.addMenu(QStringLiteral("字号"));
     fontMenu->setStyleSheet(menu.styleSheet());

@@ -11,6 +11,7 @@
 #include <QApplication>
 #include <QFile>
 #include <QLayout>
+#include <QMouseEvent>
 #include <QScreen>
 #include <QTemporaryDir>
 
@@ -52,6 +53,17 @@ private slots:
                 ++count;
         }
         return count;
+    }
+
+    static DockRail *visibleDockRail()
+    {
+        for (QWidget *widget : QApplication::topLevelWidgets()) {
+            if (auto *rail = qobject_cast<DockRail *>(widget)) {
+                if (rail->isVisible())
+                    return rail;
+            }
+        }
+        return nullptr;
     }
 
     static NoteWindow *visibleWindowFor(const QString &id)
@@ -109,6 +121,62 @@ private slots:
         QCOMPARE(manager.notes().first().dockEdge, DockEdge::None);
         QVERIFY(manager.notes().first().archived);
         QCOMPARE(visibleDockRails(), 0);
+    }
+
+    void collapseButtonDocksToNearestEdge()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        NoteStore store(directory.path());
+        Settings settings(directory.path() + QStringLiteral("/DNote.conf"));
+        NoteManager manager(&store, &settings);
+        manager.load();
+        const QString id = manager.notes().first().id;
+
+        manager.collapseNote(id);
+        QVERIFY(manager.notes().first().dockEdge != DockEdge::None);
+        QVERIFY(!visibleWindowFor(id));
+        QCOMPARE(visibleDockRails(), 1);
+
+        manager.expandDockedNote(id);
+        QVERIFY(manager.notes().first().dockEdge == DockEdge::None);
+        QVERIFY(visibleWindowFor(id));
+        QCOMPARE(visibleDockRails(), 0);
+    }
+
+    void railDragMovesDockedNoteToNewEdge()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        NoteStore store(directory.path());
+        Settings settings(directory.path() + QStringLiteral("/DNote.conf"));
+        NoteManager manager(&store, &settings);
+        manager.load();
+        const QString id = manager.notes().first().id;
+        QScreen *screen = QGuiApplication::primaryScreen();
+        QVERIFY(screen);
+        QVERIFY(manager.dockNote(id, DockEdge::Left, screen->name()));
+        QCOMPARE(visibleDockRails(), 1);
+
+        DockRail *rail = visibleDockRail();
+        QVERIFY(rail);
+        const QPoint local(10, 18);
+        const QPoint global = rail->mapToGlobal(local);
+        const QPoint target(screen->availableGeometry().right() - 10, global.y());
+        QMouseEvent press(QEvent::MouseButtonPress, local, global,
+                          Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(rail, &press);
+        QMouseEvent move(QEvent::MouseMove, local + (target - global), target,
+                         Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(rail, &move);
+        QMouseEvent release(QEvent::MouseButtonRelease, local + (target - global), target,
+                            Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+        QApplication::sendEvent(rail, &release);
+        QApplication::processEvents();
+
+        QCOMPARE(manager.notes().first().dockEdge, DockEdge::Right);
+        QCOMPARE(store.loadAll().first().dockEdge, DockEdge::Right);
+        QCOMPARE(visibleDockRails(), 1);
     }
 
     void hideShowDoesNotOverwriteHidden()
@@ -191,6 +259,23 @@ private slots:
         QCOMPARE(manager.notes().size(), 1);
         QFile::setPermissions(store.notesDir(),
                               QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+    }
+    void emptyNotesSkipDeleteConfirmation()
+    {
+        Note empty;
+        QVERIFY(!NoteManager::requiresDeleteConfirmation(empty));
+
+        Note withText = empty;
+        withText.plainText = QStringLiteral("hello");
+        QVERIFY(NoteManager::requiresDeleteConfirmation(withText));
+
+        Note withImage = empty;
+        withImage.attachments = {QStringLiteral("/tmp/image.png")};
+        QVERIFY(NoteManager::requiresDeleteConfirmation(withImage));
+
+        Note withTable = empty;
+        withTable.contentHtml = QStringLiteral("<table><tr><td></td></tr></table>");
+        QVERIFY(NoteManager::requiresDeleteConfirmation(withTable));
     }
 };
 

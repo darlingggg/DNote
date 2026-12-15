@@ -2,6 +2,9 @@
 
 #include "DockRail.h"
 
+#include <QApplication>
+#include <QMouseEvent>
+
 class TestDock : public QObject
 {
     Q_OBJECT
@@ -73,6 +76,86 @@ private slots:
         QCOMPARE(rail.size(), QSize(23, 98));
         QCOMPARE(rail.edge(), DockEdge::Left);
         QCOMPARE(rail.screenName(), QStringLiteral("TEST-1"));
+    }
+
+    void railDragRequestsMoveAndClickExpands()
+    {
+        DockRail rail(DockEdge::Left, QStringLiteral("TEST-1"));
+        DockTab tab;
+        tab.id = QStringLiteral("note-1");
+        tab.title = QStringLiteral("便签");
+        tab.paper = QColor(QStringLiteral("#FFF3C4"));
+        tab.ink = QColor(QStringLiteral("#2B2B2B"));
+        rail.setTabs({tab});
+        rail.move(100, 100);
+        rail.show();
+        QApplication::processEvents();
+
+        bool expanded = false;
+        DockEdge movedEdge = DockEdge::None;
+        QString movedScreen;
+        connect(&rail, &DockRail::expandRequested, this, [&expanded](const QString &) {
+            expanded = true;
+        });
+        connect(&rail, &DockRail::moveRequested, this,
+                [&movedEdge, &movedScreen](DockEdge edge, const QString &screen) {
+                    movedEdge = edge;
+                    movedScreen = screen;
+                });
+
+        const QPoint local(10, 18);
+        const QPoint global = rail.mapToGlobal(local);
+        QMouseEvent press(QEvent::MouseButtonPress, local, global,
+                          Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(&rail, &press);
+        QMouseEvent move(QEvent::MouseMove, local + QPoint(120, 0), global + QPoint(120, 0),
+                         Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(&rail, &move);
+        QMouseEvent release(QEvent::MouseButtonRelease, local + QPoint(120, 0),
+                            global + QPoint(120, 0), Qt::LeftButton, Qt::NoButton,
+                            Qt::NoModifier);
+        QApplication::sendEvent(&rail, &release);
+
+        QCOMPARE(movedEdge != DockEdge::None, true);
+        QVERIFY(!expanded);
+    }
+
+    void railSmallDragStillExpands()
+    {
+        DockRail rail(DockEdge::Left, QStringLiteral("TEST-1"));
+        DockTab tab;
+        tab.id = QStringLiteral("note-1");
+        tab.paper = QColor(QStringLiteral("#FFF3C4"));
+        tab.ink = QColor(QStringLiteral("#2B2B2B"));
+        rail.setTabs({tab});
+        rail.move(100, 100);
+        rail.show();
+        QApplication::processEvents();
+
+        bool expanded = false;
+        bool moved = false;
+        connect(&rail, &DockRail::expandRequested, this, [&expanded](const QString &) {
+            expanded = true;
+        });
+        connect(&rail, &DockRail::moveRequested, this, [&moved](DockEdge, const QString &) {
+            moved = true;
+        });
+
+        const QPoint local(10, 18);
+        const QPoint global = rail.mapToGlobal(local);
+        QMouseEvent press(QEvent::MouseButtonPress, local, global,
+                          Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(&rail, &press);
+        QMouseEvent move(QEvent::MouseMove, local + QPoint(2, 0), global + QPoint(2, 0),
+                         Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(&rail, &move);
+        QMouseEvent release(QEvent::MouseButtonRelease, local + QPoint(2, 0),
+                            global + QPoint(2, 0), Qt::LeftButton, Qt::NoButton,
+                            Qt::NoModifier);
+        QApplication::sendEvent(&rail, &release);
+
+        QVERIFY(expanded);
+        QVERIFY(!moved);
     }
 };
 

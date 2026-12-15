@@ -30,6 +30,7 @@ private slots:
         note.createdAt = QDateTime::currentDateTime();
         note.updatedAt = note.createdAt;
         note.reminderAt = note.createdAt.addSecs(3600);
+        note.reminderFired = true;
         note.contentHtml = QStringLiteral("<p>你好</p>");
         note.plainText = QStringLiteral("你好");
         note.attachments = {QStringLiteral("/tmp/a.png")};
@@ -49,6 +50,8 @@ private slots:
         QCOMPARE(loaded.first().pinned, false);
         QCOMPARE(loaded.first().hidden, true);
         QCOMPARE(loaded.first().geometry, note.geometry);
+        QCOMPARE(loaded.first().reminderAt, note.reminderAt);
+        QCOMPARE(loaded.first().reminderFired, true);
         QCOMPARE(loaded.first().contentHtml, note.contentHtml);
         QCOMPARE(loaded.first().plainText, note.plainText);
         QCOMPARE(loaded.first().attachments, note.attachments);

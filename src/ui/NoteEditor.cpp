@@ -1,5 +1,6 @@
 #include "NoteEditor.h"
 
+#include "IconFactory.h"
 #include "SlashMenu.h"
 #include "Theme.h"
 
@@ -10,6 +11,7 @@
 #include <QDesktopServices>
 #include <QFileInfo>
 #include <QFocusEvent>
+#include <QHBoxLayout>
 #include <QHideEvent>
 #include <QMenu>
 #include <QFontDatabase>
@@ -36,6 +38,7 @@
 #include <QTextTable>
 #include <QTextTableFormat>
 #include <QTimer>
+#include <QToolButton>
 #include <QUrl>
 
 #include <algorithm>
@@ -60,10 +63,12 @@ constexpr int MaxTodoLevel = 6;
 // Fold triangle, drawn in the gutter left of the checkbox glyph.
 constexpr int TodoTriangleHalf = 4;
 constexpr int TodoToggleHit = TodoGutter;
-// Image selection frame and right-edge resize handles.
+// Image selection frame and resize handles. Left handles are available when
+// the image owns its paragraph and can shift that paragraph's left margin.
 constexpr int ImageHandleSize = 10;
-constexpr int ImageHandleCount = 2;
-constexpr int MinImageWidth = 60;
+constexpr int ImageHandleCount = 4;
+constexpr int MinImageWidth = 36;
+constexpr int MinImageHeight = 24;
 constexpr int ImageEdgePadding = 20;
 // Block property carrying the collapsed state. Qt never exports unknown
 // properties to HTML, so the state is persisted separately in the note.
@@ -328,6 +333,8 @@ NoteEditor::NoteEditor(QWidget *parent)
     });
     connect(this, &QTextEdit::currentCharFormatChanged, this, &NoteEditor::formatStateChanged);
     connect(this, &QTextEdit::cursorPositionChanged, this, &NoteEditor::formatStateChanged);
+    connect(this, &QTextEdit::selectionChanged, this, &NoteEditor::updateSelectionBar);
+    connect(verticalScrollBar(), &QScrollBar::valueChanged, this, [this] { updateSelectionBar(); });
 }
 
 void NoteEditor::setNoteColor(NoteColor color, const QString &customColor)
@@ -346,6 +353,11 @@ void NoteEditor::setNoteColor(NoteColor color, const QString &customColor)
     if (oldPalette.ink != m_palette.ink || oldPalette.secondary != m_palette.secondary
         || oldPalette.muted != m_palette.muted || oldPalette.link != m_palette.link)
         applyInkColor(oldPalette, m_palette);
+    if (m_selectionBar) {
+        m_selectionBar->hide();
+        m_selectionBar->deleteLater();
+        m_selectionBar = nullptr;
+    }
     refreshTablePalette();
     viewport()->update();
 }
@@ -553,8 +565,11 @@ void NoteEditor::setChromeVisible(bool visible)
 void NoteEditor::setEditing(bool editing)
 {
     setReadOnly(!editing);
-    if (!editing)
+    if (!editing) {
         closeSlashMenu();
+        if (m_selectionBar)
+            m_selectionBar->hide();
+    }
     viewport()->setCursor(editing ? Qt::IBeamCursor : Qt::ArrowCursor);
     if (editing)
         setFocus();
@@ -1371,6 +1386,92 @@ void NoteEditor::ensureSlashMenu()
     });
 }
 
+void NoteEditor::ensureSelectionBar()
+{
+    if (m_selectionBar)
+        return;
+    m_selectionBar = new QWidget(viewport());
+    m_selectionBar->setObjectName(QStringLiteral("selectionToolBar"));
+    m_selectionBar->setAttribute(Qt::WA_TranslucentBackground);
+    m_selectionBar->setAttribute(Qt::WA_ShowWithoutActivating);
+    m_selectionBar->setFocusPolicy(Qt::NoFocus);
+    const QColor barPaper = m_palette.paper;
+    const QColor barHover = Theme::isDarkPaper(barPaper) ? barPaper.lighter(118)
+                                                         : barPaper.darker(108);
+    const QColor separator = m_palette.separator;
+    const QString border = QStringLiteral("rgba(%1, %2, %3, %4)")
+                               .arg(separator.red())
+                               .arg(separator.green())
+                               .arg(separator.blue())
+                               .arg(separator.alphaF(), 0, 'f', 3);
+    m_selectionBar->setStyleSheet(QStringLiteral(
+        "QWidget#selectionToolBar { background: %1;"
+        " border: 1px solid %2; border-radius: 8px; }"
+        "QToolButton { border: none; background: transparent; border-radius: 5px; }"
+        "QToolButton:hover { background: %3; }")
+        .arg(barPaper.name(QColor::HexRgb), border,
+             barHover.name(QColor::HexRgb)));
+
+    auto *layout = new QHBoxLayout(m_selectionBar);
+    layout->setContentsMargins(4, 3, 4, 3);
+    layout->setSpacing(1);
+    auto addButton = [this, layout](IconType type, const QString &tip,
+                                    const std::function<void()> &action) {
+        auto *button = new QToolButton(m_selectionBar);
+        button->setIcon(IconFactory::make(type, m_palette.ink, 18));
+        button->setIconSize(QSize(18, 18));
+        button->setFixedSize(26, 26);
+        button->setAutoRaise(true);
+        button->setToolTip(tip);
+        button->setFocusPolicy(Qt::NoFocus);
+        button->setCursor(Qt::PointingHandCursor);
+        connect(button, &QToolButton::clicked, this, [this, action] {
+            action();
+            updateSelectionBar();
+        });
+        layout->addWidget(button);
+    };
+    addButton(IconType::Bold, QStringLiteral("加粗"), [this] { toggleBold(); });
+    addButton(IconType::Italic, QStringLiteral("斜体"), [this] { toggleItalic(); });
+    addButton(IconType::Underline, QStringLiteral("下划线"), [this] { toggleUnderline(); });
+    addButton(IconType::Strike, QStringLiteral("删除线"), [this] { toggleStrike(); });
+    addButton(IconType::Code, QStringLiteral("行内代码"), [this] { toggleInlineCode(); });
+    addButton(IconType::Link, QStringLiteral("链接"), [this] {
+        if (m_selectionBar)
+            m_selectionBar->hide();
+        insertLink();
+        updateSelectionBar();
+    });
+    m_selectionBar->hide();
+    m_selectionBar->adjustSize();
+}
+
+void NoteEditor::updateSelectionBar()
+{
+    const QTextCursor cursor = textCursor();
+    const bool show = !isReadOnly() && hasFocus() && cursor.hasSelection();
+    if (!show) {
+        if (m_selectionBar)
+            m_selectionBar->hide();
+        return;
+    }
+    ensureSelectionBar();
+    const QRect anchor = cursorRect(cursor);
+    if (anchor.bottom() < 0 || anchor.top() > viewport()->height()) {
+        m_selectionBar->hide();
+        return;
+    }
+    int x = anchor.left();
+    int y = anchor.top() - m_selectionBar->height() - 6;
+    if (y < 0)
+        y = anchor.bottom() + 6;
+    x = std::clamp(x, 0, std::max(0, viewport()->width() - m_selectionBar->width()));
+    y = std::clamp(y, 0, std::max(0, viewport()->height() - m_selectionBar->height()));
+    m_selectionBar->move(x, y);
+    m_selectionBar->show();
+    m_selectionBar->raise();
+}
+
 void NoteEditor::openSlashMenu()
 {
     ensureSlashMenu();
@@ -1652,17 +1753,39 @@ void NoteEditor::paintEvent(QPaintEvent *event)
     painter.drawRect(frame.adjusted(0, 0, -1, -1));
     painter.setPen(Qt::NoPen);
     painter.setBrush(m_palette.link);
-    const QPoint corners[ImageHandleCount] = {frame.topRight(), frame.bottomRight()};
-    for (const QPoint &corner : corners) {
+    const QPoint corners[ImageHandleCount] = {
+        frame.topLeft(), frame.topRight(), frame.bottomLeft(), frame.bottomRight()
+    };
+    const bool blockLevel = imageIsBlockLevel(m_selectedImage);
+    for (int i = 0; i < ImageHandleCount; ++i) {
+        if (!blockLevel && (i == 0 || i == 2))
+            continue;
+        const QPoint &corner = corners[i];
         painter.drawRect(QRect(corner.x() - ImageHandleSize / 2, corner.y() - ImageHandleSize / 2,
                                 ImageHandleSize, ImageHandleSize));
     }
+}
+
+void NoteEditor::focusInEvent(QFocusEvent *event)
+{
+    QTextEdit::focusInEvent(event);
+    if (!isReadOnly())
+        updateSelectionBar();
+}
+
+void NoteEditor::resizeEvent(QResizeEvent *event)
+{
+    QTextEdit::resizeEvent(event);
+    if (m_selectionBar && m_selectionBar->isVisible())
+        updateSelectionBar();
 }
 
 void NoteEditor::focusOutEvent(QFocusEvent *event)
 {
     QTextEdit::focusOutEvent(event);
     clearImageSelection();
+    if (m_selectionBar)
+        m_selectionBar->hide();
     if (!m_slashManual) {
         closeSlashMenu();
         return;
@@ -1685,6 +1808,8 @@ void NoteEditor::hideEvent(QHideEvent *event)
 {
     QTextEdit::hideEvent(event);
     clearImageSelection();
+    if (m_selectionBar)
+        m_selectionBar->hide();
     closeSlashMenu();
 }
 
@@ -1742,7 +1867,13 @@ void NoteEditor::setImageWidth(int percent)
         if (!image.isNull() && image.height() > 0)
             ratio = qreal(image.width()) / image.height();
     }
-    const int width = std::max(80, viewport()->width() * percent / 100 - 20);
+    qreal margin = 0;
+    QTextCursor imageAfter = m_imageCursor;
+    if (imageAfter.movePosition(QTextCursor::Right))
+        margin = imageAfter.block().blockFormat().leftMargin();
+    const qreal minWidth = std::max<qreal>(MinImageWidth, MinImageHeight * ratio);
+    const int width = std::max(qRound(minWidth),
+                               qRound((viewport()->width() - margin) * percent / 100 - 20));
     const int height = qRound(width / std::max<qreal>(ratio, 0.01));
     format.setWidth(width);
     format.setHeight(height);
@@ -1753,12 +1884,30 @@ void NoteEditor::replaceImagePath(const QString &path)
 {
     if (m_imageCursor.isNull())
         return;
+    const QImage image(path);
+    if (image.isNull())
+        return;
     QTextCursor cursor = m_imageCursor;
     if (!cursor.movePosition(QTextCursor::Right, QTextCursor::KeepAnchor))
         return;
-    cursor.removeSelectedText();
-    setTextCursor(cursor);
-    insertImagePath(path);
+    const QTextImageFormat oldFormat = cursor.charFormat().toImageFormat();
+    QTextImageFormat format;
+    format.setName(QUrl::fromLocalFile(path).toString());
+    if (oldFormat.isValid() && oldFormat.width() > 0 && oldFormat.height() > 0) {
+        format.setWidth(oldFormat.width());
+        format.setHeight(oldFormat.height());
+    } else {
+        const int maxWidth = std::max(120, viewport()->width() - 48);
+        int width = image.width();
+        int height = image.height();
+        if (width > maxWidth) {
+            height = qRound(height * (static_cast<qreal>(maxWidth) / width));
+            width = maxWidth;
+        }
+        format.setWidth(width);
+        format.setHeight(height);
+    }
+    cursor.setCharFormat(format);
     // The previous file stays on disk until the window closes: an undo would
     // otherwise restore a reference to a deleted attachment.
 }
@@ -1779,9 +1928,32 @@ void NoteEditor::insertImagePath(const QString &path)
     format.setName(QUrl::fromLocalFile(path).toString());
     format.setWidth(width);
     format.setHeight(height);
+
     QTextCursor cursor = textCursor();
+    cursor.beginEditBlock();
+    if (cursor.hasSelection())
+        cursor.removeSelectedText();
+    if (!cursor.block().text().isEmpty()) {
+        // Images live in their own paragraph so the left handles can move the
+        // paragraph margin without dragging surrounding text along.
+        cursor.movePosition(QTextCursor::EndOfBlock);
+        cursor.insertBlock();
+    }
+    if (QTextList *list = cursor.currentList())
+        list->remove(cursor.block());
+    QTextBlockFormat imageBlock;
+    imageBlock.setAlignment(Qt::AlignLeft);
+    imageBlock.setLeftMargin(0);
+    imageBlock.setHeadingLevel(0);
+    imageBlock.setBackground(Qt::transparent);
+    cursor.setBlockFormat(imageBlock);
     cursor.insertImage(format);
-    setTextCursor(cursor); // keep typing after the image, not before it
+    cursor.insertBlock();
+    QTextBlockFormat afterBlock;
+    afterBlock.setLeftMargin(0);
+    cursor.setBlockFormat(afterBlock);
+    cursor.endEditBlock();
+    setTextCursor(cursor); // keep typing after the image paragraph
 }
 
 void NoteEditor::insertHorizontalRule()
@@ -2358,6 +2530,7 @@ void NoteEditor::mousePressEvent(QMouseEvent *event)
                 if (m_resizeHandle >= 0) {
                     const QRect rect = imageRectAt(hit);
                     m_resizeStartWidth = rect.width();
+                    m_resizeStartMargin = hit.block().blockFormat().leftMargin();
                     m_resizeAspect = rect.height() > 0 ? qreal(rect.width()) / rect.height() : 1.0;
                     m_resizeOrigin = event->pos();
                     m_resizeCursor = hit;
@@ -2402,15 +2575,34 @@ void NoteEditor::mouseMoveEvent(QMouseEvent *event)
 {
     if (m_imageResizing && !m_selectedImage.isNull()) {
         const int delta = event->pos().x() - m_resizeOrigin.x();
-        const int maxWidthByViewport = viewport()->width() - ImageEdgePadding;
         const qreal maxHeight = std::max(0, viewport()->height() - ImageEdgePadding);
         const int maxWidthByHeight = qRound(maxHeight * m_resizeAspect);
-        const int maxWidth = std::max(MinImageWidth,
-                                      std::min(maxWidthByViewport, maxWidthByHeight));
-        const int width = std::clamp(qRound(m_resizeStartWidth) + delta,
-                                     MinImageWidth, maxWidth);
+        const qreal minWidth = std::max<qreal>(MinImageWidth, MinImageHeight * m_resizeAspect);
+        const bool leftHandle = m_resizeHandle == 0 || m_resizeHandle == 2;
+
+        qreal width = m_resizeStartWidth;
+        qreal margin = m_resizeStartMargin;
+        if (leftHandle) {
+            // Keep the right edge fixed: moving the left edge right increases
+            // the paragraph margin and shrinks the image by the same amount.
+            const qreal maxMargin = std::max<qreal>(
+                0, m_resizeStartMargin + m_resizeStartWidth - minWidth);
+            margin = std::clamp(m_resizeStartMargin + delta, 0.0, maxMargin);
+            width = m_resizeStartWidth + m_resizeStartMargin - margin;
+        } else {
+            width = m_resizeStartWidth + delta;
+        }
+
+        const int maxWidthByViewport = qRound(viewport()->width() - ImageEdgePadding - margin);
+        const qreal maxWidth = std::max(minWidth, std::min<qreal>(maxWidthByViewport, maxWidthByHeight));
+        width = std::clamp(width, minWidth, maxWidth);
+        if (leftHandle) {
+            margin = std::max<qreal>(0, m_resizeStartMargin + m_resizeStartWidth - width);
+            setImageBlockMargin(m_resizeCursor, margin);
+        }
+
         // The aspect ratio is locked so a drag can never distort the picture.
-        applyImageSize(width, width / std::max<qreal>(m_resizeAspect, 0.01));
+        applyImageSize(width, std::max<qreal>(MinImageHeight, width / std::max<qreal>(m_resizeAspect, 0.01)));
         viewport()->update();
         event->accept();
         return;
@@ -2418,7 +2610,8 @@ void NoteEditor::mouseMoveEvent(QMouseEvent *event)
     if (!isReadOnly() && !m_selectedImage.isNull()) {
         const int handle = imageHandleAt(event->pos());
         if (handle >= 0) {
-            viewport()->setCursor(handle == 1 ? Qt::SizeFDiagCursor : Qt::SizeBDiagCursor);
+            viewport()->setCursor((handle == 0 || handle == 3) ? Qt::SizeFDiagCursor
+                                                               : Qt::SizeBDiagCursor);
             event->accept();
             return;
         }
@@ -2477,6 +2670,38 @@ QTextCursor NoteEditor::imageCursorAt(const QPoint &position)
     return QTextCursor();
 }
 
+bool NoteEditor::imageIsBlockLevel(const QTextCursor &imageCursor) const
+{
+    if (imageCursor.isNull())
+        return false;
+    QTextCursor after = imageCursor;
+    if (!after.movePosition(QTextCursor::Right))
+        return false;
+    QTextCursor blockCursor(after.block());
+    blockCursor.select(QTextCursor::BlockUnderCursor);
+    const QString raw = blockCursor.selectedText();
+    if (raw.count(QChar::ObjectReplacementCharacter) != 1)
+        return false;
+    QString text = raw;
+    text.remove(QChar::ObjectReplacementCharacter);
+    return text.trimmed().isEmpty();
+}
+
+void NoteEditor::setImageBlockMargin(const QTextCursor &imageCursor, qreal margin)
+{
+    if (imageCursor.isNull())
+        return;
+    QTextCursor after = imageCursor;
+    if (!after.movePosition(QTextCursor::Right))
+        return;
+    QTextCursor blockCursor(after.block());
+    QTextBlockFormat format = blockCursor.blockFormat();
+    if (qFuzzyCompare(format.leftMargin() + 1.0, margin + 1.0))
+        return;
+    format.setLeftMargin(std::max<qreal>(0, margin));
+    blockCursor.setBlockFormat(format);
+}
+
 QRect NoteEditor::imageRectAt(const QTextCursor &imageCursor) const
 {
     if (imageCursor.isNull())
@@ -2498,12 +2723,22 @@ QRect NoteEditor::imageRectAt(const QTextCursor &imageCursor) const
     if (width <= 0 || height <= 0)
         return QRect();
 
-    // cursorRect() gives the line box of the image position in viewport
-    // coordinates, which already accounts for scrolling.
-    const QRect line = cursorRect(imageCursor);
+    // The cursor that points at the image sits before it. For a block-level
+    // image the after-cursor gives the right edge; for an inline image the
+    // before-cursor is the reliable left/top anchor even when text wraps.
+    if (!imageIsBlockLevel(imageCursor)) {
+        const QRect line = cursorRect(imageCursor);
+        if (!line.isValid())
+            return QRect();
+        return QRect(line.left(), line.top(), qRound(width), qRound(height));
+    }
+    QTextCursor after = imageCursor;
+    if (!after.movePosition(QTextCursor::Right))
+        return QRect();
+    const QRect line = cursorRect(after);
     if (!line.isValid())
         return QRect();
-    return QRect(line.left(), line.top(), qRound(width), qRound(height));
+    return QRect(line.left() - qRound(width), line.top(), qRound(width), qRound(height));
 }
 
 int NoteEditor::imageHandleAt(const QPoint &position) const
@@ -2513,11 +2748,17 @@ int NoteEditor::imageHandleAt(const QPoint &position) const
     const QRect rect = imageRectAt(m_selectedImage);
     if (!rect.isValid())
         return -1;
-    // Only the right edge carries handles: the inline image is laid out from
-    // its left edge, so dragging a left handle cannot keep that edge anchored.
-    const QPoint corners[ImageHandleCount] = {rect.topRight(), rect.bottomRight()};
+    // A block-level image (its own paragraph) can move its left margin, so all
+    // four corners are resize handles. An inline image keeps the right pair.
+    const QPoint corners[ImageHandleCount] = {
+        rect.topLeft(), rect.topRight(), rect.bottomLeft(), rect.bottomRight()
+    };
+    const bool blockLevel = imageIsBlockLevel(m_selectedImage);
     for (int i = 0; i < ImageHandleCount; ++i) {
-        const QRect handle(corners[i].x() - ImageHandleSize / 2, corners[i].y() - ImageHandleSize / 2,
+        if (!blockLevel && (i == 0 || i == 2))
+            continue;
+        const QRect handle(corners[i].x() - ImageHandleSize / 2,
+                           corners[i].y() - ImageHandleSize / 2,
                            ImageHandleSize, ImageHandleSize);
         if (handle.contains(position))
             return i;

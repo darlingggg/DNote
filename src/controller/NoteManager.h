@@ -109,6 +109,16 @@ public:
     void expandDockedNote(const QString &id);
 
     /**
+     * @brief Collapses a note into the nearest edge rail.
+     */
+    void collapseNote(const QString &id);
+
+    /**
+     * @brief Returns whether deleting a note needs a confirmation dialog.
+     */
+    static bool requiresDeleteConfirmation(const Note &note);
+
+    /**
      * @brief Returns all notes, including archived and hidden ones.
      */
     QList<Note> notes() const { return m_notes; }
@@ -197,6 +207,12 @@ private:
     QRect nextGeometry() const;
 
     /**
+     * @brief Moves every note in one rail to a new edge.
+     */
+    void moveDockRail(DockEdge fromEdge, const QString &fromScreen,
+                      DockEdge toEdge, const QString &toScreen);
+
+    /**
      * @brief Shows a delete confirmation and performs the removal.
      */
     void confirmDelete(const QString &id, QWidget *parent);
@@ -209,7 +225,6 @@ private:
     void onSaveRequested(const Note &note);
     void onHideRequested(const QString &id);
     void onArchiveRequested(const QString &id);
-    void onDeleteRequested(const QString &id);
     void onReminderDue(const QString &id);
     void onDragFinished(const QString &id, const QPoint &globalPosition);
 

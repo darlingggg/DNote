@@ -74,8 +74,10 @@ public:
 
     /**
      * @brief Updates the displayed reminder without reloading the document.
+     * @param dateTime Reminder time; invalid when cleared.
+     * @param fired Whether the reminder already fired.
      */
-    void setReminder(const QDateTime &dateTime);
+    void setReminder(const QDateTime &dateTime, bool fired = false);
 
     /**
      * @brief Switches between read-only view and editable mode.
@@ -109,9 +111,9 @@ signals:
     void archiveRequested(const QString &id);
 
     /**
-     * @brief Requests permanently deleting this note.
+     * @brief Requests collapsing this note into the edge rail.
      */
-    void deleteRequested(const QString &id);
+    void collapseRequested(const QString &id);
 
     /**
      * @brief Reports a changed reminder time.

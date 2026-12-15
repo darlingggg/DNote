@@ -88,10 +88,10 @@ NoteTopBar::NoteTopBar(QWidget *parent)
     connect(archiveButton, &QToolButton::clicked, this, &NoteTopBar::archiveRequested);
     layout->addWidget(archiveButton);
 
-    auto *deleteButton = new IconButton(IconType::Trash, m_palette.ink, 22, this);
-    deleteButton->setToolTip(QStringLiteral("永久删除"));
-    connect(deleteButton, &QToolButton::clicked, this, &NoteTopBar::deleteRequested);
-    layout->addWidget(deleteButton);
+    auto *collapseButton = new IconButton(IconType::ChevronDown, m_palette.ink, 22, this);
+    collapseButton->setToolTip(QStringLiteral("收起"));
+    connect(collapseButton, &QToolButton::clicked, this, &NoteTopBar::collapseRequested);
+    layout->addWidget(collapseButton);
 
     setNoteColor(NoteColor::Yellow);
     setPinned(true);

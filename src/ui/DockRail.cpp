@@ -2,11 +2,14 @@
 
 #include "platform/X11Window.h"
 
+#include <QGuiApplication>
 #include <QHelpEvent>
+#include <QHideEvent>
 #include <QMenu>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
+#include <QScreen>
 #include <QShowEvent>
 #include <QToolTip>
 
@@ -149,43 +152,114 @@ void DockRail::paintEvent(QPaintEvent *)
 void DockRail::mousePressEvent(QMouseEvent *event)
 {
     const int index = tabAt(event->pos());
-    if (index < 0) {
-        QWidget::mousePressEvent(event);
-        return;
-    }
     if (event->button() == Qt::LeftButton) {
-        emit expandRequested(m_tabs.at(index).id);
+        cancelDrag();
+        m_dragging = true;
+        m_moved = false;
+        m_pressedTab = index;
+        m_pressGlobal = event->globalPosition().toPoint();
+        m_dragOffset = m_pressGlobal - frameGeometry().topLeft();
+        grabMouse();
+        QToolTip::hideText();
+        update();
         event->accept();
         return;
     }
     if (event->button() == Qt::RightButton) {
-        QMenu menu(this);
-        const QString id = m_tabs.at(index).id;
-        QAction *expand = menu.addAction(QStringLiteral("展开便签"));
-        QAction *archive = menu.addAction(QStringLiteral("完成并归档"));
-        menu.addSeparator();
-        QAction *remove = menu.addAction(QStringLiteral("永久删除"));
-        QAction *chosen = menu.exec(event->globalPosition().toPoint());
-        if (chosen == expand)
-            emit expandRequested(id);
-        else if (chosen == archive)
-            emit archiveRequested(id);
-        else if (chosen == remove)
-            emit deleteRequested(id);
-        event->accept();
-        return;
+        // A right click during a left drag consumes the left release; reset the
+        // drag before entering the nested menu event loop.
+        cancelDrag();
+        if (index >= 0) {
+            QMenu menu(this);
+            const QString id = m_tabs.at(index).id;
+            QAction *expand = menu.addAction(QStringLiteral("展开便签"));
+            QAction *archive = menu.addAction(QStringLiteral("完成并归档"));
+            menu.addSeparator();
+            QAction *remove = menu.addAction(QStringLiteral("永久删除"));
+            QAction *chosen = menu.exec(event->globalPosition().toPoint());
+            if (chosen == expand)
+                emit expandRequested(id);
+            else if (chosen == archive)
+                emit archiveRequested(id);
+            else if (chosen == remove)
+                emit deleteRequested(id);
+            event->accept();
+            return;
+        }
     }
     QWidget::mousePressEvent(event);
 }
 
 void DockRail::mouseMoveEvent(QMouseEvent *event)
 {
+    if (m_dragging && !(event->buttons() & Qt::LeftButton)) {
+        cancelDrag();
+    }
+    if (m_dragging) {
+        const QPoint global = event->globalPosition().toPoint();
+        if (!m_moved) {
+            if ((global - m_pressGlobal).manhattanLength() < 4)
+                return;
+            m_moved = true;
+            m_hoverIndex = -1;
+            QToolTip::hideText();
+            update();
+        }
+        move(global - m_dragOffset);
+        event->accept();
+        return;
+    }
     const int index = tabAt(event->pos());
     if (index != m_hoverIndex) {
         m_hoverIndex = index;
         update();
     }
     QWidget::mouseMoveEvent(event);
+}
+
+void DockRail::mouseReleaseEvent(QMouseEvent *event)
+{
+    if (m_dragging && event->button() == Qt::LeftButton) {
+        m_dragging = false;
+        releaseMouse();
+        const bool moved = m_moved;
+        const int pressedTab = m_pressedTab;
+        m_moved = false;
+        m_pressedTab = -1;
+        if (moved) {
+            QScreen *screen = QGuiApplication::screenAt(event->globalPosition().toPoint());
+            if (!screen)
+                screen = QGuiApplication::primaryScreen();
+            if (screen) {
+                const QRect available = screen->availableGeometry();
+                const DockEdge edge = edgeAt(event->globalPosition().toPoint(), available,
+                                             std::max(available.width(), available.height()));
+                emit moveRequested(edge == DockEdge::None ? m_edge : edge, screen->name());
+            }
+        } else if (pressedTab >= 0 && pressedTab < m_tabs.size()) {
+            emit expandRequested(m_tabs.at(pressedTab).id);
+        }
+        event->accept();
+        return;
+    }
+    QWidget::mouseReleaseEvent(event);
+}
+
+void DockRail::hideEvent(QHideEvent *event)
+{
+    cancelDrag();
+    QToolTip::hideText();
+    QWidget::hideEvent(event);
+}
+
+void DockRail::cancelDrag()
+{
+    if (!m_dragging)
+        return;
+    m_dragging = false;
+    m_moved = false;
+    m_pressedTab = -1;
+    releaseMouse();
 }
 
 bool DockRail::event(QEvent *event)

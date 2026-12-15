@@ -23,7 +23,7 @@ QString Note::displayTitle() const
 
 bool Note::isReminderDue(const QDateTime &now) const
 {
-    return reminderAt.isValid() && reminderAt <= now;
+    return reminderAt.isValid() && !reminderFired && reminderAt <= now;
 }
 
 QJsonObject Note::toJson() const
@@ -45,6 +45,7 @@ QJsonObject Note::toJson() const
     object.insert(QStringLiteral("createdAt"), createdAt.toString(Qt::ISODateWithMs));
     object.insert(QStringLiteral("updatedAt"), updatedAt.toString(Qt::ISODateWithMs));
     object.insert(QStringLiteral("reminderAt"), reminderAt.toString(Qt::ISODateWithMs));
+    object.insert(QStringLiteral("reminderFired"), reminderFired);
     object.insert(QStringLiteral("contentHtml"), contentHtml);
     object.insert(QStringLiteral("plainText"), plainText);
     object.insert(QStringLiteral("opacity"), opacity);
@@ -87,6 +88,9 @@ Note Note::fromJson(const QJsonObject &object)
     note.createdAt = QDateTime::fromString(object.value(QStringLiteral("createdAt")).toString(), Qt::ISODateWithMs);
     note.updatedAt = QDateTime::fromString(object.value(QStringLiteral("updatedAt")).toString(), Qt::ISODateWithMs);
     note.reminderAt = QDateTime::fromString(object.value(QStringLiteral("reminderAt")).toString(), Qt::ISODateWithMs);
+    note.reminderFired = object.value(QStringLiteral("reminderFired")).toBool(false);
+    if (!note.reminderAt.isValid())
+        note.reminderFired = false;
     note.contentHtml = object.value(QStringLiteral("contentHtml")).toString();
     note.plainText = object.value(QStringLiteral("plainText")).toString();
     note.opacity = std::clamp(object.value(QStringLiteral("opacity")).toDouble(1.0), 0.35, 1.0);

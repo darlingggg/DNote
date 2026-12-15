@@ -4,10 +4,12 @@
 #include "model/Note.h"
 
 #include <QList>
+#include <QPoint>
 #include <QSize>
 #include <QString>
 #include <QWidget>
 
+class QHideEvent;
 class QMenu;
 class QMouseEvent;
 class QShowEvent;
@@ -102,6 +104,11 @@ signals:
      */
     void deleteRequested(const QString &id);
 
+    /**
+     * @brief Requests moving the rail to another screen edge.
+     */
+    void moveRequested(DockEdge edge, const QString &screenName);
+
 protected:
     /**
      * @brief Paints the rail background and tabs.
@@ -109,7 +116,7 @@ protected:
     void paintEvent(QPaintEvent *event) override;
 
     /**
-     * @brief Expands a tab or opens its context menu.
+     * @brief Starts dragging the rail, expands a tab, or opens its menu.
      */
     void mousePressEvent(QMouseEvent *event) override;
 
@@ -117,6 +124,16 @@ protected:
      * @brief Tracks the hovered tab.
      */
     void mouseMoveEvent(QMouseEvent *event) override;
+
+    /**
+     * @brief Finishes a rail drag or activates the pressed tab.
+     */
+    void mouseReleaseEvent(QMouseEvent *event) override;
+
+    /**
+     * @brief Cancels an in-progress drag when the rail is hidden.
+     */
+    void hideEvent(QHideEvent *event) override;
 
     /**
      * @brief Shows a preview tooltip for the hovered tab.
@@ -144,8 +161,18 @@ private:
      */
     int tabAt(const QPoint &position) const;
 
+    /**
+     * @brief Releases the mouse grab and clears drag state.
+     */
+    void cancelDrag();
+
     DockEdge m_edge = DockEdge::None;
     QString m_screenName;
     QList<DockTab> m_tabs;
     int m_hoverIndex = -1;
+    bool m_dragging = false;
+    bool m_moved = false;
+    int m_pressedTab = -1;
+    QPoint m_pressGlobal;
+    QPoint m_dragOffset;
 };

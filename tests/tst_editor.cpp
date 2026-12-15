@@ -1079,7 +1079,153 @@ private slots:
         sendMouse(editor, QEvent::MouseMove, corner - QPoint(1000, 0), Qt::NoButton, Qt::LeftButton);
         sendMouse(editor, QEvent::MouseButtonRelease, corner - QPoint(1000, 0), Qt::LeftButton, Qt::NoButton);
 
-        QCOMPARE(qRound(imageFormatOf(findImageCursor(editor)).width()), 60);
+        const QTextImageFormat after = imageFormatOf(findImageCursor(editor));
+        QCOMPARE(qRound(after.width()), 48); // 24px minimum height, 2:1 ratio
+        QCOMPARE(qRound(after.height()), 24);
+    }
+
+    void imageLeftHandleKeepsRightEdge()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const QString path = directory.path() + QStringLiteral("/image.png");
+        QImage image(200, 100, QImage::Format_ARGB32);
+        image.fill(Qt::green);
+        QVERIFY(image.save(path));
+
+        NoteEditor editor;
+        editor.resize(400, 300);
+        editor.show();
+        editor.insertImagePath(path);
+        QApplication::processEvents();
+
+        const QTextCursor imageCursor = findImageCursor(editor);
+        QVERIFY(!imageCursor.isNull());
+        const QTextImageFormat before = imageFormatOf(imageCursor);
+        QTextCursor imageAfter = imageCursor;
+        QVERIFY(imageAfter.movePosition(QTextCursor::Right));
+        const QRect line = editor.cursorRect(imageAfter);
+        const int leftBefore = line.left() - qRound(before.width());
+        const int rightBefore = line.left();
+        QCOMPARE(imageAfter.block().blockFormat().leftMargin(), 0.0);
+
+        const QPoint topLeft(leftBefore, line.top());
+        sendMouse(editor, QEvent::MouseButtonPress, topLeft, Qt::LeftButton, Qt::LeftButton);
+        sendMouse(editor, QEvent::MouseMove, topLeft + QPoint(40, 0), Qt::NoButton, Qt::LeftButton);
+        sendMouse(editor, QEvent::MouseButtonRelease, topLeft + QPoint(40, 0), Qt::LeftButton, Qt::NoButton);
+
+        const QTextCursor resizedCursor = findImageCursor(editor);
+        const QTextImageFormat after = imageFormatOf(resizedCursor);
+        QCOMPARE(qRound(after.width()), 160);
+        QCOMPARE(qRound(after.height()), 80);
+        QTextCursor resizedAfter = resizedCursor;
+        QVERIFY(resizedAfter.movePosition(QTextCursor::Right));
+        QCOMPARE(qRound(resizedAfter.block().blockFormat().leftMargin()), 40);
+        const QRect resizedLine = editor.cursorRect(resizedAfter);
+        const int rightAfter = resizedLine.left();
+        QVERIFY2(std::abs(rightAfter - rightBefore) <= 2,
+                 qPrintable(QStringLiteral("right edge moved from %1 to %2")
+                                .arg(rightBefore).arg(rightAfter)));
+    }
+
+    void insertedImageOwnsItsParagraph()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const QString path = directory.path() + QStringLiteral("/image.png");
+        QImage image(120, 80, QImage::Format_ARGB32);
+        image.fill(Qt::yellow);
+        QVERIFY(image.save(path));
+
+        NoteEditor editor;
+        editor.resize(400, 300);
+        editor.show();
+        editor.setPlainText(QStringLiteral("before"));
+        QTextCursor cursor = editor.textCursor();
+        cursor.movePosition(QTextCursor::EndOfBlock);
+        editor.setTextCursor(cursor);
+        editor.insertImagePath(path);
+        QApplication::processEvents();
+
+        const QTextCursor imageCursor = findImageCursor(editor);
+        QVERIFY(!imageCursor.isNull());
+        QTextCursor imageAfter = imageCursor;
+        QVERIFY(imageAfter.movePosition(QTextCursor::Right));
+        const QTextBlock imageBlock = imageAfter.block();
+        QString blockText = imageBlock.text();
+        blockText.remove(QChar::ObjectReplacementCharacter);
+        QVERIFY2(blockText.trimmed().isEmpty(),
+                 qPrintable(blockText.toUtf8().toHex()));
+        QVERIFY(imageBlock.previous().text().contains(QStringLiteral("before")));
+        QVERIFY(imageBlock.next().isValid());
+        QVERIFY(imageBlock.next().text().isEmpty());
+    }
+
+    void blockImageGeometrySurvivesHtmlRoundTrip()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const QString path = directory.path() + QStringLiteral("/image.png");
+        QImage image(200, 100, QImage::Format_ARGB32);
+        image.fill(Qt::cyan);
+        QVERIFY(image.save(path));
+
+        NoteEditor editor;
+        editor.resize(400, 300);
+        editor.show();
+        editor.insertImagePath(path);
+        QApplication::processEvents();
+
+        const QTextCursor imageCursor = findImageCursor(editor);
+        QVERIFY(!imageCursor.isNull());
+        QTextCursor imageAfter = imageCursor;
+        QVERIFY(imageAfter.movePosition(QTextCursor::Right));
+        const QRect line = editor.cursorRect(imageAfter);
+        const QPoint topLeft(line.left() - 200, line.top());
+        sendMouse(editor, QEvent::MouseButtonPress, topLeft, Qt::LeftButton, Qt::LeftButton);
+        sendMouse(editor, QEvent::MouseMove, topLeft + QPoint(40, 0), Qt::NoButton, Qt::LeftButton);
+        sendMouse(editor, QEvent::MouseButtonRelease, topLeft + QPoint(40, 0), Qt::LeftButton, Qt::NoButton);
+
+        NoteEditor restored;
+        restored.loadHtml(editor.noteHtml());
+        const QTextCursor restoredCursor = findImageCursor(restored);
+        QVERIFY(!restoredCursor.isNull());
+        const QTextImageFormat format = imageFormatOf(restoredCursor);
+        QCOMPARE(qRound(format.width()), 160);
+        QTextCursor restoredAfter = restoredCursor;
+        QVERIFY(restoredAfter.movePosition(QTextCursor::Right));
+        QCOMPARE(qRound(restoredAfter.block().blockFormat().leftMargin()), 40);
+    }
+
+    void inlineImageWithWrappedTextKeepsResizeHandles()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const QString path = directory.path() + QStringLiteral("/image.png");
+        QImage image(200, 100, QImage::Format_ARGB32);
+        image.fill(Qt::magenta);
+        QVERIFY(image.save(path));
+
+        NoteEditor editor;
+        editor.resize(210, 300);
+        editor.show();
+        const QString html = QStringLiteral("<p><img src=\"%1\" width=\"200\" height=\"100\">"
+                                            "这是一段会换行的后续文字，用来验证内联图片的几何位置。</p>")
+                                 .arg(QUrl::fromLocalFile(path).toString());
+        editor.loadHtml(html);
+        QApplication::processEvents();
+
+        const QTextCursor imageCursor = findImageCursor(editor);
+        QVERIFY(!imageCursor.isNull());
+        const QTextImageFormat before = imageFormatOf(imageCursor);
+        const QRect line = editor.cursorRect(imageCursor);
+        const QPoint corner(line.left() + qRound(before.width()) - 1,
+                            line.top() + qRound(before.height()) - 1);
+        sendMouse(editor, QEvent::MouseButtonPress, corner, Qt::LeftButton, Qt::LeftButton);
+        sendMouse(editor, QEvent::MouseMove, corner - QPoint(20, 0), Qt::NoButton, Qt::LeftButton);
+        sendMouse(editor, QEvent::MouseButtonRelease, corner - QPoint(20, 0), Qt::LeftButton, Qt::NoButton);
+
+        QCOMPARE(qRound(imageFormatOf(findImageCursor(editor)).width()), 180);
     }
 
     static QTextTable *findTable(NoteEditor &editor)
@@ -1398,6 +1544,30 @@ private slots:
         QTest::keyClick(&editor, Qt::Key_Slash, Qt::ControlModifier);
         QVERIFY(editor.isSlashMenuVisible());
         QCOMPARE(editor.toPlainText(), QString());
+    }
+
+    void selectionToolBarShowsForSelection()
+    {
+        NoteEditor editor;
+        editor.resize(400, 300);
+        editor.show();
+        editor.activateWindow();
+        QVERIFY(QTest::qWaitForWindowActive(&editor));
+        editor.setEditing(true);
+        editor.setFocus();
+        editor.setPlainText(QStringLiteral("hello"));
+        editor.selectAll();
+        QApplication::processEvents();
+
+        QWidget *bar = editor.viewport()->findChild<QWidget *>(QStringLiteral("selectionToolBar"));
+        QVERIFY(bar);
+        QVERIFY(bar->isVisible());
+
+        QTextCursor cursor = editor.textCursor();
+        cursor.clearSelection();
+        editor.setTextCursor(cursor);
+        QApplication::processEvents();
+        QVERIFY(!bar->isVisible());
     }
 
     void typedUrlAndEmailBecomeLinks()

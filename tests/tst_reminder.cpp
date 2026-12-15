@@ -8,8 +8,8 @@ class TestReminderScheduler : public QObject
 {
     Q_OBJECT
 private slots:
-    // NoteManager::onReminderDue clears its own reminder and then rebuilds the
-    // pending set, which re-enters check(). The same id must not fire twice.
+    // NoteManager::onReminderDue marks the reminder as fired and then rebuilds
+    // the pending set, which re-enters check(). The same id must not fire twice.
     void firesEachReminderOnceWhenHandlerRebuildsPendingSet()
     {
         ReminderScheduler scheduler;
@@ -26,11 +26,11 @@ private slots:
         connect(&scheduler, &ReminderScheduler::reminderDue, &scheduler,
                 [&fired, &scheduler, &notes](const QString &id) {
                     fired.append(id);
-                    // NoteManager::onReminderDue clears the reminder of the
-                    // note it just handled, then rebuilds the pending set.
+                    // NoteManager::onReminderDue marks the reminder as fired,
+                    // then rebuilds the pending set.
                     for (Note &note : notes) {
                         if (note.id == id)
-                            note.reminderAt = QDateTime();
+                            note.reminderFired = true;
                     }
                     scheduler.setNotes(notes);
                 });
@@ -54,6 +54,23 @@ private slots:
                 [&fired](const QString &id) { fired.append(id); });
 
         scheduler.setNotes({note});
+        QVERIFY(fired.isEmpty());
+    }
+
+    void ignoresAlreadyFiredReminders()
+    {
+        ReminderScheduler scheduler;
+        Note note;
+        note.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        note.reminderAt = QDateTime::currentDateTime().addSecs(-60);
+        note.reminderFired = true;
+
+        QStringList fired;
+        connect(&scheduler, &ReminderScheduler::reminderDue, &scheduler,
+                [&fired](const QString &id) { fired.append(id); });
+
+        scheduler.setNotes({note});
+        scheduler.checkNow();
         QVERIFY(fired.isEmpty());
     }
 };

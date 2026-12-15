@@ -193,6 +193,15 @@ int NoteManager::archivedCount() const
     return count;
 }
 
+bool NoteManager::requiresDeleteConfirmation(const Note &note)
+{
+    if (!note.plainText.trimmed().isEmpty() || !note.attachments.isEmpty())
+        return true;
+    const QString html = note.contentHtml.toLower();
+    return html.contains(QStringLiteral("<img")) || html.contains(QStringLiteral("<table"))
+        || html.contains(QStringLiteral("<hr"));
+}
+
 QRect NoteManager::nextGeometry() const
 {
     QRect available;
@@ -270,12 +279,13 @@ NoteWindow *NoteManager::createWindow(Note &note)
     connect(window, &NoteWindow::saveRequested, this, &NoteManager::onSaveRequested);
     connect(window, &NoteWindow::hideRequested, this, &NoteManager::onHideRequested);
     connect(window, &NoteWindow::archiveRequested, this, &NoteManager::onArchiveRequested);
-    connect(window, &NoteWindow::deleteRequested, this, &NoteManager::onDeleteRequested);
+    connect(window, &NoteWindow::collapseRequested, this, &NoteManager::collapseNote);
     connect(window, &NoteWindow::dragFinished, this, &NoteManager::onDragFinished);
     connect(window, &NoteWindow::newNoteRequested, this, [this] { createNote(); });
     connect(window, &NoteWindow::reminderChanged, this, [this](const QString &id, const QDateTime &dateTime) {
         if (Note *stored = findNote(id)) {
             stored->reminderAt = dateTime;
+            stored->reminderFired = false;
             saveNote(*stored);
             updateReminders();
         }
@@ -299,6 +309,7 @@ void NoteManager::onSaveRequested(const Note &note)
     // window's hidden flag back into the stored note here.
     stored->geometry = note.geometry;
     stored->reminderAt = note.reminderAt;
+    stored->reminderFired = note.reminderFired;
     stored->contentHtml = note.contentHtml;
     stored->plainText = note.plainText;
     stored->collapsedTodos = note.collapsedTodos;
@@ -348,6 +359,7 @@ void NoteManager::archiveNote(const QString &id)
     // Archiving completes the note, so a pending reminder must not fire later
     // when the note is restored.
     note->reminderAt = QDateTime();
+    note->reminderFired = false;
     saveNote(*note);
     m_lastArchivedId = id;
     rebuildDockRails();
@@ -377,9 +389,39 @@ void NoteManager::restoreNote(const QString &id)
         m_archiveWindow->setNotes(archivedNotes());
 }
 
-void NoteManager::onDeleteRequested(const QString &id)
+void NoteManager::collapseNote(const QString &id)
 {
-    confirmDelete(id, m_windows.value(id));
+    Note *note = findNote(id);
+    if (!note || note->archived || note->dockEdge != DockEdge::None)
+        return;
+    NoteWindow *window = m_windows.value(id);
+    if (window)
+        window->flushSave();
+    note = findNote(id);
+    if (!note)
+        return;
+
+    QRect visual;
+    QScreen *screen = nullptr;
+    if (window) {
+        visual = window->geometry().adjusted(Theme::ShadowMargin, Theme::ShadowMargin,
+                                             -Theme::ShadowMargin, -Theme::ShadowMargin);
+        screen = QGuiApplication::screenAt(window->geometry().center());
+    } else {
+        visual = note->geometry.adjusted(Theme::ShadowMargin, Theme::ShadowMargin,
+                                         -Theme::ShadowMargin, -Theme::ShadowMargin);
+        screen = QGuiApplication::screenAt(note->geometry.center());
+    }
+    if (!screen)
+        screen = QGuiApplication::primaryScreen();
+    if (!screen)
+        return;
+    const QRect available = screen->availableGeometry();
+    const DockEdge edge = DockRail::edgeAt(
+        visual, visual.center(), available, std::max(available.width(), available.height()));
+    if (edge == DockEdge::None)
+        return;
+    dockNote(id, edge, screen->name());
 }
 
 bool NoteManager::deleteNotePermanently(const QString &id)
@@ -410,16 +452,29 @@ bool NoteManager::deleteNotePermanently(const QString &id)
 
 void NoteManager::confirmDelete(const QString &id, QWidget *parent)
 {
-    const Note *note = findNote(id);
-    if (!note)
+    NoteWindow *window = m_windows.value(id);
+    Note liveNote;
+    if (window) {
+        // The debounced save may not have reached disk yet; the delete
+        // confirmation must see the text the user just typed.
+        window->flushSave();
+        liveNote = window->note();
+    }
+    const Note *stored = findNote(id);
+    if (!stored)
         return;
+    const Note &note = window ? liveNote : *stored;
     QPointer<QWidget> parentGuard(parent);
-    const auto result = QMessageBox::question(parentGuard ? parentGuard.data() : nullptr,
-                                              QStringLiteral("删除便签"),
-                                              QStringLiteral("删除后无法恢复，确定删除这张便签吗？"),
-                                              QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
-    if (result != QMessageBox::Yes)
-        return;
+    // An empty note has nothing to lose; only ask when text, images, tables or
+    // separators exist.
+    if (requiresDeleteConfirmation(note)) {
+        const auto result = QMessageBox::question(parentGuard ? parentGuard.data() : nullptr,
+                                                  QStringLiteral("删除便签"),
+                                                  QStringLiteral("删除后无法恢复，确定删除这张便签吗？"),
+                                                  QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
+        if (result != QMessageBox::Yes)
+            return;
+    }
 
     if (!deleteNotePermanently(id)) {
         QMessageBox::warning(parentGuard ? parentGuard.data() : nullptr,
@@ -678,6 +733,12 @@ void NoteManager::rebuildDockRails()
             connect(rail, &DockRail::deleteRequested, this, [this, rail](const QString &id) {
                 confirmDelete(id, rail);
             });
+            const DockEdge fromEdge = it.value().edge;
+            const QString fromScreen = it.value().screen->name();
+            connect(rail, &DockRail::moveRequested, this,
+                    [this, fromEdge, fromScreen](DockEdge toEdge, const QString &toScreen) {
+                        moveDockRail(fromEdge, fromScreen, toEdge, toScreen);
+                    });
         }
         rail->setTabs(it.value().tabs);
         rail->setGeometry(DockRail::railGeometry(it.value().screen->availableGeometry(),
@@ -751,6 +812,26 @@ void NoteManager::onDragFinished(const QString &id, const QPoint &globalPosition
         dockNote(id, edge, screen->name());
 }
 
+void NoteManager::moveDockRail(DockEdge fromEdge, const QString &fromScreen,
+                               DockEdge toEdge, const QString &toScreen)
+{
+    if (toEdge == DockEdge::None)
+        return;
+    bool changed = false;
+    for (Note &note : m_notes) {
+        if (note.archived || note.hidden || note.dockEdge != fromEdge)
+            continue;
+        if (screenNameFor(note) != fromScreen)
+            continue;
+        note.dockEdge = toEdge;
+        note.dockScreen = toScreen;
+        saveNote(note);
+        changed = true;
+    }
+    if (changed)
+        rebuildDockRails();
+}
+
 void NoteManager::updateCounts()
 {
     const int active = activeCount();
@@ -769,17 +850,17 @@ void NoteManager::updateReminders()
 void NoteManager::onReminderDue(const QString &id)
 {
     Note *note = findNote(id);
-    if (!note || note->archived)
+    if (!note || note->archived || note->reminderFired)
         return;
     note->hidden = false;
-    note->reminderAt = QDateTime();
+    note->reminderFired = true;
     if (note->dockEdge != DockEdge::None) {
         note->dockEdge = DockEdge::None;
         note->dockScreen.clear();
         rebuildDockRails();
     }
     NoteWindow *window = createWindow(*note);
-    window->setReminder(QDateTime());
+    window->setReminder(note->reminderAt, true);
     window->show();
     window->raise();
     window->activateWindow();

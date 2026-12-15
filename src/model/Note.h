@@ -56,6 +56,7 @@ struct Note {
     QDateTime createdAt;        ///< Creation time.
     QDateTime updatedAt;        ///< Last modification time.
     QDateTime reminderAt;       ///< Reminder time; invalid when unset.
+    bool reminderFired = false; ///< Whether the reminder already fired.
     QString contentHtml;        ///< Rich text document stored as HTML.
     QString plainText;          ///< Plain-text mirror used for titles/search.
     QStringList attachments;    ///< Absolute paths of managed attachments.
