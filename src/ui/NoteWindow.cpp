@@ -63,7 +63,12 @@ NoteWindow::NoteWindow(const Note &note, QWidget *parent)
 
     buildUi();
     setChromeVisible(true);
+    m_editor->setLegacyLayout(m_note.layoutVersion < 2);
+    // The legacy migration compares quote colors against the note palette, so
+    // apply the real palette before loading the HTML.
+    m_editor->setNoteColor(m_note.color, m_note.customColor);
     m_editor->loadHtml(m_note.contentHtml);
+    m_note.layoutVersion = 2;
     m_editor->applyCollapsedTodos(m_note.collapsedTodos);
     applyColor();
     applyOpacity();
@@ -72,6 +77,9 @@ NoteWindow::NoteWindow(const Note &note, QWidget *parent)
     m_topBar->setPinned(m_note.pinned);
     updateReminderLabel();
     updateFormatState();
+    m_note.contentHtml = m_editor->noteHtml();
+    m_note.plainText = m_editor->toPlainText();
+    m_note.collapsedTodos = m_editor->collapsedTodoIndexes();
 
     winId();
     X11Window::setWindowTypeNormal(winId());
@@ -112,7 +120,7 @@ void NoteWindow::buildUi()
     auto *editorWrap = new QWidget(m_card);
     editorWrap->setAttribute(Qt::WA_TranslucentBackground);
     auto *editorLayout = new QVBoxLayout(editorWrap);
-    editorLayout->setContentsMargins(24, 18, 24, 6);
+    editorLayout->setContentsMargins(50, 18, 50, 6);
     editorLayout->setSpacing(0);
 
     m_editor = new NoteEditor(editorWrap);
@@ -152,7 +160,7 @@ void NoteWindow::connectSignals()
     connect(m_topBar, &NoteTopBar::hideRequested, this, [this] {
         m_note.hidden = true;
         hide();
-        emit saveRequested(m_note);
+        saveNow();
         emit hideRequested(m_note.id);
     });
     connect(m_topBar, &NoteTopBar::archiveRequested, this, [this] {
@@ -297,7 +305,10 @@ void NoteWindow::connectSignals()
 void NoteWindow::setNote(const Note &note)
 {
     m_note = note;
+    m_editor->setLegacyLayout(note.layoutVersion < 2);
+    m_editor->setNoteColor(note.color, note.customColor);
     m_editor->loadHtml(note.contentHtml);
+    m_note.layoutVersion = 2;
     m_editor->applyCollapsedTodos(note.collapsedTodos);
     m_topBar->setPinned(note.pinned);
     m_topBar->setReminderActive(note.reminderAt.isValid());
@@ -306,6 +317,9 @@ void NoteWindow::setNote(const Note &note)
     applyPinned();
     updateReminderLabel();
     updateFormatState();
+    m_note.contentHtml = m_editor->noteHtml();
+    m_note.plainText = m_editor->toPlainText();
+    m_note.collapsedTodos = m_editor->collapsedTodoIndexes();
 }
 
 void NoteWindow::setDefaultFontFamily(const QString &family)
@@ -491,7 +505,7 @@ void NoteWindow::closeEvent(QCloseEvent *event)
     if (!m_allowClose) {
         m_note.hidden = true;
         hide();
-        emit saveRequested(m_note);
+        saveNow();
         emit hideRequested(m_note.id);
         event->ignore();
         return;
@@ -782,7 +796,7 @@ void NoteWindow::showMoreMenu()
     fontMenu->setStyleSheet(menu.styleSheet());
     QActionGroup *fontGroup = new QActionGroup(fontMenu);
     fontGroup->setExclusive(true);
-    for (int size : {12, 13, 14, 15, 16, 18}) {
+    for (int size : {11, 12, 13, 14, 15, 16, 18}) {
         QAction *action = fontMenu->addAction(QStringLiteral("%1 pt").arg(size));
         action->setCheckable(true);
         action->setChecked(m_note.fontPointSize == size);

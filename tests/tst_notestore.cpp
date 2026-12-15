@@ -59,6 +59,24 @@ private slots:
         QCOMPARE(loaded.first().fontPointSize, 16);
     }
 
+    void legacyFontPointSizeAndLayoutVersionMigrate()
+    {
+        QJsonObject legacy;
+        legacy.insert(QStringLiteral("id"), QStringLiteral("legacy"));
+        legacy.insert(QStringLiteral("fontPointSize"), 13);
+        const Note migrated = Note::fromJson(legacy);
+        QCOMPARE(migrated.layoutVersion, 1);
+        QCOMPARE(migrated.fontPointSize, 11);
+
+        Note current;
+        current.id = QStringLiteral("current");
+        current.fontPointSize = 13;
+        current.layoutVersion = 2;
+        const Note restored = Note::fromJson(current.toJson());
+        QCOMPARE(restored.layoutVersion, 2);
+        QCOMPARE(restored.fontPointSize, 13);
+    }
+
     void badAppearanceFieldsAreDropped()
     {
         Note note;

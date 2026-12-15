@@ -117,7 +117,7 @@ QFont uiFont(int pointSize = 11);
 /**
  * @brief Returns the editor font at the requested point size.
  */
-QFont editorFont(int pointSize = 13);
+QFont editorFont(qreal pointSize = 11);
 
 /**
  * @brief Returns a heading font for level 1-3.

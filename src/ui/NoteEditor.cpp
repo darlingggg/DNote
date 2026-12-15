@@ -15,17 +15,21 @@
 #include <QHideEvent>
 #include <QMenu>
 #include <QFontDatabase>
+#include <QFontInfo>
 #include <QImage>
+#include <QInputMethodEvent>
 #include <QInputDialog>
 #include <QKeyEvent>
 #include <QLineEdit>
 #include <QMimeData>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPainterPath>
 #include <QPalette>
 #include <QPen>
 #include <QRegularExpression>
 #include <QScrollBar>
+#include <QHash>
 #include <QSignalBlocker>
 #include <QTextBlock>
 #include <QTextBlockFormat>
@@ -36,6 +40,7 @@
 #include <QTextList>
 #include <QTextListFormat>
 #include <QTextTable>
+#include <QTextTableCellFormat>
 #include <QTextTableFormat>
 #include <QTimer>
 #include <QToolButton>
@@ -47,9 +52,9 @@ namespace {
 
 // A quote is the only paragraph indented by this margin without a background,
 // which is what lets the quote bar survive an HTML round trip.
-constexpr qreal QuoteLeftMargin = 16;
-constexpr int QuoteBarWidth = 3;
-constexpr int QuoteBarGap = 10;
+constexpr qreal QuoteLeftMargin = 10;
+constexpr qreal LegacyQuoteLeftMargin = 16;
+constexpr int QuoteBarWidth = 2;
 constexpr int MaxSlashFilterLength = 12;
 constexpr Qt::Alignment HorizontalAlignmentMask =
     Qt::AlignLeft | Qt::AlignRight | Qt::AlignHCenter | Qt::AlignJustify;
@@ -57,12 +62,17 @@ constexpr Qt::Alignment HorizontalAlignmentMask =
 // One nesting level of a todo item. The indent is stored as a block margin so
 // that it survives the HTML round trip without a custom serialization. The
 // gutter reserves room for the fold triangle left of the checkbox.
-constexpr qreal TodoIndentStep = 24;
+constexpr qreal TodoIndentStep = 30;
+constexpr qreal LegacyTodoIndentStep = 24;
 constexpr qreal TodoGutter = 12;
 constexpr int MaxTodoLevel = 6;
 // Fold triangle, drawn in the gutter left of the checkbox glyph.
 constexpr int TodoTriangleHalf = 4;
 constexpr int TodoToggleHit = TodoGutter;
+// Yuque checkbox geometry: 16x16 box with a 4px radius, 5px before the text.
+constexpr qreal TodoBoxSize = 16;
+constexpr qreal TodoBoxGap = 5;
+constexpr qreal TodoBoxRadius = 4;
 // Image selection frame and resize handles. Left handles are available when
 // the image owns its paragraph and can shift that paragraph's left margin.
 constexpr int ImageHandleSize = 10;
@@ -74,17 +84,198 @@ constexpr int ImageEdgePadding = 20;
 // properties to HTML, so the state is persisted separately in the note.
 constexpr int TodoCollapsedProperty = QTextFormat::UserProperty + 1;
 
-// Heading sizes follow the body size so that enlarging the body never inverts
-// the hierarchy. At the default 13pt body this yields 19 / 17 / 15.
-constexpr qreal HeadingScale1 = 1.46;
-constexpr qreal HeadingScale2 = 1.31;
-constexpr qreal HeadingScale3 = 1.15;
+// At the default 11pt JetBrains Mono body (15px at 96dpi) these scales yield
+// the Yuque heading sizes: 28 / 24 / 20px.
+constexpr qreal HeadingScale1 = 28.0 / 15.0;
+constexpr qreal HeadingScale2 = 24.0 / 15.0;
+constexpr qreal HeadingScale3 = 20.0 / 15.0;
 
-// Paragraph line heights match the Windows client: relaxed body text, tighter
-// headings and code blocks with a visible background.
-constexpr qreal BodyLineHeightPercent = 162.0;
-constexpr qreal HeadingLineHeightPercent = 135.0;
-constexpr qreal CodeBlockLineHeightPercent = 150.0;
+// Yuque line heights as a multiple of the font's pixel size. Qt's proportional
+// line-height is relative to the font's natural height, so the layout uses
+// MinimumHeight with exact pixel line boxes instead.
+constexpr qreal BodyLineHeightRatio = 26.1 / 15.0;
+constexpr qreal Heading1LineHeightRatio = 38.0 / 28.0;
+constexpr qreal Heading2LineHeightRatio = 34.0 / 24.0;
+constexpr qreal Heading3LineHeightRatio = 30.0 / 20.0;
+
+// Yuque block spacing: paragraph bottom, list item bottom and heading margins.
+constexpr qreal ParagraphBottomSpacing = 7.83;
+constexpr qreal ListItemBottomSpacing = 3.915;
+constexpr qreal Heading1BottomSpacing = 19.0;
+constexpr qreal Heading2TopSpacing = 34.0;
+constexpr qreal Heading2BottomSpacing = 17.0;
+constexpr qreal Heading3TopSpacing = 30.0;
+constexpr qreal Heading3BottomSpacing = 15.0;
+constexpr qreal QuoteVerticalSpacing = 10.0;
+constexpr qreal RuleLineHeight = 31.0;
+
+// Yuque code blocks: 14px monospace text at 20.3px line height in a rounded
+// card with a 48px left inset (line-number gutter + line padding).
+constexpr qreal CodeBlockPointSize = 10.5;
+constexpr qreal CodeBlockLineHeightRatio = 20.3 / 14.0;
+constexpr qreal CodeBlockLeftInset = 48.0;
+constexpr qreal CodeBlockPadding = 9.0;
+constexpr qreal CodeBlockOuterMargin = 2.0;
+constexpr qreal CodeBlockRadius = 4.0;
+constexpr int CodeBlockProperty = QTextFormat::UserProperty + 2;
+
+const QString &horizontalRuleText()
+{
+    static const QString text = QStringLiteral("────────────────────────────────");
+    return text;
+}
+
+qreal fontPixelSizeFor(qreal pointSize)
+{
+    return QFontInfo(Theme::editorFont(pointSize)).pixelSize();
+}
+
+bool hasVisibleBackground(const QBrush &brush);
+
+bool isCodeBlockFormat(const QTextBlockFormat &format)
+{
+    return format.boolProperty(CodeBlockProperty) || hasVisibleBackground(format.background());
+}
+
+qreal targetLineHeightPixels(const QTextBlockFormat &format, qreal basePointSize)
+{
+    switch (format.headingLevel()) {
+    case 1:
+        return fontPixelSizeFor(qRound(basePointSize * HeadingScale1)) * Heading1LineHeightRatio;
+    case 2:
+        return fontPixelSizeFor(qRound(basePointSize * HeadingScale2)) * Heading2LineHeightRatio;
+    case 3:
+        return fontPixelSizeFor(qRound(basePointSize * HeadingScale3)) * Heading3LineHeightRatio;
+    default:
+        break;
+    }
+    if (isCodeBlockFormat(format))
+        return fontPixelSizeFor(CodeBlockPointSize) * CodeBlockLineHeightRatio;
+    return fontPixelSizeFor(basePointSize) * BodyLineHeightRatio;
+}
+
+bool applyBlockLineHeight(QTextBlockFormat &format, qreal basePointSize)
+{
+    const qreal target = targetLineHeightPixels(format, basePointSize);
+    // MinimumHeight keeps exact CSS pixel line boxes for Latin text while
+    // still allowing a taller CJK fallback glyph or an enlarged inline run to
+    // expand its line instead of clipping.
+    if (format.lineHeightType() == QTextBlockFormat::MinimumHeight
+        && qAbs(format.lineHeight() - target) < 0.01) {
+        return false;
+    }
+    format.setLineHeight(target, QTextBlockFormat::MinimumHeight);
+    return true;
+}
+
+void mapTableBlocks(QTextTable *table, QTextDocument *document,
+                    QHash<int, QTextTable *> &tableForBlock)
+{
+    if (!table)
+        return;
+    for (int row = 0; row < table->rows(); ++row) {
+        for (int column = 0; column < table->columns(); ++column) {
+            const QTextTableCell cell = table->cellAt(row, column);
+            for (QTextBlock block = document->findBlock(cell.firstPosition());
+                 block.isValid() && block.position() <= cell.lastPosition();
+                 block = block.next()) {
+                tableForBlock.insert(block.position(), table);
+            }
+        }
+    }
+}
+
+QHash<int, QTextTable *> tableBlockMap(QTextDocument *document)
+{
+    QHash<int, QTextTable *> tableForBlock;
+    for (QTextFrame *frame : document->rootFrame()->childFrames()) {
+        if (auto *table = qobject_cast<QTextTable *>(frame))
+            mapTableBlocks(table, document, tableForBlock);
+    }
+    return tableForBlock;
+}
+
+enum class LayoutRole {
+    Body,
+    Heading1,
+    Heading2,
+    Heading3,
+    ListItem,
+    Todo,
+    Quote,
+    Code,
+    Rule,
+    TableCell,
+};
+
+qreal bottomSpacingFor(LayoutRole role)
+{
+    switch (role) {
+    case LayoutRole::Heading1:
+        return Heading1BottomSpacing;
+    case LayoutRole::Heading2:
+        return Heading2BottomSpacing;
+    case LayoutRole::Heading3:
+        return Heading3BottomSpacing;
+    case LayoutRole::ListItem:
+    case LayoutRole::Todo:
+        return ListItemBottomSpacing;
+    case LayoutRole::Quote:
+        return QuoteVerticalSpacing;
+    case LayoutRole::Code:
+    case LayoutRole::Rule:
+    case LayoutRole::Body:
+    default:
+        return ParagraphBottomSpacing;
+    }
+}
+
+qreal topSpacingFor(LayoutRole role)
+{
+    switch (role) {
+    case LayoutRole::Heading2:
+        return Heading2TopSpacing;
+    case LayoutRole::Heading3:
+        return Heading3TopSpacing;
+    case LayoutRole::Quote:
+        return QuoteVerticalSpacing;
+    default:
+        return 0.0;
+    }
+}
+
+void applyTableCellFormat(QTextTableCellFormat &cellFormat, const QColor &border)
+{
+    cellFormat.clearBackground();
+    cellFormat.setPadding(0);
+    cellFormat.setTopPadding(5);
+    cellFormat.setBottomPadding(5);
+    cellFormat.setLeftPadding(8);
+    cellFormat.setRightPadding(8);
+    cellFormat.setBorder(1);
+    cellFormat.setBorderStyle(QTextFrameFormat::BorderStyle_Solid);
+    cellFormat.setBorderBrush(border);
+}
+
+void styleTableCells(QTextTable *table, const QColor &border, qreal basePointSize)
+{
+    if (!table)
+        return;
+    for (int row = 0; row < table->rows(); ++row) {
+        for (int column = 0; column < table->columns(); ++column) {
+            QTextTableCell cell = table->cellAt(row, column);
+            QTextTableCellFormat cellFormat = cell.format().toTableCellFormat();
+            applyTableCellFormat(cellFormat, border);
+            cell.setFormat(cellFormat);
+            QTextCursor cursor = cell.firstCursorPosition();
+            QTextBlockFormat blockFormat = cursor.blockFormat();
+            blockFormat.setTopMargin(0);
+            blockFormat.setBottomMargin(0);
+            applyBlockLineHeight(blockFormat, basePointSize);
+            cursor.setBlockFormat(blockFormat);
+        }
+    }
+}
 
 enum class SlashAction {
     Heading1, Heading2, Heading3, Body, BulletList, NumberList, Todo,
@@ -126,28 +317,6 @@ const QList<SlashCommand> &slashCommands()
 bool hasVisibleBackground(const QBrush &brush)
 {
     return brush.style() != Qt::NoBrush && brush.color().alpha() > 0;
-}
-
-qreal lineHeightPercentFor(const QTextBlockFormat &format)
-{
-    if (format.headingLevel() > 0)
-        return HeadingLineHeightPercent;
-    if (hasVisibleBackground(format.background()))
-        return CodeBlockLineHeightPercent;
-    return BodyLineHeightPercent;
-}
-
-// Applies the proportional line height that belongs to the block's current
-// style. Returns true when the format actually changed.
-bool applyLineHeight(QTextBlockFormat &format)
-{
-    const qreal percent = lineHeightPercentFor(format);
-    if (format.lineHeightType() == QTextBlockFormat::ProportionalHeight
-        && qFuzzyCompare(format.lineHeight() + 1.0, percent + 1.0)) {
-        return false;
-    }
-    format.setLineHeight(percent, QTextBlockFormat::ProportionalHeight);
-    return true;
 }
 
 bool isSafeLinkUrl(const QUrl &url)
@@ -206,18 +375,10 @@ Qt::Alignment markdownColumnAlignment(const QString &separator)
     return Qt::AlignLeft;
 }
 
-// Code runs must keep their fixed-width family when the note body font changes.
-bool isMonospaceFamily(const QString &family)
-{
-    return family.compare(QStringLiteral("Noto Sans Mono"), Qt::CaseInsensitive) == 0
-        || family.compare(QStringLiteral("DejaVu Sans Mono"), Qt::CaseInsensitive) == 0
-        || family.contains(QStringLiteral("Courier"), Qt::CaseInsensitive)
-        || family.compare(QStringLiteral("monospace"), Qt::CaseInsensitive) == 0;
-}
-
-// Recognizes inline-code/code-block character formats. The faint background tint
-// is specific to code; opaque backgrounds are user highlights and must not be
-// mistaken for code when toggling inline code or changing the default font.
+// Recognizes inline-code/code-block character formats. The alpha <= 32
+// background is the persisted inline-code marker; opaque backgrounds are user
+// highlights. Font families alone are never enough because the user may pick a
+// monospace family as the note body font.
 bool isCodeCharFormat(const QTextCharFormat &format)
 {
     if (format.fontFixedPitch())
@@ -225,12 +386,10 @@ bool isCodeCharFormat(const QTextCharFormat &format)
     const QBrush background = format.background();
     if (hasVisibleBackground(background) && background.color().alpha() <= 32)
         return true;
-    const QStringList families = format.fontFamilies().toStringList();
-    for (const QString &family : families) {
-        if (isMonospaceFamily(family))
-            return true;
-    }
-    return false;
+    // Inline code also keeps the complete code fallback chain even when a user
+    // highlight replaces its faint background marker. A monospace body font
+    // uses a different family list (the user family plus CJK fallbacks).
+    return format.fontFamilies().toStringList() == Theme::codeFontFamilies();
 }
 
 enum class MarkdownBlock {
@@ -239,7 +398,7 @@ enum class MarkdownBlock {
 
 // Applies one pasted line's block style, reusing the editor's own constants so
 // a pasted block looks exactly like a typed one.
-void applyMarkdownBlock(QTextCursor &cursor, MarkdownBlock kind)
+void applyMarkdownBlock(QTextCursor &cursor, MarkdownBlock kind, qreal basePointSize)
 {
     const bool wantsList = kind == MarkdownBlock::Bullet || kind == MarkdownBlock::Number;
     const int style = kind == MarkdownBlock::Number ? QTextListFormat::ListDecimal
@@ -259,6 +418,7 @@ void applyMarkdownBlock(QTextCursor &cursor, MarkdownBlock kind)
     format.setTopMargin(0);
     format.setBottomMargin(0);
     format.setBackground(Qt::transparent);
+    format.clearProperty(CodeBlockProperty);
     // insertBlock() inherits the previous block's indent, which would otherwise
     // accumulate down the pasted text.
     format.setIndent(0);
@@ -276,16 +436,15 @@ void applyMarkdownBlock(QTextCursor &cursor, MarkdownBlock kind)
         format.setLeftMargin(QuoteLeftMargin);
         break;
     case MarkdownBlock::Code:
-        format.setBackground(QColor(0, 0, 0, 16));
-        format.setLeftMargin(10);
-        format.setRightMargin(10);
-        format.setTopMargin(4);
-        format.setBottomMargin(4);
+        format.setProperty(CodeBlockProperty, true);
+        format.setBackground(QColor(0, 0, 0, 1));
+        format.setLeftMargin(CodeBlockLeftInset);
+        format.setRightMargin(0);
         break;
     default:
         break;
     }
-    applyLineHeight(format);
+    applyBlockLineHeight(format, basePointSize);
     cursor.setBlockFormat(format);
 
     if (!wantsList || list)
@@ -352,8 +511,9 @@ NoteEditor::NoteEditor(QWidget *parent)
     // empty list, quote or code block does not show it again.
     m_placeholder = QStringLiteral("写下就好...");
     document()->setDocumentMargin(0);
-    document()->setDefaultFont(Theme::editorFont(13));
-    setFont(Theme::editorFont(13));
+    document()->setIndentWidth(30.0);
+    document()->setDefaultFont(Theme::editorFont(11));
+    setFont(Theme::editorFont(11));
     m_appliedFontFamily = bodyFontFamily();
     runCleanDocumentTransaction([] {});
     setTextColor(m_palette.ink);
@@ -440,15 +600,439 @@ QStringList NoteEditor::bodyFontFamilies() const
     return Theme::fontFamiliesFor(effectiveFontFamily());
 }
 
-void NoteEditor::normalizeBlockLineHeights()
+bool NoteEditor::applyLineHeight(QTextBlockFormat &format) const
 {
-    for (QTextBlock block = document()->firstBlock(); block.isValid(); block = block.next()) {
-        QTextBlockFormat format = block.blockFormat();
-        if (!applyLineHeight(format))
+    return applyBlockLineHeight(format, m_baseFontPointSize);
+}
+
+// Clears the old shaded and bold first row from legacy tables.
+static void migrateLegacyTableHeaders(QTextDocument *document)
+{
+    for (QTextFrame *frame : document->rootFrame()->childFrames()) {
+        auto *table = qobject_cast<QTextTable *>(frame);
+        if (!table || table->format().toTableFormat().headerRowCount() <= 0)
             continue;
-        QTextCursor cursor(block);
-        cursor.setBlockFormat(format);
+        for (int column = 0; column < table->columns(); ++column) {
+            QTextTableCell cell = table->cellAt(0, column);
+            QTextTableCellFormat cellFormat = cell.format().toTableCellFormat();
+            cellFormat.clearBackground();
+            cell.setFormat(cellFormat);
+            for (QTextBlock cellBlock = document->findBlock(cell.firstPosition());
+                 cellBlock.isValid() && cellBlock.position() <= cell.lastPosition();
+                 cellBlock = cellBlock.next()) {
+                if (cellBlock.text().isEmpty())
+                    continue;
+                QTextCursor cursor(cellBlock);
+                cursor.select(QTextCursor::BlockUnderCursor);
+                QTextCharFormat plain;
+                plain.setFontWeight(QFont::Normal);
+                cursor.mergeCharFormat(plain);
+            }
+        }
     }
+}
+
+void NoteEditor::setLegacyLayout(bool legacy)
+{
+    m_legacyLayout = legacy;
+}
+
+void NoteEditor::migrateLegacyLayout()
+{
+    if (!m_legacyLayout)
+        return;
+    m_legacyLayout = false;
+    const QHash<int, QTextTable *> tableForBlock = tableBlockMap(document());
+    migrateLegacyTableHeaders(document());
+    for (QTextBlock block = document()->firstBlock(); block.isValid(); block = block.next()) {
+        QTextBlockFormat blockFormat = block.blockFormat();
+        const bool inTable = tableForBlock.contains(block.position());
+        const bool codeBlock = !inTable && isCodeBlockFormat(blockFormat);
+        const QString text = block.text();
+        const bool todo = !inTable && !codeBlock
+            && (text.startsWith(QStringLiteral("☐ ")) || text.startsWith(QStringLiteral("☑ ")));
+        bool formatChanged = false;
+        if (todo) {
+            const qreal oldMargin = blockFormat.leftMargin();
+            const int level = oldMargin < TodoGutter ? 0
+                : std::clamp(qRound((oldMargin - TodoGutter) / LegacyTodoIndentStep), 0, MaxTodoLevel);
+            const qreal newMargin = TodoGutter + level * TodoIndentStep;
+            if (!qFuzzyCompare(blockFormat.leftMargin() + 1.0, newMargin + 1.0)) {
+                blockFormat.setLeftMargin(newMargin);
+                formatChanged = true;
+            }
+        }
+        const bool legacyQuote = !inTable && !codeBlock && !todo
+            && !hasVisibleBackground(blockFormat.background())
+            && qFuzzyCompare(blockFormat.leftMargin() + 1.0, LegacyQuoteLeftMargin + 1.0)
+            && !text.contains(QChar::ObjectReplacementCharacter);
+        if (legacyQuote) {
+            blockFormat.setLeftMargin(QuoteLeftMargin);
+            formatChanged = true;
+        }
+        if (formatChanged) {
+            QTextCursor cursor(block);
+            cursor.setBlockFormat(blockFormat);
+        }
+        if (codeBlock)
+            continue;
+        if (!inTable && blockFormat.headingLevel() > 0) {
+            applyParagraphFont(blockFormat.headingLevel(), block);
+            continue;
+        }
+        const int end = block.position() + block.length() - 1;
+        for (int position = block.position(); position < end; ++position) {
+            QTextCursor probe(document());
+            probe.setPosition(position + 1);
+            const QTextCharFormat current = probe.charFormat();
+            QTextCharFormat patch;
+            bool changed = false;
+            if (isCodeCharFormat(current)) {
+                if (current.fontFamilies().toStringList() != Theme::codeFontFamilies()) {
+                    patch.setFontFamilies(Theme::codeFontFamilies());
+                    changed = true;
+                }
+                if (!qFuzzyCompare(current.fontPointSize() + 1.0, qreal(m_baseFontPointSize) + 1.0)) {
+                    patch.setFontPointSize(m_baseFontPointSize);
+                    changed = true;
+                }
+                if (!current.fontFixedPitch()) {
+                    patch.setFontFixedPitch(true);
+                    changed = true;
+                }
+                const QBrush background = current.background();
+                if (background.style() != Qt::NoBrush
+                    && background.color().alpha() > 0
+                    && background.color().alpha() <= 32
+                    && background.color().alpha() != 1) {
+                    patch.setBackground(QColor(0, 0, 0, 1));
+                    changed = true;
+                }
+            } else {
+                const qreal size = current.fontPointSize();
+                if (size > 0 && qAbs(size - 13.0) < 0.01 && m_baseFontPointSize != 13) {
+                    patch.setFontPointSize(m_baseFontPointSize);
+                    changed = true;
+                }
+            }
+            if (legacyQuote && current.foreground().style() != Qt::NoBrush
+                && current.foreground().color().rgba() == m_palette.secondary.rgba()) {
+                patch.setForeground(m_palette.ink);
+                changed = true;
+            }
+            if (changed) {
+                QTextCursor cursor(document());
+                cursor.setPosition(position);
+                cursor.movePosition(QTextCursor::Right, QTextCursor::KeepAnchor);
+                cursor.mergeCharFormat(patch);
+            }
+        }
+    }
+}
+
+void NoteEditor::rememberTableBlocks(QTextTable *table)
+{
+    if (table && !m_pendingTables.contains(table))
+        m_pendingTables.append(table);
+}
+
+// Sets the table frame top margin from the preceding block role; bottom stays 0
+// because the next block owns the collapsed spacing after the table.
+static void updateTableTopMargin(QTextTable *table, bool prevVisible, LayoutRole prevRole)
+{
+    if (!table)
+        return;
+    QTextTableFormat tableFormat = table->format().toTableFormat();
+    qreal topMargin = 0.0;
+    if (prevVisible) {
+        topMargin = prevRole == LayoutRole::Code
+            ? CodeBlockOuterMargin + std::max(bottomSpacingFor(LayoutRole::Code), 0.0)
+            : std::max(bottomSpacingFor(prevRole), 0.0);
+    }
+    if (qFuzzyCompare(tableFormat.topMargin() + 1.0, topMargin + 1.0)
+        && qFuzzyCompare(tableFormat.bottomMargin() + 1.0, 1.0)) {
+        return;
+    }
+    tableFormat.setTopMargin(topMargin);
+    tableFormat.setBottomMargin(0.0);
+    table->setFormat(tableFormat);
+}
+
+struct BlockLayoutEntry {
+    QTextBlock block;
+    LayoutRole role = LayoutRole::Body;
+    bool visible = false;
+    bool inTable = false;
+    QTextTable *table = nullptr;
+};
+
+// Classifies every document block for line-height and vertical-spacing normalization.
+// tableForBlock maps cell-block positions to their owning table, including tables
+// created inside an open edit block (where rootFrame child frames are not visible).
+static QList<BlockLayoutEntry> collectBlockLayoutEntries(
+    QTextDocument *document, const QHash<int, QTextTable *> &tableForBlock)
+{
+    QList<BlockLayoutEntry> entries;
+    entries.reserve(document->blockCount());
+    for (QTextBlock block = document->firstBlock(); block.isValid(); block = block.next()) {
+        const QTextBlockFormat format = block.blockFormat();
+        QTextTable *table = tableForBlock.value(block.position(), nullptr);
+        const bool inTable = table != nullptr;
+        const bool code = !inTable && isCodeBlockFormat(format);
+        const QString text = block.text();
+        const bool todo = !inTable && !code
+            && (text.startsWith(QStringLiteral("☐ ")) || text.startsWith(QStringLiteral("☑ ")));
+        const bool rule = !inTable && !code && text == horizontalRuleText();
+        const bool quote = !inTable && !code && !todo && !rule
+            && !hasVisibleBackground(format.background())
+            && (qFuzzyCompare(format.leftMargin() + 1.0, QuoteLeftMargin + 1.0)
+                || qFuzzyCompare(format.leftMargin() + 1.0, LegacyQuoteLeftMargin + 1.0))
+            && !text.contains(QChar::ObjectReplacementCharacter);
+        LayoutRole role = LayoutRole::Body;
+        if (inTable)
+            role = LayoutRole::TableCell;
+        else if (code)
+            role = LayoutRole::Code;
+        else if (todo)
+            role = LayoutRole::Todo;
+        else if (rule)
+            role = LayoutRole::Rule;
+        else if (quote)
+            role = LayoutRole::Quote;
+        else if (block.textList() != nullptr)
+            role = LayoutRole::ListItem;
+        else if (format.headingLevel() == 1)
+            role = LayoutRole::Heading1;
+        else if (format.headingLevel() == 2)
+            role = LayoutRole::Heading2;
+        else if (format.headingLevel() == 3)
+            role = LayoutRole::Heading3;
+        entries.append({block, role, block.isVisible(), inTable, table});
+    }
+    return entries;
+}
+
+// Applies role-owned block format properties and the target pixel line height.
+static bool prepareBlockLayout(LayoutRole role, QTextBlockFormat &format, qreal basePointSize)
+{
+    bool changed = false;
+    if (role == LayoutRole::Code) {
+        if (!format.boolProperty(CodeBlockProperty)) {
+            format.setProperty(CodeBlockProperty, true);
+            changed = true;
+        }
+        const QColor marker(0, 0, 0, 1);
+        const QBrush background = format.background();
+        if (background.style() == Qt::NoBrush || background.color() != marker) {
+            format.setBackground(marker);
+            changed = true;
+        }
+        if (!qFuzzyCompare(format.leftMargin() + 1.0, CodeBlockLeftInset + 1.0)) {
+            format.setLeftMargin(CodeBlockLeftInset);
+            changed = true;
+        }
+        if (!qFuzzyCompare(format.rightMargin() + 1.0, 1.0)) {
+            format.setRightMargin(0);
+            changed = true;
+        }
+    } else if (format.boolProperty(CodeBlockProperty)) {
+        format.clearProperty(CodeBlockProperty);
+        changed = true;
+    }
+
+    if (role == LayoutRole::Quote
+        && qFuzzyCompare(format.leftMargin() + 1.0, LegacyQuoteLeftMargin + 1.0)) {
+        format.setLeftMargin(QuoteLeftMargin);
+        changed = true;
+    } else if (role == LayoutRole::Todo && format.leftMargin() < TodoGutter) {
+        format.setLeftMargin(TodoGutter);
+        changed = true;
+    }
+
+    if (role == LayoutRole::Rule) {
+        const qreal target = RuleLineHeight * fontPixelSizeFor(basePointSize) / 15.0;
+        if (format.lineHeightType() != QTextBlockFormat::MinimumHeight
+            || qAbs(format.lineHeight() - target) > 0.01) {
+            format.setLineHeight(target, QTextBlockFormat::MinimumHeight);
+            changed = true;
+        }
+    } else if (applyBlockLineHeight(format, basePointSize)) {
+        changed = true;
+    }
+    return changed;
+}
+
+// Marks code/rule/todo glyphs and clears legacy completed-todo text styling.
+static void normalizeBlockCharFormat(const QTextBlock &block, LayoutRole role,
+                              const QColor &ink, const QColor &muted)
+{
+    if (role == LayoutRole::Code) {
+        QTextCharFormat expected;
+        expected.setFontFamilies(Theme::codeFontFamilies());
+        expected.setFontPointSize(CodeBlockPointSize);
+        expected.setFontFixedPitch(true);
+        expected.setForeground(ink);
+        bool matches = false;
+        if (block.length() > 1) {
+            QTextCursor probe(block);
+            probe.setPosition(block.position() + 1);
+            const QTextCharFormat current = probe.charFormat();
+            matches = current.fontFixedPitch()
+                && qAbs(current.fontPointSize() - CodeBlockPointSize) < 0.01
+                && current.fontFamilies().toStringList() == Theme::codeFontFamilies()
+                && current.foreground().color().rgba() == ink.rgba();
+        } else {
+            const QTextCharFormat current = block.charFormat();
+            matches = current.fontFixedPitch()
+                && qAbs(current.fontPointSize() - CodeBlockPointSize) < 0.01
+                && current.fontFamilies().toStringList() == Theme::codeFontFamilies();
+        }
+        if (!matches) {
+            QTextCursor cursor(block);
+            cursor.select(QTextCursor::BlockUnderCursor);
+            if (cursor.hasSelection()) {
+                cursor.mergeCharFormat(expected);
+            } else {
+                QTextCursor blockCursor(block);
+                blockCursor.mergeCharFormat(expected);
+            }
+        }
+    } else if (role == LayoutRole::Rule) {
+        if (block.length() > 1) {
+            QTextCursor probe(block);
+            probe.setPosition(block.position() + 1);
+            if (probe.charFormat().foreground().color().alpha() != 0) {
+                QTextCursor cursor(block);
+                cursor.select(QTextCursor::BlockUnderCursor);
+                QTextCharFormat hidden;
+                hidden.setForeground(QColor(0, 0, 0, 0));
+                cursor.mergeCharFormat(hidden);
+            }
+        }
+    } else if (role == LayoutRole::Todo) {
+        QTextCursor probe(block);
+        probe.setPosition(block.position() + 1);
+        const QTextCharFormat first = probe.charFormat();
+        if (first.foreground().color().alpha() != 0 || first.fontStrikeOut()) {
+            QTextCursor cursor(block);
+            cursor.setPosition(block.position());
+            cursor.setPosition(block.position() + 1, QTextCursor::KeepAnchor);
+            QTextCharFormat glyph;
+            glyph.setForeground(QColor(0, 0, 0, 0));
+            glyph.setFontStrikeOut(false);
+            cursor.mergeCharFormat(glyph);
+        }
+        if (block.text().startsWith(QStringLiteral("☑ "))) {
+            QTextCursor body(block);
+            body.setPosition(block.position() + 1);
+            body.setPosition(block.position() + block.length() - 1, QTextCursor::KeepAnchor);
+            if (body.hasSelection()) {
+                const QTextCharFormat current = body.charFormat();
+                if (current.fontStrikeOut()
+                    || (current.foreground().style() != Qt::NoBrush
+                        && current.foreground().color().rgba() == muted.rgba())) {
+                    QTextCharFormat fix;
+                    fix.setFontStrikeOut(false);
+                    fix.setForeground(ink);
+                    body.mergeCharFormat(fix);
+                }
+            }
+        }
+    }
+}
+
+void NoteEditor::normalizeBlockLayout()
+{
+    if (m_normalizingLayout)
+        return;
+    m_normalizingLayout = true;
+
+    QHash<int, QTextTable *> tableForBlock = tableBlockMap(document());
+    for (QTextTable *table : m_pendingTables)
+        mapTableBlocks(table, document(), tableForBlock);
+    const QList<BlockLayoutEntry> entries = collectBlockLayoutEntries(document(), tableForBlock);
+
+    QList<LayoutRole> nextVisibleRole(entries.size());
+    QList<bool> hasNextVisible(entries.size());
+    bool sawNext = false;
+    LayoutRole nextRole = LayoutRole::Body;
+    for (int i = entries.size() - 1; i >= 0; --i) {
+        nextVisibleRole[i] = nextRole;
+        hasNextVisible[i] = sawNext;
+        if (entries.at(i).visible) {
+            nextRole = entries.at(i).role;
+            sawNext = true;
+        }
+    }
+
+    bool prevVisible = false;
+    bool inTableRun = false;
+    LayoutRole prevRole = LayoutRole::Body;
+    for (int i = 0; i < entries.size(); ++i) {
+        const BlockLayoutEntry &entry = entries.at(i);
+        QTextBlockFormat format = entry.block.blockFormat();
+        bool formatChanged = false;
+
+        if (entry.inTable) {
+            if (!inTableRun) {
+                inTableRun = true;
+                updateTableTopMargin(entry.table, prevVisible, prevRole);
+            }
+        } else if (inTableRun) {
+            inTableRun = false;
+            prevVisible = true;
+            prevRole = LayoutRole::TableCell;
+        }
+
+        if (prepareBlockLayout(entry.role, format, m_baseFontPointSize)) {
+            formatChanged = true;
+        }
+
+        qreal topMargin = 0.0;
+        qreal bottomMargin = 0.0;
+        if (!entry.inTable && entry.visible) {
+            if (entry.role == LayoutRole::Code) {
+                const bool previousIsCode = prevVisible && prevRole == LayoutRole::Code;
+                if (!previousIsCode) {
+                    topMargin = (prevVisible ? bottomSpacingFor(prevRole) : 0.0)
+                        + CodeBlockOuterMargin + CodeBlockPadding;
+                }
+                const bool nextIsCode = hasNextVisible.at(i)
+                    && nextVisibleRole.at(i) == LayoutRole::Code;
+                bottomMargin = nextIsCode ? 0.0 : CodeBlockPadding;
+            } else if (prevVisible && prevRole == LayoutRole::Quote
+                       && entry.role == LayoutRole::Quote) {
+                topMargin = 0.0;
+            } else if (prevVisible && prevRole == LayoutRole::Code) {
+                topMargin = CodeBlockOuterMargin
+                    + std::max(bottomSpacingFor(LayoutRole::Code), topSpacingFor(entry.role));
+            } else if (prevVisible) {
+                topMargin = std::max(bottomSpacingFor(prevRole), topSpacingFor(entry.role));
+            } else {
+                topMargin = topSpacingFor(entry.role);
+            }
+        }
+        if (!qFuzzyCompare(format.topMargin() + 1.0, topMargin + 1.0)) {
+            format.setTopMargin(topMargin);
+            formatChanged = true;
+        }
+        if (!qFuzzyCompare(format.bottomMargin() + 1.0, bottomMargin + 1.0)) {
+            format.setBottomMargin(bottomMargin);
+            formatChanged = true;
+        }
+        if (formatChanged) {
+            QTextCursor cursor(entry.block);
+            cursor.setBlockFormat(format);
+        }
+        normalizeBlockCharFormat(entry.block, entry.role, m_palette.ink, m_palette.muted);
+
+        if (!entry.inTable && entry.visible) {
+            prevVisible = true;
+            prevRole = entry.role;
+        }
+    }
+    m_pendingTables.clear();
+    m_normalizingLayout = false;
 }
 
 void NoteEditor::runCleanDocumentTransaction(const std::function<void()> &edit)
@@ -458,7 +1042,7 @@ void NoteEditor::runCleanDocumentTransaction(const std::function<void()> &edit)
     {
         const QSignalBlocker blocker(this);
         edit();
-        normalizeBlockLineHeights();
+        normalizeBlockLayout();
     }
     document()->setUndoRedoEnabled(previous);
     document()->clearUndoRedoStacks();
@@ -577,17 +1161,21 @@ void NoteEditor::applyInkColor(const Theme::NotePalette &oldPalette,
             const QBrush foreground = characterFormat.foreground();
             const QColor current = foreground.color();
             QTextCharFormat patch;
-            if (characterFormat.isAnchor() || current == oldPalette.link) {
+            auto sameColor = [](const QColor &left, const QColor &right) {
+                return left.rgba() == right.rgba();
+            };
+            if (characterFormat.isAnchor() || sameColor(current, oldPalette.link)) {
                 // Links keep the palette link color instead of following the ink.
                 patch.setForeground(newPalette.link);
-            } else if (current == oldPalette.secondary) {
+            } else if (sameColor(current, oldPalette.secondary)) {
                 patch.setForeground(newPalette.secondary);
-            } else if (current == oldPalette.muted) {
+            } else if (sameColor(current, oldPalette.muted)) {
                 patch.setForeground(newPalette.muted);
             } else {
                 const bool unset = foreground.style() == Qt::NoBrush;
-                if (!unset && current != oldInk && current != legacyDefault
-                    && current != QColor(Qt::black) && current != QColor(Qt::white))
+                if (!unset && !sameColor(current, oldInk) && !sameColor(current, legacyDefault)
+                    && !sameColor(current, QColor(Qt::black))
+                    && !sameColor(current, QColor(Qt::white)))
                     continue;
                 patch.setForeground(newInk);
             }
@@ -613,17 +1201,22 @@ void NoteEditor::loadHtml(const QString &html)
     clearImageSelection();
     m_appliedFontFamily.clear();
     if (html.trimmed().isEmpty()) {
+        m_legacyLayout = false;
         runCleanDocumentTransaction([this] { clear(); });
         return;
     }
     // Loading is not an edit: do not report it as a content change. Older
     // notes have no line-height metadata, so normalize every block (including
     // table cells) before the undo state is restored.
-    runCleanDocumentTransaction([this, &html] { setHtml(sanitizeHtml(html)); });
+    runCleanDocumentTransaction([this, &html] {
+        setHtml(sanitizeHtml(html));
+        migrateLegacyLayout();
+    });
     // A freshly parsed document carries no fold state and nothing hidden.
     // Normalizing the todo gutter here keeps that migration out of the undo
     // stack and out of the modified flag.
     applyTodoVisibility();
+    refreshTablePalette();
     document()->clearUndoRedoStacks();
     document()->setModified(false);
 }
@@ -667,8 +1260,25 @@ void NoteEditor::setBaseFontPointSize(int pointSize)
     document()->setDefaultFont(font);
     setFont(font);
 
-    if (document()->isEmpty())
+    if (document()->isEmpty()) {
+        // The first block still owns an absolute line height even before any
+        // text is typed, so refresh it for the new base size. Keep this
+        // non-undoable on a fresh note instead of adding a format-only undo step.
+        const bool hadUndo = document()->availableUndoSteps() > 0;
+        const bool previous = document()->isUndoRedoEnabled();
+        if (!hadUndo)
+            document()->setUndoRedoEnabled(false);
+        {
+            QSignalBlocker blocker(this);
+            normalizeBlockLayout();
+        }
+        if (!hadUndo) {
+            document()->setUndoRedoEnabled(previous);
+            document()->clearUndoRedoStacks();
+            document()->setModified(false);
+        }
         return;
+    }
 
     // Only text still using the old body size follows the new one; explicit
     // per-selection sizes chosen with the size menu must survive a reload or a
@@ -684,10 +1294,15 @@ void NoteEditor::setBaseFontPointSize(int pointSize)
         QTextCursor edit(document());
         edit.beginEditBlock();
         for (QTextBlock block = document()->firstBlock(); block.isValid(); block = block.next()) {
-            if (block.blockFormat().headingLevel() != 0)
+            const QTextBlockFormat blockFormat = block.blockFormat();
+            if (blockFormat.headingLevel() != 0) {
+                applyParagraphFont(blockFormat.headingLevel(), block);
                 continue;
-            if (hasVisibleBackground(block.blockFormat().background()))
+            }
+            if (hasVisibleBackground(blockFormat.background())
+                || blockFormat.boolProperty(CodeBlockProperty)) {
                 continue;
+            }
             const int end = block.position() + block.length() - 1;
             for (int position = block.position(); position < end; ++position) {
                 QTextCursor probe(document());
@@ -703,6 +1318,7 @@ void NoteEditor::setBaseFontPointSize(int pointSize)
                 cursor.mergeCharFormat(format);
             }
         }
+        normalizeBlockLayout();
         edit.endEditBlock();
     }
     if (!hadUndo) {
@@ -723,6 +1339,8 @@ void NoteEditor::setHeadingLevel(int level)
         --end; // a selection ending at a paragraph start must not touch the next one
     QTextBlock block = document()->findBlock(cursor.selectionStart());
     const QTextBlock lastBlock = document()->findBlock(end);
+    QTextCursor edit(document());
+    edit.beginEditBlock();
     for (; block.isValid(); block = block.next()) {
         QTextCursor blockCursor(block);
         QTextBlockFormat blockFormat = blockCursor.blockFormat();
@@ -733,6 +1351,8 @@ void NoteEditor::setHeadingLevel(int level)
         if (block == lastBlock)
             break;
     }
+    normalizeBlockLayout();
+    edit.endEditBlock();
     emit formatStateChanged();
 }
 
@@ -770,7 +1390,7 @@ void NoteEditor::applyParagraphFont(int level, const QTextBlock &block)
 
 void NoteEditor::refreshTablePalette()
 {
-    const QColor headerBackground = m_palette.paper.darker(105);
+    const QColor codeFill(0, 0, 0, 1);
     bool needsUpdate = false;
     for (QTextFrame *frame : document()->rootFrame()->childFrames()) {
         auto *table = qobject_cast<QTextTable *>(frame);
@@ -779,9 +1399,14 @@ void NoteEditor::refreshTablePalette()
         const QTextTableFormat format = table->format().toTableFormat();
         if (format.borderBrush().color() != m_palette.separator)
             needsUpdate = true;
-        if (format.headerRowCount() > 0) {
+        for (int row = 0; row < table->rows() && !needsUpdate; ++row) {
             for (int column = 0; column < table->columns(); ++column) {
-                if (table->cellAt(0, column).format().background().color() != headerBackground) {
+                const QTextTableCellFormat cellFormat =
+                    table->cellAt(row, column).format().toTableCellFormat();
+                if (!qFuzzyCompare(cellFormat.topPadding() + 1.0, 6.0)
+                    || !qFuzzyCompare(cellFormat.leftPadding() + 1.0, 9.0)
+                    || !qFuzzyCompare(cellFormat.topBorder() + 1.0, 2.0)
+                    || cellFormat.topBorderBrush().color() != m_palette.separator) {
                     needsUpdate = true;
                     break;
                 }
@@ -789,6 +1414,17 @@ void NoteEditor::refreshTablePalette()
         }
         if (needsUpdate)
             break;
+    }
+    if (!needsUpdate) {
+        for (QTextBlock block = document()->firstBlock(); block.isValid(); block = block.next()) {
+            if (!isCodeBlockFormat(block.blockFormat()))
+                continue;
+            const QBrush background = block.blockFormat().background();
+            if (background.style() == Qt::NoBrush || background.color() != codeFill) {
+                needsUpdate = true;
+                break;
+            }
+        }
     }
     if (!needsUpdate)
         return;
@@ -804,19 +1440,31 @@ void NoteEditor::refreshTablePalette()
             if (!table)
                 continue;
             QTextTableFormat format = table->format().toTableFormat();
-            if (format.borderBrush().color() != m_palette.separator) {
+            if (format.borderBrush().color() != m_palette.separator || !format.borderCollapse()) {
                 format.setBorderBrush(m_palette.separator);
+                format.setBorderCollapse(true);
                 table->setFormat(format);
             }
-            if (format.headerRowCount() > 0) {
+            for (int row = 0; row < table->rows(); ++row) {
                 for (int column = 0; column < table->columns(); ++column) {
-                    if (table->cellAt(0, column).format().background().color() == headerBackground)
-                        continue;
-                    QTextCharFormat cellFormat = table->cellAt(0, column).format();
-                    cellFormat.setBackground(headerBackground);
-                    table->cellAt(0, column).setFormat(cellFormat);
+                    QTextTableCellFormat cellFormat =
+                        table->cellAt(row, column).format().toTableCellFormat();
+                    applyTableCellFormat(cellFormat, m_palette.separator);
+                    table->cellAt(row, column).setFormat(cellFormat);
                 }
             }
+        }
+        for (QTextBlock block = document()->firstBlock(); block.isValid(); block = block.next()) {
+            if (!isCodeBlockFormat(block.blockFormat()))
+                continue;
+            QTextBlockFormat blockFormat = block.blockFormat();
+            if (blockFormat.background().color() == codeFill
+                && blockFormat.background().style() != Qt::NoBrush) {
+                continue;
+            }
+            blockFormat.setBackground(codeFill);
+            QTextCursor cursor(block);
+            cursor.setBlockFormat(blockFormat);
         }
     }
     if (!hadUndo) {
@@ -874,23 +1522,17 @@ void NoteEditor::insertTable(int rows, int columns)
     format.setBorder(1);
     format.setBorderBrush(m_palette.separator);
     format.setBorderStyle(QTextFrameFormat::BorderStyle_Solid);
-    format.setCellPadding(6);
+    format.setBorderCollapse(true);
+    format.setCellPadding(0);
     format.setCellSpacing(0);
     format.setWidth(QTextLength(QTextLength::PercentageLength, 100));
     format.setHeaderRowCount(1);
     QTextTable *table = cursor.insertTable(rowCount, columnCount, format);
-    for (int column = 0; column < columnCount; ++column) {
-        QTextCharFormat cellFormat = table->cellAt(0, column).format();
-        cellFormat.setBackground(m_palette.paper.darker(105));
-        table->cellAt(0, column).setFormat(cellFormat);
-    }
-    QTextCursor after(document());
-    after.setPosition(std::min(table->lastPosition() + 1, document()->characterCount() - 1));
-    if (after.atEnd())
-        after.insertBlock();
+    styleTableCells(table, m_palette.separator, m_baseFontPointSize);
+    rememberTableBlocks(table);
     cursor = table->cellAt(0, 0).firstCursorPosition();
     setTextCursor(cursor);
-    normalizeBlockLineHeights();
+    normalizeBlockLayout();
     cursor.endEditBlock();
     emit formatStateChanged();
 }
@@ -904,7 +1546,9 @@ void NoteEditor::addTableRowAfter()
     QTextCursor edit(document());
     edit.beginEditBlock();
     table->insertRows(row + 1, 1);
-    normalizeBlockLineHeights();
+    styleTableCells(table, m_palette.separator, m_baseFontPointSize);
+    rememberTableBlocks(table);
+    normalizeBlockLayout();
     edit.endEditBlock();
     emit formatStateChanged();
 }
@@ -918,7 +1562,9 @@ void NoteEditor::addTableColumnAfter()
     QTextCursor edit(document());
     edit.beginEditBlock();
     table->insertColumns(column + 1, 1);
-    normalizeBlockLineHeights();
+    styleTableCells(table, m_palette.separator, m_baseFontPointSize);
+    rememberTableBlocks(table);
+    normalizeBlockLayout();
     edit.endEditBlock();
     emit formatStateChanged();
 }
@@ -932,11 +1578,6 @@ void NoteEditor::toggleTableHeaderRow()
     const bool enable = tableFormat.headerRowCount() == 0;
     tableFormat.setHeaderRowCount(enable ? 1 : 0);
     table->setFormat(tableFormat);
-    for (int column = 0; column < table->columns(); ++column) {
-        QTextCharFormat cellFormat = table->cellAt(0, column).format();
-        cellFormat.setBackground(enable ? m_palette.paper.darker(105) : QColor(Qt::transparent));
-        table->cellAt(0, column).setFormat(cellFormat);
-    }
     emit formatStateChanged();
 }
 
@@ -1020,6 +1661,8 @@ void NoteEditor::toggleList(int style)
 {
     QTextCursor cursor = textCursor();
     QTextBlock block = cursor.block();
+    QTextCursor edit(document());
+    edit.beginEditBlock();
     QTextList *current = cursor.currentList();
     if (current) {
         const bool sameStyle = current->format().style() == style;
@@ -1028,8 +1671,12 @@ void NoteEditor::toggleList(int style)
         blockFormat.setIndent(0);
         applyLineHeight(blockFormat);
         cursor.setBlockFormat(blockFormat);
-        if (sameStyle)
+        if (sameStyle) {
+            normalizeBlockLayout();
+            edit.endEditBlock();
+            emit formatStateChanged();
             return;
+        }
     }
     QTextBlockFormat lineFormat = cursor.blockFormat();
     if (applyLineHeight(lineFormat))
@@ -1038,6 +1685,8 @@ void NoteEditor::toggleList(int style)
     listFormat.setStyle(static_cast<QTextListFormat::Style>(style));
     listFormat.setIndent(1);
     cursor.createList(listFormat);
+    normalizeBlockLayout();
+    edit.endEditBlock();
     emit formatStateChanged();
 }
 
@@ -1110,8 +1759,8 @@ void NoteEditor::shiftTodoLevel(const QTextBlock &block, int delta)
         applyLineHeight(format);
         blockCursor.setBlockFormat(format);
     }
-    cursor.endEditBlock();
     applyTodoVisibility();
+    cursor.endEditBlock();
 }
 
 void NoteEditor::applyTodoVisibility()
@@ -1162,6 +1811,7 @@ void NoteEditor::applyTodoVisibility()
         // Hiding a block does not invalidate the cached document size on its
         // own, so the layout has to be told that the whole document changed.
         document()->markContentsDirty(0, document()->characterCount());
+        normalizeBlockLayout();
         viewport()->update();
     }
     m_applyingTodoVisibility = false;
@@ -1239,12 +1889,18 @@ void NoteEditor::toggleTodo()
         format.setProperty(TodoCollapsedProperty, false);
     } else {
         cursor.movePosition(QTextCursor::StartOfBlock);
-        cursor.insertText(QStringLiteral("☐ "));
+        QTextCharFormat glyph;
+        glyph.setForeground(QColor(0, 0, 0, 0));
+        cursor.insertText(QStringLiteral("☐"), glyph);
+        QTextCharFormat base;
+        base.setForeground(m_palette.ink);
+        cursor.insertText(QStringLiteral(" "), base);
         // The gutter leaves room for the fold triangle.
         format.setLeftMargin(std::max<qreal>(format.leftMargin(), TodoGutter));
     }
     applyLineHeight(format);
     cursor.setBlockFormat(format);
+    normalizeBlockLayout();
     cursor.endEditBlock();
     emit formatStateChanged();
 }
@@ -1258,15 +1914,17 @@ void NoteEditor::toggleTodoAtBlock(const QTextBlock &block)
     cursor.movePosition(QTextCursor::NextCharacter, QTextCursor::KeepAnchor);
     // Replace the box glyph only. Inserting "☑ " over a one-character
     // selection would leave the original space behind on every toggle.
-    cursor.insertText(nowChecked ? QStringLiteral("☑") : QStringLiteral("☐"));
+    QTextCharFormat glyph;
+    glyph.setForeground(QColor(0, 0, 0, 0));
+    cursor.insertText(nowChecked ? QStringLiteral("☑") : QStringLiteral("☐"), glyph);
 
     QTextCursor textCursor(block);
     textCursor.movePosition(QTextCursor::StartOfBlock);
     textCursor.movePosition(QTextCursor::NextCharacter);
     textCursor.movePosition(QTextCursor::EndOfBlock, QTextCursor::KeepAnchor);
     QTextCharFormat format;
-    format.setFontStrikeOut(nowChecked);
-    format.setForeground(nowChecked ? m_palette.muted : m_palette.ink);
+    format.setFontStrikeOut(false);
+    format.setForeground(m_palette.ink);
     textCursor.mergeCharFormat(format);
     cursor.endEditBlock();
 }
@@ -1283,9 +1941,11 @@ void NoteEditor::toggleInlineCode()
         format.setBackground(Qt::transparent);
     } else {
         format.setFontFamilies(Theme::codeFontFamilies());
-        format.setFontPointSize(11.5);
+        format.setFontPointSize(m_baseFontPointSize);
         format.setFontFixedPitch(true);
-        format.setBackground(QColor(0, 0, 0, 18));
+        // Alpha 1 is a persistence marker for HTML round trips; the visible
+        // pill is painted by paintEvent.
+        format.setBackground(QColor(0, 0, 0, 1));
     }
     mergeCurrentCharFormat(format);
     emit formatStateChanged();
@@ -1304,14 +1964,16 @@ void NoteEditor::toggleCodeBlock()
 void NoteEditor::applyCodeBlockFormat()
 {
     QTextCursor cursor = textCursor();
+    QTextCursor edit(document());
+    edit.beginEditBlock();
     QTextBlockFormat blockFormat = cursor.blockFormat();
     if (m_codeBlockMode) {
-        blockFormat.setBackground(QColor(0, 0, 0, 16));
-        blockFormat.setLeftMargin(10);
-        blockFormat.setRightMargin(10);
-        blockFormat.setTopMargin(4);
-        blockFormat.setBottomMargin(4);
+        blockFormat.setProperty(CodeBlockProperty, true);
+        blockFormat.setBackground(QColor(0, 0, 0, 1));
+        blockFormat.setLeftMargin(CodeBlockLeftInset);
+        blockFormat.setRightMargin(0);
     } else {
+        blockFormat.clearProperty(CodeBlockProperty);
         blockFormat.setBackground(Qt::transparent);
         blockFormat.setLeftMargin(0);
         blockFormat.setRightMargin(0);
@@ -1324,12 +1986,14 @@ void NoteEditor::applyCodeBlockFormat()
     QTextCharFormat charFormat;
     if (m_codeBlockMode) {
         charFormat.setFontFamilies(Theme::codeFontFamilies());
-        charFormat.setFontPointSize(11.5);
+        charFormat.setFontPointSize(CodeBlockPointSize);
         charFormat.setFontFixedPitch(true);
+        charFormat.setForeground(m_palette.ink);
     } else {
         charFormat.setFontFamilies(bodyFontFamilies());
         charFormat.setFontPointSize(m_baseFontPointSize);
         charFormat.setFontFixedPitch(false);
+        charFormat.setForeground(m_palette.ink);
     }
     QTextCursor blockCursor(cursor.block());
     blockCursor.select(QTextCursor::BlockUnderCursor);
@@ -1337,6 +2001,8 @@ void NoteEditor::applyCodeBlockFormat()
         blockCursor.mergeCharFormat(charFormat);
     else
         mergeCurrentCharFormat(charFormat); // empty paragraph: format the next typed character
+    normalizeBlockLayout();
+    edit.endEditBlock();
     emit formatStateChanged();
 }
 
@@ -1397,19 +2063,23 @@ void NoteEditor::normalizeEmptyDocument()
 void NoteEditor::applyQuoteFormat(bool on)
 {
     QTextCursor cursor = textCursor();
+    QTextCursor edit(document());
+    edit.beginEditBlock();
     QTextBlockFormat blockFormat = cursor.blockFormat();
     blockFormat.setLeftMargin(on ? QuoteLeftMargin : 0);
     applyLineHeight(blockFormat);
     cursor.setBlockFormat(blockFormat);
 
     QTextCharFormat charFormat;
-    charFormat.setForeground(on ? m_palette.secondary : m_palette.ink);
+    charFormat.setForeground(m_palette.ink);
     QTextCursor blockCursor(cursor.block());
     blockCursor.select(QTextCursor::BlockUnderCursor);
     if (blockCursor.hasSelection())
         blockCursor.mergeCharFormat(charFormat);
     else
         mergeCurrentCharFormat(charFormat);
+    normalizeBlockLayout();
+    edit.endEditBlock();
 }
 
 void NoteEditor::toggleQuote()
@@ -1421,6 +2091,8 @@ void NoteEditor::toggleQuote()
 void NoteEditor::convertBlockToBody()
 {
     QTextCursor cursor = textCursor();
+    QTextCursor edit(document());
+    edit.beginEditBlock();
     QTextBlockFormat blockFormat = cursor.blockFormat();
     blockFormat.setHeadingLevel(0);
     blockFormat.setLeftMargin(0);
@@ -1428,6 +2100,7 @@ void NoteEditor::convertBlockToBody()
     blockFormat.setTopMargin(0);
     blockFormat.setBottomMargin(0);
     blockFormat.setBackground(Qt::transparent);
+    blockFormat.clearProperty(CodeBlockProperty);
     applyLineHeight(blockFormat);
     cursor.setBlockFormat(blockFormat);
     m_codeBlockMode = false;
@@ -1444,6 +2117,8 @@ void NoteEditor::convertBlockToBody()
         blockCursor.mergeCharFormat(charFormat);
     else
         mergeCurrentCharFormat(charFormat);
+    normalizeBlockLayout();
+    edit.endEditBlock();
     emit formatStateChanged();
 }
 
@@ -1788,26 +2463,122 @@ void NoteEditor::applySlashCommand(int row)
     emit formatStateChanged();
 }
 
-void NoteEditor::paintEvent(QPaintEvent *event)
+void NoteEditor::paintInlineCodePills(QPainter &painter) const
 {
-    QTextEdit::paintEvent(event);
-
-    QPainter painter(viewport());
-    painter.setPen(Qt::NoPen);
-    painter.setBrush(QColor(0, 0, 0, 46));
-
-    if (showsPlaceholder()) {
-        painter.setPen(m_palette.muted);
-        // Draw at the first block's text origin so the hint lines up with the
-        // cursor even when the paragraph still carries an indent.
-        painter.drawText(cursorRect(QTextCursor(document()->firstBlock())),
-                         Qt::AlignLeft | Qt::AlignTop, m_placeholder);
-        painter.setPen(Qt::NoPen);
-        painter.setBrush(QColor(0, 0, 0, 46));
+    painter.save();
+    painter.setRenderHint(QPainter::Antialiasing, true);
+    const qreal pillHeight = fontPixelSizeFor(m_baseFontPointSize) + 4.0;
+    QColor fill = m_palette.ink;
+    fill.setAlpha(18);
+    const QColor border = m_palette.separator;
+    for (QTextBlock block = document()->firstBlock(); block.isValid(); block = block.next()) {
+        if (!block.isVisible() || isCodeBlockFormat(block.blockFormat()) || !block.layout())
+            continue;
+        QTextLayout *layout = block.layout();
+        if (layout->lineCount() == 0)
+            continue;
+        const QRect firstLine = cursorRect(QTextCursor(block));
+        const qreal lineHeight = targetLineHeightPixels(block.blockFormat(), m_baseFontPointSize);
+        if (firstLine.bottom() + lineHeight < 0 || firstLine.top() > viewport()->height())
+            continue;
+        for (QTextBlock::iterator it = block.begin(); !it.atEnd(); ++it) {
+            const QTextFragment fragment = it.fragment();
+            if (!fragment.isValid() || !isCodeCharFormat(fragment.charFormat()))
+                continue;
+            const int start = fragment.position() - block.position();
+            const int end = start + fragment.length();
+            for (int lineIndex = 0; lineIndex < layout->lineCount(); ++lineIndex) {
+                const QTextLine line = layout->lineAt(lineIndex);
+                const int lineStart = line.textStart();
+                const int lineEnd = lineStart + line.textLength();
+                const int segStart = std::max(start, lineStart);
+                const int segEnd = std::min(end, lineEnd);
+                if (segStart >= segEnd)
+                    continue;
+                QTextCursor lineCursor(block);
+                lineCursor.setPosition(block.position() + lineStart);
+                const QRect lineRect = cursorRect(lineCursor);
+                const qreal baseX = lineRect.x() - line.cursorToX(lineStart);
+                const qreal x1 = baseX + line.cursorToX(segStart);
+                const qreal x2 = baseX + line.cursorToX(segEnd);
+                const qreal top = lineRect.top() + (lineHeight - pillHeight) / 2.0;
+                const QRectF pill(x1 - 5.0, top, (x2 - x1) + 10.0, pillHeight);
+                painter.setPen(QPen(border, 1));
+                painter.setBrush(fill);
+                painter.drawRoundedRect(pill.adjusted(0.5, 0.5, -0.5, -0.5), 4.0, 4.0);
+            }
+        }
     }
+    painter.restore();
+}
+
+void NoteEditor::paintCodeBlockCards(QPainter &painter) const
+{
+    painter.save();
+    painter.setRenderHint(QPainter::Antialiasing, true);
+    const qreal lineHeight = fontPixelSizeFor(CodeBlockPointSize) * CodeBlockLineHeightRatio;
+    QColor fill = m_palette.ink;
+    fill.setAlpha(16);
+    const QColor border = m_palette.separator;
+    const QColor numberColor = m_palette.secondary;
+    QFont numberFont = Theme::editorFont(CodeBlockPointSize);
+    numberFont.setFamilies(Theme::codeFontFamilies());
+
+    QList<QTextBlock> run;
+    auto flush = [&] {
+        if (run.isEmpty())
+            return;
+        const QTextBlock first = run.first();
+        const QTextBlock last = run.last();
+        const QRect firstRect = cursorRect(QTextCursor(first));
+        const QRect lastRect = cursorRect(QTextCursor(last));
+        const qreal topLine = firstRect.top();
+        const int lastLineCount = last.layout() ? std::max(1, last.layout()->lineCount()) : 1;
+        const qreal bottomLine = lastRect.top() + lastLineCount * lineHeight;
+        const QRectF card(0.0, topLine - CodeBlockPadding, viewport()->width(),
+                          (bottomLine - topLine) + 2.0 * CodeBlockPadding);
+        if (card.bottom() >= 0 && card.top() <= viewport()->height()) {
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(fill);
+            painter.drawRoundedRect(card, CodeBlockRadius, CodeBlockRadius);
+            painter.setBrush(Qt::NoBrush);
+            painter.setPen(QPen(border, 1));
+            painter.drawRoundedRect(card.adjusted(0.5, 0.5, -0.5, -0.5),
+                                    CodeBlockRadius, CodeBlockRadius);
+
+            painter.setFont(numberFont);
+            painter.setPen(numberColor);
+            int number = 1;
+            for (const QTextBlock &block : run) {
+                // One logical block is one source line; wrapped continuation
+                // lines must not consume extra line numbers.
+                const QRect lineRect = cursorRect(QTextCursor(block));
+                const QRectF numberRect(0.0, lineRect.top(), 39.0, lineHeight);
+                painter.drawText(numberRect, Qt::AlignRight | Qt::AlignVCenter,
+                                 QString::number(number));
+                ++number;
+            }
+        }
+        run.clear();
+    };
 
     for (QTextBlock block = document()->firstBlock(); block.isValid(); block = block.next()) {
-        if (!isQuoteBlock(block))
+        if (!block.isVisible() || !isCodeBlockFormat(block.blockFormat())) {
+            flush();
+            continue;
+        }
+        run.append(block);
+    }
+    flush();
+    painter.restore();
+}
+
+void NoteEditor::paintQuoteBarsAndRules(QPainter &painter) const
+{
+    QColor quoteColor = m_palette.ink;
+    quoteColor.setAlpha(46);
+    for (QTextBlock block = document()->firstBlock(); block.isValid(); block = block.next()) {
+        if (!block.isVisible() || !isQuoteBlock(block))
             continue;
         const QRect top = cursorRect(QTextCursor(block));
         if (!top.isValid())
@@ -1815,19 +2586,63 @@ void NoteEditor::paintEvent(QPaintEvent *event)
         const qreal height = block.layout() ? block.layout()->boundingRect().height() : top.height();
         if (top.top() > viewport()->height() || top.top() + height < 0)
             continue;
-        painter.drawRoundedRect(QRectF(top.left() - QuoteBarGap, top.top(), QuoteBarWidth, height),
-                                1.5, 1.5);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(quoteColor);
+        painter.drawRoundedRect(QRectF(top.left() - QuoteLeftMargin, top.top(),
+                                       QuoteBarWidth, height),
+                                1.0, 1.0);
     }
 
-    // Fold triangles belong to todo items that own a subtree.
-    painter.setRenderHint(QPainter::Antialiasing, true);
+    QColor ruleColor = m_palette.ink;
+    ruleColor.setAlpha(55);
+    const qreal ruleHeight = RuleLineHeight * fontPixelSizeFor(m_baseFontPointSize) / 15.0;
     for (QTextBlock block = document()->firstBlock(); block.isValid(); block = block.next()) {
-        if (!block.isVisible() || !isTodoBlock(block) || !hasTodoChildren(block))
+        if (!block.isVisible() || block.text() != horizontalRuleText())
             continue;
         const QRect top = cursorRect(QTextCursor(block));
         if (!top.isValid() || top.top() > viewport()->height() || top.bottom() < 0)
             continue;
-        const QPoint center(top.left() - TodoGutter / 2, top.top() + top.height() / 2);
+        const qreal y = top.top() + ruleHeight / 2.0;
+        painter.setPen(QPen(ruleColor, 1));
+        painter.drawLine(QPointF(1.5, y), QPointF(viewport()->width() - 1.5, y));
+        painter.setPen(Qt::NoPen);
+    }
+}
+
+void NoteEditor::paintTodoCheckboxes(QPainter &painter) const
+{
+    for (QTextBlock block = document()->firstBlock(); block.isValid(); block = block.next()) {
+        if (!block.isVisible() || !isTodoBlock(block))
+            continue;
+        const QRect lineRect = cursorRect(QTextCursor(block));
+        if (!lineRect.isValid() || lineRect.top() > viewport()->height() || lineRect.bottom() < 0)
+            continue;
+
+        QTextCursor textCursor(block);
+        textCursor.setPosition(block.position() + 2);
+        const QRect textRect = cursorRect(textCursor);
+        const qreal lineHeight = targetLineHeightPixels(block.blockFormat(), m_baseFontPointSize);
+        const qreal boxLeft = textRect.left() - TodoBoxGap - TodoBoxSize;
+        const qreal boxTop = lineRect.top() + (lineHeight - TodoBoxSize) / 2.0;
+        const QRectF box(boxLeft, boxTop, TodoBoxSize, TodoBoxSize);
+        const bool checked = block.text().startsWith(QStringLiteral("☑ "));
+        painter.setPen(QPen(checked ? m_palette.link : m_palette.separator, 1));
+        painter.setBrush(checked ? QBrush(m_palette.link) : QBrush(Qt::NoBrush));
+        painter.drawRoundedRect(box.adjusted(0.5, 0.5, -0.5, -0.5), TodoBoxRadius, TodoBoxRadius);
+        if (checked) {
+            QPainterPath check;
+            check.moveTo(boxLeft + 4.2, boxTop + 8.2);
+            check.lineTo(boxLeft + 6.9, boxTop + 10.8);
+            check.lineTo(boxLeft + 11.8, boxTop + 5.3);
+            painter.setPen(QPen(Qt::white, 2.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            painter.setBrush(Qt::NoBrush);
+            painter.drawPath(check);
+        }
+
+        if (!hasTodoChildren(block))
+            continue;
+        const QPoint center(lineRect.left() - TodoGutter / 2,
+                            lineRect.top() + lineRect.height() / 2);
         QPolygon triangle;
         if (isTodoCollapsed(block)) {
             triangle << QPoint(center.x() - TodoTriangleHalf, center.y() - TodoTriangleHalf)
@@ -1842,13 +2657,36 @@ void NoteEditor::paintEvent(QPaintEvent *event)
         painter.setBrush(m_palette.muted);
         painter.drawPolygon(triangle);
     }
+}
+
+void NoteEditor::paintEvent(QPaintEvent *event)
+{
+    {
+        QPainter underlay(viewport());
+        paintCodeBlockCards(underlay);
+        paintInlineCodePills(underlay);
+    }
+
+    QTextEdit::paintEvent(event);
+
+    QPainter painter(viewport());
+    painter.setRenderHint(QPainter::Antialiasing, true);
+    if (showsPlaceholder()) {
+        painter.setPen(m_palette.muted);
+        // Draw at the first block's text origin so the hint lines up with the
+        // cursor even when the paragraph still carries an indent.
+        painter.drawText(cursorRect(QTextCursor(document()->firstBlock())),
+                         Qt::AlignLeft | Qt::AlignTop, m_placeholder);
+    }
+    paintQuoteBarsAndRules(painter);
+    paintTodoCheckboxes(painter);
 
     if (isReadOnly() || m_selectedImage.isNull())
         return;
+    painter.setRenderHint(QPainter::Antialiasing, false);
     const QRect frame = imageRectAt(m_selectedImage);
     if (!frame.isValid())
         return;
-    painter.setRenderHint(QPainter::Antialiasing, false);
     painter.setPen(QPen(m_palette.link, 1));
     painter.setBrush(Qt::NoBrush);
     painter.drawRect(frame.adjusted(0, 0, -1, -1));
@@ -2055,6 +2893,7 @@ void NoteEditor::insertImagePath(const QString &path)
     afterBlock.setLeftMargin(0);
     applyLineHeight(afterBlock);
     cursor.setBlockFormat(afterBlock);
+    normalizeBlockLayout();
     cursor.endEditBlock();
     setTextCursor(cursor); // keep typing after the image paragraph
 }
@@ -2062,26 +2901,32 @@ void NoteEditor::insertImagePath(const QString &path)
 void NoteEditor::insertHorizontalRule()
 {
     QTextCursor cursor = textCursor();
+    cursor.beginEditBlock();
     cursor.insertBlock();
     QTextBlockFormat blockFormat;
-    blockFormat.setTopMargin(8);
-    blockFormat.setBottomMargin(8);
+    blockFormat.setTopMargin(0);
+    blockFormat.setBottomMargin(0);
     applyLineHeight(blockFormat);
     cursor.setBlockFormat(blockFormat);
     QTextCharFormat format;
-    format.setForeground(QColor(0, 0, 0, 55));
-    cursor.insertText(QStringLiteral("────────────────────────────────"), format);
+    format.setForeground(QColor(0, 0, 0, 0));
+    cursor.insertText(horizontalRuleText(), format);
     cursor.insertBlock();
     QTextBlockFormat afterBlock;
     applyLineHeight(afterBlock);
     cursor.setBlockFormat(afterBlock);
+    normalizeBlockLayout();
+    cursor.endEditBlock();
     setTextCursor(cursor);
 }
 
 void NoteEditor::clearFormatting()
 {
+    QTextCursor edit(document());
+    edit.beginEditBlock();
     QTextBlockFormat blockFormat = textCursor().blockFormat();
     blockFormat.setBackground(Qt::transparent);
+    blockFormat.clearProperty(CodeBlockProperty);
     blockFormat.setLeftMargin(0);
     blockFormat.setRightMargin(0);
     blockFormat.setTopMargin(0);
@@ -2106,6 +2951,8 @@ void NoteEditor::clearFormatting()
     if (QTextList *list = textCursor().currentList())
         list->remove(textCursor().block());
     setHeadingLevel(0);
+    normalizeBlockLayout();
+    edit.endEditBlock();
     emit formatStateChanged();
 }
 
@@ -2373,12 +3220,15 @@ void NoteEditor::keyPressEvent(QKeyEvent *event)
     if (event->key() == Qt::Key_Return && event->modifiers().testFlag(Qt::ControlModifier)
         && inCodeBlock()) {
         // Ctrl+Enter leaves the code block and starts a body paragraph below it.
+        QTextCursor group(document());
+        group.beginEditBlock();
         QTextCursor cursor = textCursor();
         cursor.movePosition(QTextCursor::EndOfBlock);
         cursor.insertBlock();
         setTextCursor(cursor);
         m_codeBlockMode = false;
         convertBlockToBody();
+        group.endEditBlock();
         event->accept();
         return;
     }
@@ -2420,8 +3270,11 @@ void NoteEditor::keyPressEvent(QKeyEvent *event)
         && !textCursor().hasSelection()) {
         const QTextBlock block = textCursor().block();
         if (isTodoBlock(block) && hasTodoChildren(block)) {
+            QTextCursor group(document());
+            group.beginEditBlock();
             setTodoCollapsed(block, !isTodoCollapsed(block));
             applyTodoVisibility();
+            group.endEditBlock();
         }
         event->accept();
         return;
@@ -2553,7 +3406,10 @@ void NoteEditor::keyPressEvent(QKeyEvent *event)
             QTextCharFormat fresh;
             fresh.setFontStrikeOut(false);
             fresh.setForeground(m_palette.ink);
-            cursor.insertText(QStringLiteral("☐ "), fresh);
+            QTextCharFormat glyph;
+            glyph.setForeground(QColor(0, 0, 0, 0));
+            cursor.insertText(QStringLiteral("☐"), glyph);
+            cursor.insertText(QStringLiteral(" "), fresh);
             cursor.endEditBlock();
             setTextCursor(cursor);
             event->accept();
@@ -2561,14 +3417,15 @@ void NoteEditor::keyPressEvent(QKeyEvent *event)
         }
     }
 
-    const bool wasTodo = isTodoBlock(textCursor().block());
+    const QTextBlock beforeBlock = textCursor().block();
+    const bool wasTodo = isTodoBlock(beforeBlock);
+    const bool beforeRule = beforeBlock.text() == horizontalRuleText();
+    const bool hadSelectionBefore = textCursor().hasSelection();
     const qreal todoMargin = textCursor().blockFormat().leftMargin();
     const bool wasCode = inCodeBlock();
     const bool wasQuote = inQuote();
-    const bool groupEnter = event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter;
-    QTextCursor enterGroup(document());
-    if (groupEnter)
-        enterGroup.beginEditBlock();
+    QTextCursor keyGroup(document());
+    keyGroup.beginEditBlock();
     QTextEdit::keyPressEvent(event);
 
     if (event->text() == QLatin1String("*")) {
@@ -2584,7 +3441,13 @@ void NoteEditor::keyPressEvent(QKeyEvent *event)
         // block styles that must continue are re-applied here.
         if (wasTodo) {
             QTextCursor cursor = textCursor();
-            cursor.insertText(QStringLiteral("☐ "));
+            QTextCharFormat glyph;
+            glyph.setForeground(QColor(0, 0, 0, 0));
+            QTextCharFormat fresh;
+            fresh.setFontStrikeOut(false);
+            fresh.setForeground(m_palette.ink);
+            cursor.insertText(QStringLiteral("☐"), glyph);
+            cursor.insertText(QStringLiteral(" "), fresh);
             QTextBlockFormat blockFormat = cursor.blockFormat();
             // The new item continues at the current item's level but always
             // keeps a fold gutter.
@@ -2592,12 +3455,11 @@ void NoteEditor::keyPressEvent(QKeyEvent *event)
             applyLineHeight(blockFormat);
             cursor.setBlockFormat(blockFormat);
             // A new item must not inherit the completed styling of the previous one.
-            QTextCharFormat fresh;
-            fresh.setFontStrikeOut(false);
-            fresh.setForeground(m_palette.ink);
-            cursor.movePosition(QTextCursor::StartOfBlock);
-            cursor.movePosition(QTextCursor::EndOfBlock, QTextCursor::KeepAnchor);
-            cursor.mergeCharFormat(fresh);
+            QTextCursor rest(cursor.block());
+            rest.setPosition(cursor.block().position() + 1);
+            rest.movePosition(QTextCursor::EndOfBlock, QTextCursor::KeepAnchor);
+            if (rest.hasSelection())
+                rest.mergeCharFormat(fresh);
         }
         if (wasQuote) {
             // Continue the quote on the new paragraph.
@@ -2610,28 +3472,66 @@ void NoteEditor::keyPressEvent(QKeyEvent *event)
             // or highlight fill from the previous line.
             QTextCursor cursor = textCursor();
             QTextBlockFormat blockFormat = cursor.blockFormat();
+            blockFormat.clearProperty(CodeBlockProperty);
             blockFormat.setBackground(Qt::transparent);
             applyLineHeight(blockFormat);
             cursor.setBlockFormat(blockFormat);
             QTextCharFormat charFormat;
             charFormat.setBackground(Qt::transparent);
+            if (wasCode) {
+                charFormat.setFontFamilies(bodyFontFamilies());
+                charFormat.setFontPointSize(m_baseFontPointSize);
+                charFormat.setFontFixedPitch(false);
+                charFormat.setForeground(m_palette.ink);
+            }
             cursor.mergeCharFormat(charFormat);
         }
     }
 
-    if (groupEnter) {
-        // Pressing Enter after a heading can inherit its 135% line height; the
+    if (wasTodo || wasQuote || wasCode) {
+        // Enter after a styled paragraph can inherit its line height; the
         // fresh paragraph always follows its own body line height.
         QTextCursor cursor = textCursor();
         QTextBlockFormat blockFormat = cursor.blockFormat();
         if (applyLineHeight(blockFormat))
             cursor.setBlockFormat(blockFormat);
-        enterGroup.endEditBlock();
     }
 
     normalizeEmptyDocument();
+    const QTextBlock afterBlock = textCursor().block();
+    const bool roleChanged = isTodoBlock(afterBlock) != wasTodo
+        || (afterBlock.text() == horizontalRuleText()) != beforeRule;
+    const bool replacedSelection = hadSelectionBefore && !event->text().isEmpty();
+    const bool structuralEdit = event->key() == Qt::Key_Return
+        || event->key() == Qt::Key_Enter
+        || event->key() == Qt::Key_Backspace
+        || event->key() == Qt::Key_Delete
+        || (event->modifiers().testFlag(Qt::ControlModifier)
+            && event->key() == Qt::Key_X)
+        || roleChanged || replacedSelection;
+    if (structuralEdit)
+        normalizeBlockLayout();
     applyTodoVisibility();
     updateSlashFilter();
+    keyGroup.endEditBlock();
+}
+
+void NoteEditor::inputMethodEvent(QInputMethodEvent *event)
+{
+    const QTextBlock beforeBlock = textCursor().block();
+    const bool wasTodo = isTodoBlock(beforeBlock);
+    const bool beforeRule = beforeBlock.text() == horizontalRuleText();
+    const bool hadSelection = textCursor().hasSelection();
+    QTextCursor group(document());
+    group.beginEditBlock();
+    QTextEdit::inputMethodEvent(event);
+    const QTextBlock afterBlock = textCursor().block();
+    const bool roleChanged = isTodoBlock(afterBlock) != wasTodo
+        || (afterBlock.text() == horizontalRuleText()) != beforeRule;
+    if (hadSelection || roleChanged)
+        normalizeBlockLayout();
+    applyTodoVisibility();
+    group.endEditBlock();
 }
 
 void NoteEditor::mousePressEvent(QMouseEvent *event)
@@ -2642,8 +3542,11 @@ void NoteEditor::mousePressEvent(QMouseEvent *event)
         const QTextBlock block = cursor.block();
         if (isTodoBlock(block) && hasTodoChildren(block) && todoToggleRect(block).contains(event->pos())) {
             // Folding works in both modes: it changes what is shown, not the text.
+            QTextCursor group(document());
+            group.beginEditBlock();
             setTodoCollapsed(block, !isTodoCollapsed(block));
             applyTodoVisibility();
+            group.endEditBlock();
             event->accept();
             return;
         }
@@ -2986,7 +3889,7 @@ void NoteEditor::insertFromMimeData(const QMimeData *source)
         QTextCursor edit(document());
         edit.beginEditBlock();
         QTextEdit::insertFromMimeData(mime);
-        normalizeBlockLineHeights();
+        normalizeBlockLayout();
         edit.endEditBlock();
     };
     if (source->hasHtml()) {
@@ -3016,6 +3919,7 @@ void NoteEditor::insertMarkdownText(const QString &text)
     const QStringList lines = text.split(QLatin1Char('\n'));
     bool inFence = false;
     bool first = true;
+    bool reuseCursorBlock = false;
     for (int index = 0; index < lines.size(); ++index) {
         const QString &raw = lines.at(index);
         const QString line = raw.trimmed();
@@ -3025,18 +3929,25 @@ void NoteEditor::insertMarkdownText(const QString &text)
             inFence = !inFence;
             continue; // the fence line itself produces no paragraph
         }
-        if (!first)
-            cursor.insertBlock();
-        first = false;
-
         if (!inFence && index + 1 < lines.size() && line.contains(QLatin1Char('|'))
             && isMarkdownTableSeparator(lines.at(index + 1))) {
-            if (insertMarkdownTable(lines, index, cursor))
+            if (!first)
+                cursor.movePosition(QTextCursor::EndOfBlock);
+            first = false;
+            if (insertMarkdownTable(lines, index, cursor)) {
+                reuseCursorBlock = true;
                 continue;
+            }
         }
+
+        if (!first && !(reuseCursorBlock && cursor.block().text().isEmpty()))
+            cursor.insertBlock();
+        reuseCursorBlock = false;
+        first = false;
 
         MarkdownBlock kind = MarkdownBlock::Body;
         QString content = raw;
+        bool todoChecked = false;
         if (inFence) {
             kind = MarkdownBlock::Code;
         } else if (const QRegularExpressionMatch match = headingPrefix.match(line); match.hasMatch()) {
@@ -3045,6 +3956,13 @@ void NoteEditor::insertMarkdownText(const QString &text)
             kind = level <= 1 ? MarkdownBlock::Heading1
                               : level == 2 ? MarkdownBlock::Heading2 : MarkdownBlock::Heading3;
             content = line.mid(match.capturedLength());
+        } else if (line.startsWith(QStringLiteral("- [ ] ")) || line.startsWith(QStringLiteral("* [ ] "))
+                   || line.startsWith(QStringLiteral("- [x] ")) || line.startsWith(QStringLiteral("* [x] "))
+                   || line.startsWith(QStringLiteral("- [X] ")) || line.startsWith(QStringLiteral("* [X] "))) {
+            kind = MarkdownBlock::Todo;
+            todoChecked = line.contains(QStringLiteral("[x] "))
+                || line.contains(QStringLiteral("[X] "));
+            content = line.mid(6);
         } else if (line.startsWith(QStringLiteral("- ")) || line.startsWith(QStringLiteral("* "))
                    || line.startsWith(QStringLiteral("+ "))) {
             kind = MarkdownBlock::Bullet;
@@ -3055,6 +3973,8 @@ void NoteEditor::insertMarkdownText(const QString &text)
         } else if (line.startsWith(QStringLiteral("[ ] ")) || line.startsWith(QStringLiteral("[x] "))
                    || line.startsWith(QStringLiteral("[X] "))) {
             kind = MarkdownBlock::Todo;
+            todoChecked = line.startsWith(QStringLiteral("[x] "))
+                || line.startsWith(QStringLiteral("[X] "));
             content = line.mid(4);
         } else if (line.startsWith(QStringLiteral("> "))) {
             kind = MarkdownBlock::Quote;
@@ -3064,7 +3984,7 @@ void NoteEditor::insertMarkdownText(const QString &text)
             content.clear();
         }
 
-        applyMarkdownBlock(cursor, kind);
+        applyMarkdownBlock(cursor, kind, m_baseFontPointSize);
 
         QTextCharFormat base;
         base.setFontFamilies(bodyFontFamilies());
@@ -3083,12 +4003,9 @@ void NoteEditor::insertMarkdownText(const QString &text)
             base.setFontPointSize(qRound(m_baseFontPointSize * HeadingScale3));
             base.setFontWeight(QFont::Bold);
             break;
-        case MarkdownBlock::Quote:
-            base.setForeground(m_palette.secondary);
-            break;
         case MarkdownBlock::Code:
             base.setFontFamilies(Theme::codeFontFamilies());
-            base.setFontPointSize(11.5);
+            base.setFontPointSize(CodeBlockPointSize);
             base.setFontFixedPitch(true);
             break;
         default:
@@ -3099,11 +4016,14 @@ void NoteEditor::insertMarkdownText(const QString &text)
             cursor.insertText(content, base); // code is literal, no inline marks
         } else if (kind == MarkdownBlock::Rule) {
             QTextCharFormat rule = base;
-            rule.setForeground(QColor(0, 0, 0, 55));
-            cursor.insertText(QStringLiteral("────────────────────────────────"), rule);
+            rule.setForeground(QColor(0, 0, 0, 0));
+            cursor.insertText(horizontalRuleText(), rule);
         } else {
             if (kind == MarkdownBlock::Todo) {
-                cursor.insertText(QStringLiteral("☐ "), base);
+                QTextCharFormat glyph = base;
+                glyph.setForeground(QColor(0, 0, 0, 0));
+                cursor.insertText(todoChecked ? QStringLiteral("☑") : QStringLiteral("☐"), glyph);
+                cursor.insertText(QStringLiteral(" "), base);
                 // Pasted checklists need the same gutter as typed ones.
                 QTextBlockFormat todoFormat = cursor.blockFormat();
                 todoFormat.setLeftMargin(std::max<qreal>(todoFormat.leftMargin(), TodoGutter));
@@ -3114,7 +4034,7 @@ void NoteEditor::insertMarkdownText(const QString &text)
         }
     }
 
-    normalizeBlockLineHeights();
+    normalizeBlockLayout();
     cursor.endEditBlock();
     setTextCursor(cursor);
     normalizeEmptyDocument();
@@ -3129,13 +4049,8 @@ bool NoteEditor::insertMarkdownTable(const QStringList &lines, int &index, QText
 
     if (cursor.hasSelection())
         cursor.removeSelectedText();
-    if (!cursor.block().text().isEmpty()) {
-        // A table is a block frame: inserting it inside a non-empty paragraph
-        // would move the text after the cursor into the first cell. Start a
-        // fresh block after the existing paragraph instead.
+    if (!cursor.block().text().isEmpty())
         cursor.movePosition(QTextCursor::EndOfBlock);
-        cursor.insertBlock();
-    }
 
     QList<QStringList> rows;
     int next = index + 2;
@@ -3158,14 +4073,19 @@ bool NoteEditor::insertMarkdownTable(const QStringList &lines, int &index, QText
     format.setBorder(1);
     format.setBorderBrush(m_palette.separator);
     format.setBorderStyle(QTextFrameFormat::BorderStyle_Solid);
-    format.setCellPadding(6);
+    format.setBorderCollapse(true);
+    format.setCellPadding(0);
     format.setCellSpacing(0);
     format.setWidth(QTextLength(QTextLength::PercentageLength, 100));
     format.setHeaderRowCount(1);
     QTextTable *table = cursor.insertTable(rows.size() + 1, columns, format);
 
-    auto fillCell = [this, table, &separators](int row, int column, const QString &value, bool headerRow) {
+    auto fillCell = [this, table, &separators](int row, int column, const QString &value, bool) {
         const QTextTableCell cell = table->cellAt(row, column);
+        QTextTableCellFormat cellFormat = cell.format().toTableCellFormat();
+        applyTableCellFormat(cellFormat, m_palette.separator);
+        table->cellAt(row, column).setFormat(cellFormat);
+
         QTextCursor cellCursor = cell.firstCursorPosition();
         QTextBlockFormat blockFormat = cellCursor.blockFormat();
         blockFormat.setAlignment(column < separators.size()
@@ -3177,15 +4097,9 @@ bool NoteEditor::insertMarkdownTable(const QStringList &lines, int &index, QText
         QTextCharFormat charFormat;
         charFormat.setFontPointSize(m_baseFontPointSize);
         charFormat.setFontFamilies(bodyFontFamilies());
-        charFormat.setFontWeight(headerRow ? QFont::Bold : QFont::Normal);
+        charFormat.setFontWeight(QFont::Normal);
         charFormat.setForeground(m_palette.ink);
         insertMarkdownInline(cellCursor, value, charFormat);
-
-        if (headerRow) {
-            QTextCharFormat cellFormat = cell.format();
-            cellFormat.setBackground(m_palette.paper.darker(105));
-            table->cellAt(row, column).setFormat(cellFormat);
-        }
     };
 
     for (int column = 0; column < columns; ++column)
@@ -3194,12 +4108,12 @@ bool NoteEditor::insertMarkdownTable(const QStringList &lines, int &index, QText
         for (int column = 0; column < columns; ++column)
             fillCell(row + 1, column, rows.at(row).value(column), false);
     }
+    styleTableCells(table, m_palette.separator, m_baseFontPointSize);
+    rememberTableBlocks(table);
 
     QTextCursor after(document());
     after.setPosition(std::min(table->lastPosition() + 1, document()->characterCount() - 1));
-    if (after.atEnd())
-        after.insertBlock();
-    else
+    if (!after.atEnd())
         after.movePosition(QTextCursor::StartOfBlock);
     QTextBlockFormat afterFormat = after.blockFormat();
     if (applyLineHeight(afterFormat))
@@ -3238,9 +4152,9 @@ void NoteEditor::insertMarkdownInline(QTextCursor &cursor, const QString &text,
             cursor.insertText(match.captured(6), format);
         } else if (!match.captured(8).isEmpty()) {
             format.setFontFamilies(Theme::codeFontFamilies());
-            format.setFontPointSize(11.5);
+            format.setFontPointSize(m_baseFontPointSize);
             format.setFontFixedPitch(true);
-            format.setBackground(QColor(0, 0, 0, 18));
+            format.setBackground(QColor(0, 0, 0, 1));
             cursor.insertText(match.captured(8), format);
         } else if (!match.captured(10).isEmpty()) {
             const QUrl url(match.captured(11));

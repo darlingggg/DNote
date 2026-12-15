@@ -5,6 +5,7 @@
 #include "IconButton.h"
 #include "IconFactory.h"
 #include "MagicLampAnimation.h"
+#include "NoteEditor.h"
 #include "NoteManager.h"
 #include "NoteStore.h"
 #include "NoteTopBar.h"
@@ -24,6 +25,9 @@
 #include <QScreen>
 #include <QSignalSpy>
 #include <QTemporaryDir>
+#include <QTextBlock>
+#include <QTextCursor>
+#include <QTextDocument>
 #include <QUuid>
 
 class TestNoteManager : public QObject
@@ -437,6 +441,88 @@ private slots:
                                           .convertToFormat(QImage::Format_ARGB32);
         QCOMPARE(unpinned, expectedPinOff);
         QVERIFY(pinned != unpinned);
+    }
+
+    void legacyNoteMigratesAndPersistsOnHide()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        NoteStore store(directory.path());
+        Settings settings(directory.path() + QStringLiteral("/DNote.conf"));
+        settings.setFirstRun(false);
+        const Theme::NotePalette oldPalette = Theme::notePalette(NoteColor::Blue);
+        Note legacy;
+        legacy.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        legacy.color = NoteColor::Blue;
+        legacy.fontPointSize = 13;
+        legacy.layoutVersion = 1;
+        legacy.contentHtml = QStringLiteral(
+            "<p><span style=\"font-size:13pt\">body</span></p>"
+            "<h1><span style=\"font-size:19pt\">title</span></h1>"
+            "<p style=\"margin-left:16px; color:%1\">quote</p>"
+            "<p style=\"margin-left:60px\">☐ task</p>")
+            .arg(oldPalette.secondary.name());
+        legacy.plainText = QStringLiteral("body\ntitle\nquote\n☐ task");
+        QVERIFY(store.save(legacy));
+
+        NoteManager manager(&store, &settings);
+        manager.load();
+        NoteWindow *window = visibleWindowFor(legacy.id);
+        QVERIFY(window);
+        NoteEditor *editor = window->findChild<NoteEditor *>();
+        QVERIFY(editor);
+
+        auto findBlock = [editor](const QString &text) {
+            for (QTextBlock block = editor->document()->firstBlock(); block.isValid(); block = block.next()) {
+                if (block.text().startsWith(text))
+                    return block;
+            }
+            return QTextBlock();
+        };
+        const QTextBlock bodyBlock = findBlock(QStringLiteral("body"));
+        const QTextBlock titleBlock = findBlock(QStringLiteral("title"));
+        const QTextBlock quoteBlock = findBlock(QStringLiteral("quote"));
+        const QTextBlock todoBlock = findBlock(QStringLiteral("☐"));
+        QVERIFY(bodyBlock.isValid());
+        QVERIFY(titleBlock.isValid());
+        QVERIFY(quoteBlock.isValid());
+        QVERIFY(todoBlock.isValid());
+        QTextCursor bodyProbe(bodyBlock);
+        bodyProbe.movePosition(QTextCursor::Right, QTextCursor::KeepAnchor);
+        QCOMPARE(bodyProbe.charFormat().fontPointSize(), 11.0);
+        QTextCursor titleProbe(titleBlock);
+        titleProbe.movePosition(QTextCursor::Right, QTextCursor::KeepAnchor);
+        QCOMPARE(titleProbe.charFormat().fontPointSize(), 21.0);
+        QCOMPARE(quoteBlock.blockFormat().leftMargin(), 10.0);
+        QTextCursor quoteProbe(quoteBlock);
+        quoteProbe.movePosition(QTextCursor::Right, QTextCursor::KeepAnchor);
+        QCOMPARE(quoteProbe.charFormat().foreground().color(), oldPalette.ink);
+        QCOMPARE(todoBlock.blockFormat().leftMargin(), 72.0);
+
+        // Hiding/closing must flush the migrated HTML and layout version.
+        window->close();
+        QApplication::processEvents();
+        const QList<Note> saved = store.loadAll();
+        QCOMPARE(saved.size(), 1);
+        QCOMPARE(saved.first().layoutVersion, 2);
+        QCOMPARE(saved.first().fontPointSize, 11);
+        QVERIFY(saved.first().hidden);
+        QVERIFY(saved.first().contentHtml.contains(QStringLiteral("11pt")));
+        QVERIFY(!saved.first().contentHtml.contains(QStringLiteral("13pt")));
+        QVERIFY(!saved.first().contentHtml.contains(QStringLiteral("19pt")));
+
+        // Reopening the migrated HTML must be idempotent for nested todo levels.
+        NoteEditor reloaded;
+        reloaded.loadHtml(saved.first().contentHtml);
+        QTextBlock reloadedTodo;
+        for (QTextBlock block = reloaded.document()->firstBlock(); block.isValid(); block = block.next()) {
+            if (block.text().startsWith(QStringLiteral("☐"))) {
+                reloadedTodo = block;
+                break;
+            }
+        }
+        QVERIFY(reloadedTodo.isValid());
+        QCOMPARE(reloadedTodo.blockFormat().leftMargin(), 72.0);
     }
 
     void preferencesShowsBuiltinFontAndResetsToIt()

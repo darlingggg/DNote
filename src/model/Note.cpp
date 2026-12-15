@@ -50,6 +50,7 @@ QJsonObject Note::toJson() const
     object.insert(QStringLiteral("plainText"), plainText);
     object.insert(QStringLiteral("opacity"), opacity);
     object.insert(QStringLiteral("fontPointSize"), fontPointSize);
+    object.insert(QStringLiteral("layoutVersion"), layoutVersion);
     QJsonArray attachmentArray;
     for (const QString &path : attachments)
         attachmentArray.append(path);
@@ -94,7 +95,13 @@ Note Note::fromJson(const QJsonObject &object)
     note.contentHtml = object.value(QStringLiteral("contentHtml")).toString();
     note.plainText = object.value(QStringLiteral("plainText")).toString();
     note.opacity = std::clamp(object.value(QStringLiteral("opacity")).toDouble(1.0), 0.35, 1.0);
-    note.fontPointSize = std::clamp(object.value(QStringLiteral("fontPointSize")).toInt(13), 10, 22);
+    note.layoutVersion = object.value(QStringLiteral("layoutVersion")).toInt(1);
+    int storedFontPointSize = object.value(QStringLiteral("fontPointSize")).toInt(13);
+    // Version 1 notes stored the old default 13pt body size explicitly; the
+    // Yuque-aligned layout uses 11pt (15px) as its default body size.
+    if (note.layoutVersion < 2 && storedFontPointSize == 13)
+        storedFontPointSize = 11;
+    note.fontPointSize = std::clamp(storedFontPointSize, 10, 22);
     const QJsonArray attachmentArray = object.value(QStringLiteral("attachments")).toArray();
     for (const QJsonValue &value : attachmentArray) {
         const QString path = value.toString();

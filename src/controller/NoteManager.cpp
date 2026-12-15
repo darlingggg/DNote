@@ -316,6 +316,7 @@ void NoteManager::onSaveRequested(const Note &note)
     stored->collapsedTodos = note.collapsedTodos;
     stored->opacity = note.opacity;
     stored->fontPointSize = note.fontPointSize;
+    stored->layoutVersion = note.layoutVersion;
     stored->updatedAt = QDateTime::currentDateTime();
     QString error;
     const bool saved = m_store->save(*stored, &error);

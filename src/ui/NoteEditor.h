@@ -12,6 +12,7 @@
 class SlashMenu;
 class QTextTable;
 class QResizeEvent;
+class QPainter;
 
 /**
  * @brief Rich-text note editor with slash commands, Markdown shortcuts and block styles.
@@ -331,6 +332,11 @@ public:
     int headingLevel() const;
 
     /**
+     * @brief Marks loaded content as using the pre-Yuque layout for migration.
+     */
+    void setLegacyLayout(bool legacy);
+
+    /**
      * @brief Returns the current QTextList style, or 0 when not in a list.
      */
     int listStyle() const;
@@ -383,6 +389,11 @@ protected:
     void keyPressEvent(QKeyEvent *event) override;
 
     /**
+     * @brief Normalizes layout when IME input replaces a structured block.
+     */
+    void inputMethodEvent(QInputMethodEvent *event) override;
+
+    /**
      * @brief Enters edit mode, toggles todos or opens links from view mode.
      */
     void mousePressEvent(QMouseEvent *event) override;
@@ -401,6 +412,26 @@ protected:
      * @brief Shows image width/replace/delete actions.
      */
     void contextMenuEvent(QContextMenuEvent *event) override;
+
+    /**
+     * @brief Paints inline-code pill backgrounds before the text is drawn.
+     */
+    void paintInlineCodePills(QPainter &painter) const;
+
+    /**
+     * @brief Paints code-block cards, borders and line numbers behind the text.
+     */
+    void paintCodeBlockCards(QPainter &painter) const;
+
+    /**
+     * @brief Paints quote bars and full-width horizontal rules.
+     */
+    void paintQuoteBarsAndRules(QPainter &painter) const;
+
+    /**
+     * @brief Paints todo checkboxes and fold indicators.
+     */
+    void paintTodoCheckboxes(QPainter &painter) const;
 
     /**
      * @brief Draws the quote bar over the document.
@@ -464,12 +495,27 @@ private:
     QStringList bodyFontFamilies() const;
 
     /**
-     * @brief Normalizes every block to the body, heading or code line height.
+     * @brief Normalizes line heights and vertical block spacing for every block.
      *
      * Callers must disable undo and block signals when this runs outside an
      * edit block (for example while loading saved HTML).
      */
-    void normalizeBlockLineHeights();
+    void normalizeBlockLayout();
+
+    /**
+     * @brief Migrates legacy quote, todo and font sizes to the current layout.
+     */
+    void migrateLegacyLayout();
+
+    /**
+     * @brief Remembers table-cell block positions while a frame edit is open.
+     */
+    void rememberTableBlocks(QTextTable *table);
+
+    /**
+     * @brief Applies the current layout line height to a block format.
+     */
+    bool applyLineHeight(QTextBlockFormat &format) const;
 
     /**
      * @brief Runs a full-document replacement without undo history and normalizes heights.
@@ -477,7 +523,7 @@ private:
     void runCleanDocumentTransaction(const std::function<void()> &edit);
 
     /**
-     * @brief Recolors table borders and header cells after a palette change.
+     * @brief Refreshes table borders/cell padding and code markers after a palette change.
      */
     void refreshTablePalette();
 
@@ -687,7 +733,10 @@ private:
     QString m_defaultFontFamily;
     QString m_appliedFontFamily;
     bool m_codeBlockMode = false;
-    int m_baseFontPointSize = 13;
+    int m_baseFontPointSize = 11;
+    bool m_legacyLayout = false;
+    bool m_normalizingLayout = false;
+    QList<QTextTable *> m_pendingTables;
     QTextCursor m_imageCursor;
     QTextCursor m_selectedImage;
     QTextCursor m_resizeCursor;

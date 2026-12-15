@@ -10,6 +10,7 @@
 #include <QFontInfo>
 #include <QGlyphRun>
 #include <QImage>
+#include <QInputMethodEvent>
 #include <QKeyEvent>
 #include <QLineEdit>
 #include <QMimeData>
@@ -38,10 +39,16 @@ void typeText(QWidget *widget, const QString &text)
     }
 }
 
-qreal proportionalLineHeight(const QTextBlock &block)
+bool hasVisibleBackgroundForTest(const QBrush &brush)
+{
+    return brush.style() != Qt::NoBrush && brush.color().alpha() > 0;
+}
+
+qreal minimumLineHeight(const QTextBlock &block)
 {
     const QTextBlockFormat format = block.blockFormat();
-    return format.lineHeightType() == QTextBlockFormat::ProportionalHeight
+    return format.lineHeightType() == QTextBlockFormat::MinimumHeight
+            || format.lineHeightType() == QTextBlockFormat::FixedHeight
         ? format.lineHeight()
         : -1.0;
 }
@@ -171,8 +178,8 @@ private slots:
 
         editor.setSelectionFontPointSize(0); // back to body size
         probe.setPosition(2);
-        QCOMPARE(qRound(probe.charFormat().fontPointSize()), 13);
-        QCOMPARE(qRound(editor.currentTextPointSize()), 13);
+        QCOMPARE(qRound(probe.charFormat().fontPointSize()), 11);
+        QCOMPARE(qRound(editor.currentTextPointSize()), 11);
     }
 
     void textColorAndSizeSurviveHtmlRoundTrip()
@@ -206,7 +213,7 @@ private slots:
         const Theme::NotePalette palette = Theme::notePalette(NoteColor::Yellow, QStringLiteral("#202126"));
         QTextCursor probe(editor.document());
         probe.setPosition(1);
-        QCOMPARE(probe.charFormat().foreground().color(), palette.secondary);
+        QCOMPARE(probe.charFormat().foreground().color(), palette.ink);
     }
 
     void baseSizeChangePreservesSelectionSize()
@@ -567,8 +574,8 @@ private slots:
         editor.setTextCursor(cursor);
         for (int i = 0; i < 5; ++i)
             QTest::keyClick(&editor, Qt::Key_Tab);
-        // The fold gutter (12) plus five 24px levels.
-        QCOMPARE(editor.textCursor().blockFormat().leftMargin(), 132.0);
+        // The fold gutter (12) plus five 30px levels.
+        QCOMPARE(editor.textCursor().blockFormat().leftMargin(), 162.0);
 
         editor.selectAll();
         QTest::keyClick(&editor, Qt::Key_Delete);
@@ -615,7 +622,7 @@ private slots:
 
         const QTextDocument *document = editor.document();
         QCOMPARE(document->blockCount(), 3);
-        QCOMPARE(document->findBlockByNumber(0).blockFormat().leftMargin(), 16.0); // quote
+        QCOMPARE(document->findBlockByNumber(0).blockFormat().leftMargin(), 10.0); // quote
         QCOMPARE(document->findBlockByNumber(1).text(), QStringLiteral("☐ 任务"));
         const QTextBlock code = document->findBlockByNumber(2);
         QCOMPARE(code.text(), QStringLiteral("let x = 1;"));
@@ -756,7 +763,7 @@ private slots:
         QVERIFY(!editor.inQuote());
         editor.toggleQuote();
         QVERIFY(editor.inQuote());
-        QCOMPARE(editor.textCursor().blockFormat().leftMargin(), 16.0);
+        QCOMPARE(editor.textCursor().blockFormat().leftMargin(), 10.0);
         editor.toggleQuote();
         QVERIFY(!editor.inQuote());
         QCOMPARE(editor.textCursor().blockFormat().leftMargin(), 0.0);
@@ -787,7 +794,7 @@ private slots:
         editor.setHeadingLevel(1);
         QTextCursor cursor(editor.document()->firstBlock());
         cursor.movePosition(QTextCursor::Right, QTextCursor::KeepAnchor);
-        QCOMPARE(cursor.charFormat().fontPointSize(), qRound(20 * 1.46));
+        QCOMPARE(cursor.charFormat().fontPointSize(), qRound(20 * 28.0 / 15.0));
     }
 
     // A Markdown prefix must fire even when the paragraph is indented, and
@@ -808,7 +815,7 @@ private slots:
     {
         QTextCursor cursor(editor.document()->findBlockByNumber(blockNumber));
         QTextBlockFormat format = cursor.blockFormat();
-        format.setLeftMargin(level * 24);
+        format.setLeftMargin(12 + level * 30);
         cursor.setBlockFormat(format);
     }
 
@@ -1427,7 +1434,8 @@ private slots:
 
         QTextCursor header = table->cellAt(0, 0).firstCursorPosition();
         header.movePosition(QTextCursor::Right, QTextCursor::KeepAnchor);
-        QVERIFY(header.charFormat().fontWeight() >= QFont::Bold);
+        // Yuque tables use the same body style for the first row.
+        QCOMPARE(header.charFormat().fontWeight(), int(QFont::Normal));
 
         NoteEditor restored;
         restored.loadHtml(editor.noteHtml());
@@ -1453,6 +1461,7 @@ private slots:
         QVERIFY(text.contains(QStringLiteral("前面")));
         QVERIFY(text.contains(QStringLiteral("后面")));
         QCOMPARE(editor.document()->lastBlock().text(), QStringLiteral("后面"));
+        QCOMPARE(editor.document()->lastBlock().blockFormat().topMargin(), 7.83);
     }
 
     void pasteMarkdownTableAtParagraphMiddleKeepsText()
@@ -1798,42 +1807,42 @@ private slots:
     {
         NoteEditor editor;
         // The initial block of a fresh editor must already carry the body height.
-        QCOMPARE(proportionalLineHeight(editor.document()->firstBlock()), 162.0);
+        QCOMPARE(minimumLineHeight(editor.document()->firstBlock()), 26.1);
 
         editor.setPlainText(QStringLiteral("body\nheading\ncode"));
         QCOMPARE(editor.document()->blockCount(), 3);
         for (QTextBlock block = editor.document()->firstBlock(); block.isValid(); block = block.next())
-            QCOMPARE(proportionalLineHeight(block), 162.0);
+            QCOMPARE(minimumLineHeight(block), 26.1);
 
         moveCursorToBlock(editor, 1);
         editor.setHeadingLevel(2);
         moveCursorToBlock(editor, 2);
         editor.toggleCodeBlock();
-        QCOMPARE(proportionalLineHeight(editor.document()->findBlockByNumber(0)), 162.0);
-        QCOMPARE(proportionalLineHeight(editor.document()->findBlockByNumber(1)), 135.0);
-        QCOMPARE(proportionalLineHeight(editor.document()->findBlockByNumber(2)), 150.0);
+        QCOMPARE(minimumLineHeight(editor.document()->findBlockByNumber(0)), 26.1);
+        QCOMPARE(minimumLineHeight(editor.document()->findBlockByNumber(1)), 34.0);
+        QCOMPARE(minimumLineHeight(editor.document()->findBlockByNumber(2)), 20.3);
 
         // HTML round trips must keep the three line heights and stay clean.
         NoteEditor restored;
         restored.loadHtml(editor.noteHtml());
         QVERIFY(restored.document()->blockCount() >= 3);
-        QCOMPARE(proportionalLineHeight(restored.document()->findBlockByNumber(0)), 162.0);
-        QCOMPARE(proportionalLineHeight(restored.document()->findBlockByNumber(1)), 135.0);
-        QCOMPARE(proportionalLineHeight(restored.document()->findBlockByNumber(2)), 150.0);
+        QCOMPARE(minimumLineHeight(restored.document()->findBlockByNumber(0)), 26.1);
+        QCOMPARE(minimumLineHeight(restored.document()->findBlockByNumber(1)), 34.0);
+        QCOMPARE(minimumLineHeight(restored.document()->findBlockByNumber(2)), 20.3);
         QCOMPARE(restored.document()->availableUndoSteps(), 0);
         QCOMPARE(restored.document()->isModified(), false);
 
         // A saved note with no line-height metadata must be migrated on load.
         NoteEditor legacy;
         legacy.loadHtml(QStringLiteral("<p>old</p><h1>title</h1>"));
-        QCOMPARE(proportionalLineHeight(legacy.document()->findBlockByNumber(0)), 162.0);
-        QCOMPARE(proportionalLineHeight(legacy.document()->findBlockByNumber(1)), 135.0);
+        QCOMPARE(minimumLineHeight(legacy.document()->findBlockByNumber(0)), 26.1);
+        QCOMPARE(minimumLineHeight(legacy.document()->findBlockByNumber(1)), 38.0);
         QCOMPARE(legacy.document()->availableUndoSteps(), 0);
         QCOMPARE(legacy.document()->isModified(), false);
 
         NoteEditor empty;
         empty.loadHtml(QString());
-        QCOMPARE(proportionalLineHeight(empty.document()->firstBlock()), 162.0);
+        QCOMPARE(minimumLineHeight(empty.document()->firstBlock()), 26.1);
         QCOMPARE(empty.document()->availableUndoSteps(), 0);
         QCOMPARE(empty.document()->isModified(), false);
     }
@@ -1845,25 +1854,25 @@ private slots:
 
         moveCursorToBlock(editor, 0);
         editor.toggleCodeBlock();
-        QCOMPARE(proportionalLineHeight(editor.textCursor().block()), 150.0);
+        QCOMPARE(minimumLineHeight(editor.textCursor().block()), 20.3);
         editor.clearFormatting();
-        QCOMPARE(proportionalLineHeight(editor.textCursor().block()), 162.0);
+        QCOMPARE(minimumLineHeight(editor.textCursor().block()), 26.1);
 
         moveCursorToBlock(editor, 1);
         editor.toggleBulletList();
-        QCOMPARE(proportionalLineHeight(editor.textCursor().block()), 162.0);
+        QCOMPARE(minimumLineHeight(editor.textCursor().block()), 26.1);
         editor.toggleBulletList();
-        QCOMPARE(proportionalLineHeight(editor.textCursor().block()), 162.0);
+        QCOMPARE(minimumLineHeight(editor.textCursor().block()), 26.1);
         editor.toggleTodo();
-        QCOMPARE(proportionalLineHeight(editor.textCursor().block()), 162.0);
+        QCOMPARE(minimumLineHeight(editor.textCursor().block()), 26.1);
         editor.toggleQuote();
-        QCOMPARE(proportionalLineHeight(editor.textCursor().block()), 162.0);
+        QCOMPARE(minimumLineHeight(editor.textCursor().block()), 26.1);
 
         moveCursorToBlock(editor, 2);
         editor.setHeadingLevel(1);
-        QCOMPARE(proportionalLineHeight(editor.textCursor().block()), 135.0);
+        QCOMPARE(minimumLineHeight(editor.textCursor().block()), 38.0);
         editor.setHeadingLevel(0);
-        QCOMPARE(proportionalLineHeight(editor.textCursor().block()), 162.0);
+        QCOMPARE(minimumLineHeight(editor.textCursor().block()), 26.1);
 
         // Enter after a heading starts a body paragraph with the body height.
         NoteEditor headingEnter;
@@ -1872,11 +1881,11 @@ private slots:
         headingCursor.movePosition(QTextCursor::EndOfBlock);
         headingEnter.setTextCursor(headingCursor);
         headingEnter.setHeadingLevel(1);
-        QCOMPARE(proportionalLineHeight(headingEnter.textCursor().block()), 135.0);
+        QCOMPARE(minimumLineHeight(headingEnter.textCursor().block()), 38.0);
         QTest::keyClick(&headingEnter, Qt::Key_Return);
         QCOMPARE(headingEnter.document()->blockCount(), 2);
-        QCOMPARE(proportionalLineHeight(headingEnter.document()->findBlockByNumber(0)), 135.0);
-        QCOMPARE(proportionalLineHeight(headingEnter.document()->findBlockByNumber(1)), 162.0);
+        QCOMPARE(minimumLineHeight(headingEnter.document()->findBlockByNumber(0)), 38.0);
+        QCOMPARE(minimumLineHeight(headingEnter.document()->findBlockByNumber(1)), 26.1);
 
         // Enter inside a code block returns to a body paragraph at 162%.
         NoteEditor codeEnter;
@@ -1885,11 +1894,11 @@ private slots:
         codeCursor.movePosition(QTextCursor::EndOfBlock);
         codeEnter.setTextCursor(codeCursor);
         codeEnter.toggleCodeBlock();
-        QCOMPARE(proportionalLineHeight(codeEnter.textCursor().block()), 150.0);
+        QCOMPARE(minimumLineHeight(codeEnter.textCursor().block()), 20.3);
         QTest::keyClick(&codeEnter, Qt::Key_Return);
         QCOMPARE(codeEnter.document()->blockCount(), 2);
-        QCOMPARE(proportionalLineHeight(codeEnter.document()->findBlockByNumber(0)), 150.0);
-        QCOMPARE(proportionalLineHeight(codeEnter.document()->findBlockByNumber(1)), 162.0);
+        QCOMPARE(minimumLineHeight(codeEnter.document()->findBlockByNumber(0)), 20.3);
+        QCOMPARE(minimumLineHeight(codeEnter.document()->findBlockByNumber(1)), 26.1);
 
         // Ctrl+Enter and Backspace at block start both return to body height.
         NoteEditor codeExit;
@@ -1900,7 +1909,7 @@ private slots:
         codeExit.toggleCodeBlock();
         QTest::keyClick(&codeExit, Qt::Key_Return, Qt::ControlModifier);
         QCOMPARE(codeExit.document()->blockCount(), 2);
-        QCOMPARE(proportionalLineHeight(codeExit.document()->findBlockByNumber(1)), 162.0);
+        QCOMPARE(minimumLineHeight(codeExit.document()->findBlockByNumber(1)), 26.1);
 
         NoteEditor headingExit;
         headingExit.setPlainText(QStringLiteral("title"));
@@ -1910,7 +1919,7 @@ private slots:
         headingExit.setTextCursor(headingStart);
         QTest::keyClick(&headingExit, Qt::Key_Backspace);
         QCOMPARE(headingExit.headingLevel(), 0);
-        QCOMPARE(proportionalLineHeight(headingExit.document()->firstBlock()), 162.0);
+        QCOMPARE(minimumLineHeight(headingExit.document()->firstBlock()), 26.1);
 
         // Deleting an indented todo block resets it to a clean body block.
         NoteEditor cleared;
@@ -1925,7 +1934,7 @@ private slots:
         QTest::keyClick(&cleared, Qt::Key_Delete);
         QVERIFY(cleared.document()->isEmpty());
         QCOMPARE(cleared.textCursor().blockFormat().leftMargin(), 0.0);
-        QCOMPARE(proportionalLineHeight(cleared.document()->firstBlock()), 162.0);
+        QCOMPARE(minimumLineHeight(cleared.document()->firstBlock()), 26.1);
     }
 
     void lineHeightsApplyToTablesImagesAndMarkdownBlocks()
@@ -1937,7 +1946,7 @@ private slots:
         for (int row = 0; row < table->rows(); ++row) {
             for (int column = 0; column < table->columns(); ++column) {
                 const QTextBlock block = table->cellAt(row, column).firstCursorPosition().block();
-                QCOMPARE(proportionalLineHeight(block), 162.0);
+                QCOMPARE(minimumLineHeight(block), 26.1);
             }
         }
         tableEditor.addTableRowAfter();
@@ -1947,7 +1956,7 @@ private slots:
         for (int row = 0; row < table->rows(); ++row) {
             for (int column = 0; column < table->columns(); ++column) {
                 const QTextBlock block = table->cellAt(row, column).firstCursorPosition().block();
-                QCOMPARE(proportionalLineHeight(block), 162.0);
+                QCOMPARE(minimumLineHeight(block), 26.1);
             }
         }
         NoteEditor restoredTable;
@@ -1957,7 +1966,7 @@ private slots:
         for (int row = 0; row < restored->rows(); ++row) {
             for (int column = 0; column < restored->columns(); ++column) {
                 const QTextBlock block = restored->cellAt(row, column).firstCursorPosition().block();
-                QCOMPARE(proportionalLineHeight(block), 162.0);
+                QCOMPARE(minimumLineHeight(block), 26.1);
             }
         }
 
@@ -1972,7 +1981,7 @@ private slots:
         imageEditor.show();
         imageEditor.insertImagePath(path);
         for (QTextBlock block = imageEditor.document()->firstBlock(); block.isValid(); block = block.next())
-            QCOMPARE(proportionalLineHeight(block), 162.0);
+            QCOMPARE(minimumLineHeight(block), 26.1);
 
         NoteEditor markdown;
         markdown.resize(500, 400);
@@ -1980,15 +1989,15 @@ private slots:
         paste(markdown, QStringLiteral("# 标题\n正文\n- 列表\n> 引用\n```\ncode\n```\n"
                                        "| A | B |\n| --- | --- |\n| 1 | 2 |"));
         QVERIFY(markdown.document()->blockCount() >= 8);
-        QCOMPARE(proportionalLineHeight(markdown.document()->findBlockByNumber(0)), 135.0);
-        QCOMPARE(proportionalLineHeight(markdown.document()->findBlockByNumber(1)), 162.0);
-        QCOMPARE(proportionalLineHeight(markdown.document()->findBlockByNumber(2)), 162.0);
-        QCOMPARE(proportionalLineHeight(markdown.document()->findBlockByNumber(3)), 162.0);
-        QCOMPARE(proportionalLineHeight(markdown.document()->findBlockByNumber(4)), 150.0);
+        QCOMPARE(minimumLineHeight(markdown.document()->findBlockByNumber(0)), 38.0);
+        QCOMPARE(minimumLineHeight(markdown.document()->findBlockByNumber(1)), 26.1);
+        QCOMPARE(minimumLineHeight(markdown.document()->findBlockByNumber(2)), 26.1);
+        QCOMPARE(minimumLineHeight(markdown.document()->findBlockByNumber(3)), 26.1);
+        QCOMPARE(minimumLineHeight(markdown.document()->findBlockByNumber(4)), 20.3);
         QTextTable *markdownTable = findTable(markdown);
         QVERIFY(markdownTable);
-        QCOMPARE(proportionalLineHeight(markdownTable->cellAt(0, 0).firstCursorPosition().block()), 162.0);
-        QCOMPARE(proportionalLineHeight(markdownTable->cellAt(1, 0).firstCursorPosition().block()), 162.0);
+        QCOMPARE(minimumLineHeight(markdownTable->cellAt(0, 0).firstCursorPosition().block()), 26.1);
+        QCOMPARE(minimumLineHeight(markdownTable->cellAt(1, 0).firstCursorPosition().block()), 26.1);
     }
 
     void pastedBlocksGetStandardLineHeightsInOneUndoStep()
@@ -2019,9 +2028,9 @@ private slots:
         QVERIFY(headingBlock.isValid());
         QVERIFY(bodyBlock.isValid());
         QVERIFY(codeBlock.isValid());
-        QCOMPARE(proportionalLineHeight(headingBlock), 135.0);
-        QCOMPARE(proportionalLineHeight(bodyBlock), 162.0);
-        QCOMPARE(proportionalLineHeight(codeBlock), 150.0);
+        QCOMPARE(minimumLineHeight(headingBlock), 34.0);
+        QCOMPARE(minimumLineHeight(bodyBlock), 26.1);
+        QCOMPARE(minimumLineHeight(codeBlock), 20.3);
         QVERIFY(richEditor.document()->availableUndoSteps() > 0);
         richEditor.undo();
         QVERIFY(richEditor.toPlainText().isEmpty());
@@ -2031,11 +2040,419 @@ private slots:
         plainEditor.show();
         paste(plainEditor, QStringLiteral("plain one\nplain two"));
         QCOMPARE(plainEditor.document()->blockCount(), 2);
-        QCOMPARE(proportionalLineHeight(plainEditor.document()->findBlockByNumber(0)), 162.0);
-        QCOMPARE(proportionalLineHeight(plainEditor.document()->findBlockByNumber(1)), 162.0);
+        QCOMPARE(minimumLineHeight(plainEditor.document()->findBlockByNumber(0)), 26.1);
+        QCOMPARE(minimumLineHeight(plainEditor.document()->findBlockByNumber(1)), 26.1);
         QVERIFY(plainEditor.document()->availableUndoSteps() > 0);
         plainEditor.undo();
         QVERIFY(plainEditor.toPlainText().isEmpty());
+    }
+
+    // Yuque-aligned layout metrics: body/heading sizes, CSS-like line boxes
+    // and collapsed spacing between blocks.
+    void yuqueTypographyAndBlockSpacing()
+    {
+        NoteEditor editor;
+        editor.setPlainText(QStringLiteral("Title\nSub\nSection\nBody one\nBody two"));
+        moveCursorToBlock(editor, 0);
+        editor.setHeadingLevel(1);
+        moveCursorToBlock(editor, 1);
+        editor.setHeadingLevel(2);
+        moveCursorToBlock(editor, 2);
+        editor.setHeadingLevel(3);
+
+        QCOMPARE(editor.document()->defaultFont().pointSizeF(), 11.0);
+        const QTextBlock h1 = editor.document()->findBlockByNumber(0);
+        const QTextBlock h2 = editor.document()->findBlockByNumber(1);
+        const QTextBlock h3 = editor.document()->findBlockByNumber(2);
+        const QTextBlock body1 = editor.document()->findBlockByNumber(3);
+        const QTextBlock body2 = editor.document()->findBlockByNumber(4);
+        auto blockFont = [](const QTextBlock &block) {
+            QTextCursor probe(block);
+            probe.movePosition(QTextCursor::Right, QTextCursor::KeepAnchor);
+            return probe.charFormat();
+        };
+        QCOMPARE(blockFont(h1).fontPointSize(), 21.0);
+        QCOMPARE(blockFont(h2).fontPointSize(), 18.0);
+        QCOMPARE(blockFont(h3).fontPointSize(), 15.0);
+        QCOMPARE(minimumLineHeight(h1), 38.0);
+        QCOMPARE(minimumLineHeight(h2), 34.0);
+        QCOMPARE(minimumLineHeight(h3), 30.0);
+        QCOMPARE(minimumLineHeight(body1), 26.1);
+        QCOMPARE(h1.blockFormat().bottomMargin(), 0.0); // bottom spacing lives on the next top margin
+        QCOMPARE(h2.blockFormat().topMargin(), 34.0);
+        QCOMPARE(h3.blockFormat().topMargin(), 30.0);
+        QCOMPARE(body1.blockFormat().topMargin(), 15.0);
+        QCOMPARE(body2.blockFormat().topMargin(), 7.83);
+    }
+
+    void yuqueListsTodosQuoteInlineCodeAndRule()
+    {
+        NoteEditor editor;
+        editor.resize(400, 500);
+        editor.show();
+        QCOMPARE(editor.document()->indentWidth(), 30.0);
+
+        editor.setPlainText(QStringLiteral("☐ task\n☐ done"));
+        QTextBlock first = editor.document()->findBlockByNumber(0);
+        QCOMPARE(first.blockFormat().leftMargin(), 12.0);
+        QCOMPARE(editor.document()->findBlockByNumber(1).blockFormat().topMargin(), 3.915);
+        QTextCursor glyphProbe(first);
+        glyphProbe.movePosition(QTextCursor::Right, QTextCursor::KeepAnchor);
+        QCOMPARE(glyphProbe.charFormat().foreground().color().alpha(), 0);
+        // Checking an item changes only the box, not the text weight/strike.
+        const QRect line = editor.cursorRect(QTextCursor(first));
+        const QPoint checkPoint(line.left() + 2, line.center().y());
+        QMouseEvent press(QEvent::MouseButtonPress, checkPoint, checkPoint,
+                          Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(editor.viewport(), &press);
+        QVERIFY(editor.document()->findBlockByNumber(0).text().startsWith(QStringLiteral("☑ ")));
+        QTextCursor bodyProbe(editor.document()->findBlockByNumber(0));
+        bodyProbe.setPosition(first.position() + 2);
+        QVERIFY(!bodyProbe.charFormat().fontStrikeOut());
+        QCOMPARE(bodyProbe.charFormat().foreground().color(), Theme::notePalette(NoteColor::Yellow).ink);
+
+        NoteEditor quoteEditor;
+        quoteEditor.setPlainText(QStringLiteral("> quote"));
+        quoteEditor.selectAll();
+        quoteEditor.toggleQuote();
+        QCOMPARE(quoteEditor.document()->firstBlock().blockFormat().leftMargin(), 10.0);
+        QCOMPARE(quoteEditor.document()->firstBlock().blockFormat().topMargin(), 10.0);
+        QTextCursor quoteProbe(quoteEditor.document()->firstBlock());
+        quoteProbe.movePosition(QTextCursor::Right, QTextCursor::KeepAnchor);
+        QCOMPARE(quoteProbe.charFormat().foreground().color(), Theme::notePalette(NoteColor::Yellow).ink);
+
+        NoteEditor inlineEditor;
+        inlineEditor.setPlainText(QStringLiteral("code"));
+        inlineEditor.selectAll();
+        inlineEditor.toggleInlineCode();
+        const QTextCharFormat inlineFormat = inlineEditor.currentCharFormat();
+        QCOMPARE(inlineFormat.fontPointSize(), 11.0);
+        QVERIFY(inlineFormat.fontFixedPitch());
+        QCOMPARE(inlineFormat.background().color().alpha(), 1);
+
+        NoteEditor ruleEditor;
+        ruleEditor.setPlainText(QStringLiteral("before\n---\nafter"));
+        QTextCursor ruleScroll(ruleEditor.document()->findBlockByNumber(1));
+        ruleEditor.setTextCursor(ruleScroll);
+        ruleEditor.insertHorizontalRule();
+        QTextBlock rule;
+        for (QTextBlock block = ruleEditor.document()->firstBlock(); block.isValid(); block = block.next()) {
+            if (block.text().size() == 32 && block.text().count(QChar(0x2500)) == 32)
+                rule = block;
+        }
+        QVERIFY(rule.isValid());
+        QCOMPARE(minimumLineHeight(rule), 31.0);
+        QTextCursor ruleProbe(rule);
+        ruleProbe.movePosition(QTextCursor::Right, QTextCursor::KeepAnchor);
+        QCOMPARE(ruleProbe.charFormat().foreground().color().alpha(), 0);
+    }
+
+    void yuqueCodeBlockAndTableStyling()
+    {
+        NoteEditor editor;
+        editor.resize(500, 500);
+        editor.show();
+        paste(editor, QStringLiteral("```\nline1\nline2\n```"));
+        QCOMPARE(editor.document()->blockCount(), 2);
+        for (int i = 0; i < 2; ++i) {
+            const QTextBlock block = editor.document()->findBlockByNumber(i);
+            QCOMPARE(block.blockFormat().leftMargin(), 48.0);
+            QCOMPARE(block.blockFormat().rightMargin(), 0.0);
+            QCOMPARE(block.blockFormat().background().color().alpha(), 1);
+            QCOMPARE(minimumLineHeight(block), 20.3);
+            QTextCursor probe(block);
+            probe.movePosition(QTextCursor::Right, QTextCursor::KeepAnchor);
+            QCOMPARE(probe.charFormat().fontPointSize(), 10.5);
+            QVERIFY(probe.charFormat().fontFixedPitch());
+        }
+        QCOMPARE(editor.document()->findBlockByNumber(0).blockFormat().topMargin(), 11.0);
+        QCOMPARE(editor.document()->findBlockByNumber(1).blockFormat().bottomMargin(), 9.0);
+
+        NoteEditor tableEditor;
+        tableEditor.insertTable(2, 2);
+        QTextTable *table = findTable(tableEditor);
+        QVERIFY(table);
+        const QTextTableFormat tableFormat = table->format().toTableFormat();
+        QVERIFY(tableFormat.borderCollapse());
+        QCOMPARE(tableFormat.cellPadding(), 0.0);
+        QCOMPARE(tableFormat.topMargin(), 7.83);
+        QCOMPARE(tableFormat.bottomMargin(), 0.0);
+        const QTextTableCellFormat cellFormat =
+            table->cellAt(0, 0).format().toTableCellFormat();
+        QCOMPARE(cellFormat.topPadding(), 5.0);
+        QCOMPARE(cellFormat.bottomPadding(), 5.0);
+        QCOMPARE(cellFormat.leftPadding(), 8.0);
+        QCOMPARE(cellFormat.rightPadding(), 8.0);
+        QCOMPARE(cellFormat.topBorder(), 1.0);
+        QVERIFY(cellFormat.background().style() == Qt::NoBrush
+                || cellFormat.background().color().alpha() == 0);
+        const QTextBlock cellBlock = table->cellAt(0, 0).firstCursorPosition().block();
+        QCOMPARE(cellBlock.blockFormat().topMargin(), 0.0);
+        QCOMPARE(minimumLineHeight(cellBlock), 26.1);
+    }
+
+    void legacyLayoutMigratesFontsAndBlocks()
+    {
+        NoteEditor editor;
+        editor.setLegacyLayout(true);
+        editor.loadHtml(QStringLiteral(
+            "<p><span style=\"font-size:13pt\">body</span></p>"
+            "<h1><span style=\"font-size:19pt\">title</span></h1>"
+            "<p style=\"margin-left:16px\">quote</p>"
+            "<p style=\"margin-left:60px\">☐ task</p>"
+            "<p style=\"background-color:rgba(0,0,0,0.06)\"><span style=\"font-size:11.5pt\">code</span></p>"));
+        QCOMPARE(editor.document()->blockCount(), 5);
+        QTextCursor body(editor.document()->findBlockByNumber(0));
+        body.movePosition(QTextCursor::Right, QTextCursor::KeepAnchor);
+        QCOMPARE(body.charFormat().fontPointSize(), 11.0);
+        QCOMPARE(editor.document()->findBlockByNumber(1).blockFormat().leftMargin(), 0.0);
+        QTextCursor heading(editor.document()->findBlockByNumber(1));
+        heading.movePosition(QTextCursor::Right, QTextCursor::KeepAnchor);
+        QCOMPARE(heading.charFormat().fontPointSize(), 21.0);
+        QCOMPARE(editor.document()->findBlockByNumber(2).blockFormat().leftMargin(), 10.0);
+        QCOMPARE(editor.todoLevel(editor.document()->findBlockByNumber(3)), 2);
+        const QTextBlock code = editor.document()->findBlockByNumber(4);
+        QVERIFY(code.blockFormat().boolProperty(QTextFormat::UserProperty + 2));
+        QTextCursor codeProbe(code);
+        codeProbe.movePosition(QTextCursor::Right, QTextCursor::KeepAnchor);
+        QCOMPARE(codeProbe.charFormat().fontPointSize(), 10.5);
+        QVERIFY(codeProbe.charFormat().fontFixedPitch());
+    }
+
+    void foldAndUnfoldRenormalizeSpacing()
+    {
+        NoteEditor editor;
+        editor.resize(400, 400);
+        editor.show();
+        editor.setPlainText(QStringLiteral("☐ parent\nHeading\nbody"));
+        moveCursorToBlock(editor, 1);
+        editor.setHeadingLevel(2);
+        QTextCursor childCursor(editor.document()->findBlockByNumber(1));
+        QTextBlockFormat childFormat = childCursor.blockFormat();
+        childFormat.setLeftMargin(42.0); // defers to the todo parent above
+        childCursor.setBlockFormat(childFormat);
+        moveCursorToBlock(editor, 0);
+        QApplication::processEvents();
+        QCOMPARE(editor.document()->findBlockByNumber(2).blockFormat().topMargin(), 17.0);
+
+        QTest::keyClick(&editor, Qt::Key_Period, Qt::ControlModifier);
+        QApplication::processEvents();
+        QVERIFY(!editor.document()->findBlockByNumber(1).isVisible());
+        QCOMPARE(editor.document()->findBlockByNumber(2).blockFormat().topMargin(), 3.915);
+
+        QTest::keyClick(&editor, Qt::Key_Period, Qt::ControlModifier);
+        QApplication::processEvents();
+        QVERIFY(editor.document()->findBlockByNumber(1).isVisible());
+        QCOMPARE(editor.document()->findBlockByNumber(1).blockFormat().topMargin(), 34.0);
+        QCOMPARE(editor.document()->findBlockByNumber(2).blockFormat().topMargin(), 17.0);
+    }
+
+    void layoutNormalizationStaysInOneUndoStep()
+    {
+        NoteEditor quoteEditor;
+        quoteEditor.setPlainText(QStringLiteral("quote"));
+        quoteEditor.toggleQuote();
+        quoteEditor.undo();
+        QVERIFY(!quoteEditor.inQuote());
+        QCOMPARE(quoteEditor.document()->availableUndoSteps(), 0);
+        QCOMPARE(quoteEditor.document()->firstBlock().blockFormat().leftMargin(), 0.0);
+        QCOMPARE(quoteEditor.document()->firstBlock().blockFormat().topMargin(), 0.0);
+
+        NoteEditor codeEditor;
+        codeEditor.setPlainText(QStringLiteral("code"));
+        codeEditor.toggleCodeBlock();
+        codeEditor.undo();
+        QVERIFY(!codeEditor.inCodeBlock());
+        QCOMPARE(codeEditor.document()->availableUndoSteps(), 0);
+        QVERIFY(!hasVisibleBackgroundForTest(codeEditor.document()->firstBlock().blockFormat().background()));
+        QCOMPARE(codeEditor.document()->firstBlock().blockFormat().leftMargin(), 0.0);
+
+        NoteEditor ruleEditor;
+        ruleEditor.setPlainText(QStringLiteral("text"));
+        QTextCursor end = ruleEditor.textCursor();
+        end.movePosition(QTextCursor::EndOfBlock);
+        ruleEditor.setTextCursor(end);
+        const int blocksBefore = ruleEditor.document()->blockCount();
+        ruleEditor.insertHorizontalRule();
+        ruleEditor.undo();
+        QCOMPARE(ruleEditor.document()->blockCount(), blocksBefore);
+        QCOMPARE(ruleEditor.document()->availableUndoSteps(), 0);
+
+        NoteEditor fontEditor;
+        fontEditor.setPlainText(QStringLiteral("body"));
+        QTest::keyClick(&fontEditor, Qt::Key_X);
+        QCOMPARE(fontEditor.toPlainText(), QStringLiteral("xbody"));
+        fontEditor.setBaseFontPointSize(16);
+        QTextCursor fontProbe(fontEditor.document());
+        fontProbe.setPosition(2);
+        fontProbe.movePosition(QTextCursor::Right, QTextCursor::KeepAnchor);
+        QCOMPARE(fontProbe.charFormat().fontPointSize(), 16.0);
+        fontEditor.undo();
+        QCOMPARE(fontEditor.toPlainText(), QStringLiteral("xbody"));
+        fontProbe.setPosition(2);
+        fontProbe.movePosition(QTextCursor::Right, QTextCursor::KeepAnchor);
+        QCOMPARE(fontProbe.charFormat().fontPointSize(), 0.0);
+        QCOMPARE(fontEditor.document()->availableUndoSteps(), 1);
+
+        NoteEditor emptyFont;
+        QCOMPARE(minimumLineHeight(emptyFont.document()->firstBlock()), 26.1);
+        emptyFont.setBaseFontPointSize(16);
+        QVERIFY(minimumLineHeight(emptyFont.document()->firstBlock()) > 30.0);
+        QCOMPARE(emptyFont.document()->availableUndoSteps(), 0);
+        QVERIFY(!emptyFont.document()->isModified());
+        emptyFont.show();
+        QTest::keyClicks(&emptyFont, QStringLiteral("x"));
+        QVERIFY(minimumLineHeight(emptyFont.document()->firstBlock()) > 30.0);
+
+        NoteEditor shortcutUndo;
+        shortcutUndo.show();
+        shortcutUndo.setPlainText(QStringLiteral("quote"));
+        shortcutUndo.toggleQuote();
+        QVERIFY(shortcutUndo.inQuote());
+        QTest::keyClick(&shortcutUndo, Qt::Key_Z, Qt::ControlModifier);
+        QVERIFY(!shortcutUndo.inQuote());
+        QTest::keyClick(&shortcutUndo, Qt::Key_Y, Qt::ControlModifier);
+        QVERIFY(shortcutUndo.inQuote());
+
+        NoteEditor exitEditor;
+        exitEditor.setPlainText(QStringLiteral("code"));
+        QTextCursor exitCursor = exitEditor.textCursor();
+        exitCursor.movePosition(QTextCursor::EndOfBlock);
+        exitEditor.setTextCursor(exitCursor);
+        exitEditor.toggleCodeBlock();
+        QTest::keyClick(&exitEditor, Qt::Key_Return, Qt::ControlModifier);
+        QCOMPARE(exitEditor.document()->blockCount(), 2);
+        QVERIFY(!exitEditor.inCodeBlock());
+        exitEditor.undo();
+        QCOMPARE(exitEditor.document()->blockCount(), 1);
+        QVERIFY(exitEditor.inCodeBlock());
+    }
+
+    void replacingStructuredTextRenormalizesLayout()
+    {
+        NoteEditor todoEditor;
+        todoEditor.setPlainText(QStringLiteral("☐ task\nbody"));
+        QVERIFY(todoEditor.document()->findBlockByNumber(1).blockFormat().topMargin() < 5.0);
+        QTextCursor todoSelection(todoEditor.document());
+        todoSelection.setPosition(0);
+        todoSelection.setPosition(todoEditor.document()->firstBlock().length() - 1,
+                                  QTextCursor::KeepAnchor);
+        todoEditor.setTextCursor(todoSelection);
+        QTest::keyClick(&todoEditor, Qt::Key_X);
+        QCOMPARE(todoEditor.document()->firstBlock().text(), QStringLiteral("x"));
+        QCOMPARE(todoEditor.document()->findBlockByNumber(1).blockFormat().topMargin(), 7.83);
+
+        NoteEditor ruleEditor;
+        ruleEditor.setPlainText(QStringLiteral("before"));
+        QTextCursor end = ruleEditor.textCursor();
+        end.movePosition(QTextCursor::EndOfBlock);
+        ruleEditor.setTextCursor(end);
+        ruleEditor.insertHorizontalRule();
+        QTextBlock ruleBlock;
+        for (QTextBlock block = ruleEditor.document()->firstBlock(); block.isValid(); block = block.next()) {
+            if (block.text() == QStringLiteral("────────────────────────────────"))
+                ruleBlock = block;
+        }
+        QVERIFY(ruleBlock.isValid());
+        QCOMPARE(minimumLineHeight(ruleBlock), 31.0);
+        QTextCursor ruleSelection(ruleBlock);
+        ruleSelection.setPosition(ruleBlock.position());
+        ruleSelection.setPosition(ruleBlock.position() + ruleBlock.length() - 1,
+                                  QTextCursor::KeepAnchor);
+        ruleEditor.setTextCursor(ruleSelection);
+        QTest::keyClick(&ruleEditor, Qt::Key_X);
+        QTextBlock replaced = ruleEditor.document()->findBlockByNumber(ruleBlock.blockNumber());
+        QCOMPARE(replaced.text(), QStringLiteral("x"));
+        QCOMPARE(minimumLineHeight(replaced), 26.1);
+
+        NoteEditor imeEditor;
+        imeEditor.setPlainText(QStringLiteral("☐ task\nbody"));
+        QTextCursor imeSelection(imeEditor.document());
+        imeSelection.setPosition(0);
+        imeSelection.setPosition(imeEditor.document()->firstBlock().length() - 1,
+                                  QTextCursor::KeepAnchor);
+        imeEditor.setTextCursor(imeSelection);
+        QInputMethodEvent ime;
+        ime.setCommitString(QStringLiteral("x"));
+        QApplication::sendEvent(&imeEditor, &ime);
+        QCOMPARE(imeEditor.document()->firstBlock().text(), QStringLiteral("x"));
+        QCOMPARE(imeEditor.document()->findBlockByNumber(1).blockFormat().topMargin(), 7.83);
+    }
+
+    void monospaceBodyFontIsNotMistakenForInlineCode()
+    {
+        NoteEditor source;
+        source.setNoteFontFamily(QStringLiteral("DejaVu Sans Mono"));
+        source.setPlainText(QStringLiteral("hello"));
+        NoteEditor loaded;
+        loaded.loadHtml(source.noteHtml());
+        QTextCursor probe(loaded.document());
+        probe.setPosition(2);
+        QVERIFY(!probe.charFormat().fontFixedPitch());
+        QVERIFY(!hasVisibleBackgroundForTest(probe.charFormat().background()));
+
+        loaded.selectAll();
+        loaded.toggleInlineCode();
+        QVERIFY(loaded.currentCharFormat().fontFixedPitch());
+        QCOMPARE(loaded.currentCharFormat().background().color().alpha(), 1);
+        QCOMPARE(loaded.currentCharFormat().fontFamilies().toStringList(), Theme::codeFontFamilies());
+
+        NoteEditor legacy;
+        legacy.setLegacyLayout(true);
+        legacy.loadHtml(QStringLiteral(
+            "<p><span style=\"font-family:'DejaVu Sans Mono'; font-size:13pt\">body</span></p>"));
+        QTextCursor legacyProbe(legacy.document()->firstBlock());
+        legacyProbe.movePosition(QTextCursor::Right, QTextCursor::KeepAnchor);
+        QCOMPARE(legacyProbe.charFormat().fontPointSize(), 11.0);
+        QVERIFY(!legacyProbe.charFormat().fontFixedPitch());
+        QVERIFY(legacyProbe.charFormat().fontFamilies().toStringList() != Theme::codeFontFamilies());
+    }
+
+    void legacyColoredQuoteAndTableHeaderMigrate()
+    {
+        const Theme::NotePalette blue = Theme::notePalette(NoteColor::Blue);
+        NoteEditor quoteEditor;
+        quoteEditor.setNoteColor(NoteColor::Blue);
+        quoteEditor.setLegacyLayout(true);
+        quoteEditor.loadHtml(QStringLiteral(
+            "<p style=\"margin-left:16px; color:%1\">quote</p>").arg(blue.secondary.name()));
+        QTextCursor quoteProbe(quoteEditor.document()->firstBlock());
+        quoteProbe.movePosition(QTextCursor::Right, QTextCursor::KeepAnchor);
+        QCOMPARE(quoteProbe.charFormat().foreground().color(), blue.ink);
+
+        NoteEditor sourceTable;
+        sourceTable.insertTable(2, 2);
+        QTextTable *source = findTable(sourceTable);
+        QVERIFY(source);
+        QTextCursor headerCell = source->cellAt(0, 0).firstCursorPosition();
+        headerCell.insertText(QStringLiteral("head"));
+        QTextCursor headerSelection(headerCell.block());
+        headerSelection.select(QTextCursor::BlockUnderCursor);
+        QTextCharFormat bold;
+        bold.setFontWeight(QFont::Bold);
+        headerSelection.mergeCharFormat(bold);
+        QTextTableCellFormat oldCellFormat =
+            source->cellAt(0, 0).format().toTableCellFormat();
+        oldCellFormat.setBackground(QColor(QStringLiteral("#DDDDDD")));
+        source->cellAt(0, 0).setFormat(oldCellFormat);
+        QString html = sourceTable.noteHtml();
+        QVERIFY(html.contains(QStringLiteral("dddddd"), Qt::CaseInsensitive));
+        NoteEditor migratedTable;
+        migratedTable.setLegacyLayout(true);
+        migratedTable.loadHtml(html);
+        QTextTable *migrated = findTable(migratedTable);
+        QVERIFY(migrated);
+        const QTextBlock migratedCellBlock = migrated->cellAt(0, 0).firstCursorPosition().block();
+        for (int position = migratedCellBlock.position();
+             position < migratedCellBlock.position() + migratedCellBlock.length() - 1;
+             ++position) {
+            QTextCursor ch(migratedCellBlock);
+            ch.setPosition(position + 1);
+            QCOMPARE(ch.charFormat().fontWeight(), int(QFont::Normal));
+        }
+        const QBrush cellBackground = migrated->cellAt(0, 0).format().background();
+        QVERIFY(cellBackground.style() == Qt::NoBrush
+                || cellBackground.color().alpha() == 0);
     }
 
     void lucideIconsRenderEveryTypeWithRequestedColor()

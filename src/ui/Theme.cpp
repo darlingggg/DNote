@@ -224,9 +224,9 @@ QFont uiFont(int pointSize)
     return font;
 }
 
-QFont editorFont(int pointSize)
+QFont editorFont(qreal pointSize)
 {
-    QFont font = uiFont(pointSize);
+    QFont font = uiFont(11);
     font.setPointSizeF(pointSize);
     return font;
 }
