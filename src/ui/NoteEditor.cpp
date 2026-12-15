@@ -30,6 +30,7 @@
 #include <QScrollBar>
 #include <QHash>
 #include <QSignalBlocker>
+#include <QStringView>
 #include <QTextBlock>
 #include <QTextBlockFormat>
 #include <QTextCharFormat>
@@ -322,6 +323,293 @@ bool isSafeLinkUrl(const QUrl &url)
     const QString scheme = url.scheme();
     return scheme == QLatin1String("http") || scheme == QLatin1String("https")
         || scheme == QLatin1String("mailto");
+}
+
+// Resolves a bare http(s), www or e-mail token to a safe href. Shared by
+// typing auto-link and single-link paste so both recognize the same forms.
+bool linkTargetForToken(const QString &token, QString *href)
+{
+    if (token.size() < 4)
+        return false;
+    QString target;
+    if (token.startsWith(QStringLiteral("http://")) || token.startsWith(QStringLiteral("https://"))) {
+        target = token;
+    } else {
+        static const QRegularExpression email(
+            QStringLiteral("^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$"));
+        if (email.match(token).hasMatch())
+            target = QStringLiteral("mailto:") + token;
+        else if (token.startsWith(QStringLiteral("www.")))
+            target = QStringLiteral("https://") + token;
+        else
+            return false;
+    }
+    const QUrl url(target);
+    if (!url.isValid() || !isSafeLinkUrl(url))
+        return false;
+    if ((url.scheme() == QLatin1String("http") || url.scheme() == QLatin1String("https"))
+        && url.host().isEmpty()) {
+        return false;
+    }
+    if (url.scheme() == QLatin1String("mailto") && url.path().isEmpty())
+        return false;
+    if (href)
+        *href = target;
+    return true;
+}
+
+// A single pasted link is a trimmed token with no internal whitespace.
+bool pastedLinkTarget(const QString &text, QString *label, QString *href)
+{
+    const QString trimmed = text.trimmed();
+    if (trimmed.isEmpty())
+        return false;
+    for (const QChar character : trimmed) {
+        if (character.isSpace())
+            return false;
+    }
+    QString target;
+    if (!linkTargetForToken(trimmed, &target))
+        return false;
+    if (label)
+        *label = trimmed;
+    if (href)
+        *href = target;
+    return true;
+}
+
+struct LinkSpan
+{
+    int start = 0;
+    int length = 0;
+    QString href;
+};
+
+bool isAsciiUrlChar(QChar character)
+{
+    const ushort code = character.unicode();
+    if (code > 0x7f)
+        return false;
+    if ((code >= 'a' && code <= 'z') || (code >= 'A' && code <= 'Z')
+        || (code >= '0' && code <= '9')) {
+        return true;
+    }
+    static const QString extra = QStringLiteral("-._~:/?#[]@!$&'()*+,;=%");
+    return extra.contains(character);
+}
+
+bool isLinkStartBoundary(const QString &text, int index)
+{
+    if (index <= 0)
+        return true;
+    const QChar previous = text.at(index - 1);
+    if (previous.unicode() > 0x7f)
+        return true;
+    return !(previous.isLetterOrNumber() || QStringLiteral("_@.-+%/:").contains(previous));
+}
+
+bool isEmailStartBoundary(const QString &text, int index)
+{
+    if (index <= 0)
+        return true;
+    const QChar previous = text.at(index - 1);
+    if (previous.unicode() > 0x7f)
+        return true;
+    return !(previous.isLetterOrNumber() || QStringLiteral("._%+-@/:").contains(previous));
+}
+
+bool isEmailEndBoundary(const QString &text, int end)
+{
+    if (end >= static_cast<int>(text.size()))
+        return true;
+    const QChar next = text.at(end);
+    if (next.unicode() > 0x7f)
+        return true;
+    return !(next.isLetterOrNumber() || QStringLiteral("_%+-@/:").contains(next));
+}
+
+bool hasUnmatchedClosing(const QString &text, int start, int end, QChar open, QChar close)
+{
+    int balance = 0;
+    for (int index = start; index < end; ++index) {
+        const QChar character = text.at(index);
+        if (character == open)
+            ++balance;
+        else if (character == close) {
+            if (balance == 0)
+                return true;
+            --balance;
+        }
+    }
+    return false;
+}
+
+QTextCharFormat linkCharFormat(const QString &href, const QColor &linkColor)
+{
+    QTextCharFormat format;
+    format.setAnchor(true);
+    format.setAnchorHref(href);
+    format.setForeground(linkColor);
+    format.setFontUnderline(true);
+    return format;
+}
+
+// Finds safe bare links inside pasted prose. Non-ASCII characters end a URL
+// token so Chinese text immediately following a link is never swallowed.
+QList<LinkSpan> linkSpansInText(const QString &text)
+{
+    QList<LinkSpan> spans;
+    const int length = static_cast<int>(text.size());
+    const QStringView view(text);
+    const QString trailingPunctuation =
+        QStringLiteral(".,;:!?)]}>\"'，。；：！？、）》】”’");
+    for (int index = 0; index < length;) {
+        int prefixLength = 0;
+        if (view.mid(index, 8) == QLatin1String("https://"))
+            prefixLength = 8;
+        else if (view.mid(index, 7) == QLatin1String("http://"))
+            prefixLength = 7;
+        else if (view.mid(index, 4) == QLatin1String("www."))
+            prefixLength = 4;
+        if (prefixLength > 0 && isLinkStartBoundary(text, index)) {
+            int end = index + prefixLength;
+            while (end < length && isAsciiUrlChar(text.at(end)))
+                ++end;
+            while (end > index) {
+                const QChar last = text.at(end - 1);
+                if (!trailingPunctuation.contains(last))
+                    break;
+                if (last == QLatin1Char(')')
+                    && !hasUnmatchedClosing(text, index, end, QLatin1Char('('), last)) {
+                    break;
+                }
+                if (last == QLatin1Char(']')
+                    && !hasUnmatchedClosing(text, index, end, QLatin1Char('['), last)) {
+                    break;
+                }
+                --end;
+            }
+            const QString token = text.mid(index, end - index);
+            QString href;
+            if (linkTargetForToken(token, &href)) {
+                spans.append({index, end - index, href});
+                index = end;
+                continue;
+            }
+        }
+        ++index;
+    }
+
+    static const QRegularExpression emailPattern(
+        QStringLiteral("[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}"));
+    QList<LinkSpan> emailSpans;
+    int spanIndex = 0;
+    auto matches = emailPattern.globalMatch(text);
+    while (matches.hasNext()) {
+        const QRegularExpressionMatch match = matches.next();
+        const int start = match.capturedStart();
+        const int end = match.capturedEnd();
+        if (!isEmailStartBoundary(text, start) || !isEmailEndBoundary(text, end))
+            continue;
+        while (spanIndex < spans.size()
+               && spans.at(spanIndex).start + spans.at(spanIndex).length <= start) {
+            ++spanIndex;
+        }
+        if (spanIndex < spans.size() && spans.at(spanIndex).start < end)
+            continue;
+        QString href;
+        if (linkTargetForToken(match.captured(0), &href))
+            emailSpans.append({start, end - start, href});
+    }
+    spans += emailSpans;
+    std::sort(spans.begin(), spans.end(), [](const LinkSpan &left, const LinkSpan &right) {
+        return left.start < right.start;
+    });
+    return spans;
+}
+
+// Applies anchor formatting to safe bare links in an already-inserted range,
+// preserving the surrounding block's font family, size and weight. Returns
+// whether at least one link was applied.
+bool linkifyRange(QTextDocument *document, int rangeStart, int rangeEnd,
+                  const QColor &linkColor)
+{
+    bool linked = false;
+    if (!document || rangeEnd <= rangeStart)
+        return false;
+    for (QTextBlock block = document->findBlock(rangeStart); block.isValid();
+         block = block.next()) {
+        const int blockStart = block.position();
+        if (blockStart >= rangeEnd)
+            break;
+        const QString blockText = block.text();
+        const int segmentStart = std::max(rangeStart, blockStart);
+        const int segmentEnd =
+            std::min(rangeEnd, blockStart + static_cast<int>(blockText.size()));
+        if (segmentStart >= segmentEnd)
+            continue;
+        const QString segment =
+            blockText.mid(segmentStart - blockStart, segmentEnd - segmentStart);
+        const QList<LinkSpan> spans = linkSpansInText(segment);
+        for (const LinkSpan &span : spans) {
+            const int absoluteStart = segmentStart + span.start;
+            QTextCursor probe(document);
+            probe.setPosition(absoluteStart + 1);
+            if (probe.charFormat().isAnchor())
+                continue;
+            QTextCursor cursor(document);
+            cursor.setPosition(absoluteStart);
+            cursor.setPosition(absoluteStart + span.length, QTextCursor::KeepAnchor);
+            cursor.mergeCharFormat(linkCharFormat(span.href, linkColor));
+            linked = true;
+        }
+    }
+    return linked;
+}
+
+struct AnchorRun
+{
+    int start = 0;
+    int end = 0;
+    QString href;
+};
+
+QList<AnchorRun> anchorRunsInBlock(const QTextBlock &block)
+{
+    QList<AnchorRun> runs;
+    int currentStart = -1;
+    int currentEnd = -1;
+    QString currentHref;
+    auto flush = [&] {
+        if (currentStart >= 0)
+            runs.append({currentStart, currentEnd, currentHref});
+        currentStart = -1;
+        currentEnd = -1;
+        currentHref.clear();
+    };
+    for (QTextBlock::iterator it = block.begin(); !it.atEnd(); ++it) {
+        const QTextFragment fragment = it.fragment();
+        if (!fragment.isValid())
+            continue;
+        const int fragmentStart = fragment.position();
+        const int fragmentEnd = fragmentStart + fragment.length();
+        const QTextCharFormat format = fragment.charFormat();
+        if (!format.isAnchor()) {
+            flush();
+            continue;
+        }
+        const QString href = format.anchorHref();
+        if (currentStart >= 0 && fragmentStart == currentEnd && href == currentHref) {
+            currentEnd = fragmentEnd;
+        } else {
+            flush();
+            currentStart = fragmentStart;
+            currentEnd = fragmentEnd;
+            currentHref = href;
+        }
+    }
+    flush();
+    return runs;
 }
 
 // Only convert when an unambiguous Markdown marker is present, so that ordinary
@@ -1022,6 +1310,211 @@ void NoteEditor::normalizeBlockLayout()
     }
     m_pendingTables.clear();
     m_normalizingLayout = false;
+}
+
+QList<NoteEditor::AnchorEditSnapshot> NoteEditor::collectAnchorEditSnapshots(
+    int editStart, int editEnd, bool collapsedInsertion, int insertPosition) const
+{
+    QList<AnchorEditSnapshot> snapshots;
+    if (!document())
+        return snapshots;
+    const int maxPosition = std::max(0, document()->characterCount() - 1);
+    const int clampedStart = std::clamp(editStart, 0, maxPosition);
+    const int lastPosition = collapsedInsertion || editEnd <= editStart
+        ? clampedStart
+        : std::clamp(editEnd - 1, 0, maxPosition);
+    QTextBlock block = document()->findBlock(clampedStart);
+    const QTextBlock last = document()->findBlock(lastPosition);
+    while (block.isValid()) {
+        const int blockStart = block.position();
+        const QString text = block.text();
+        const QList<AnchorRun> runs = anchorRunsInBlock(block);
+        for (const AnchorRun &run : runs) {
+            const bool boundaryInsertion = collapsedInsertion
+                && (insertPosition == run.start || insertPosition == run.end);
+            const bool activeMatch = boundaryInsertion && !m_anchorEditHref.isEmpty()
+                && insertPosition == run.end
+                && (m_anchorEditAutoUrl || run.href == m_anchorEditHref);
+            bool touched = false;
+            if (collapsedInsertion) {
+                touched = (insertPosition > run.start && insertPosition < run.end)
+                    || activeMatch;
+                if (boundaryInsertion && !touched) {
+                    if (insertPosition != run.end)
+                        continue;
+                    const QString runText =
+                        text.mid(run.start - blockStart, run.end - run.start);
+                    QString normalized;
+                    if (!linkTargetForToken(runText, &normalized)
+                        || normalized != run.href) {
+                        continue;
+                    }
+                    touched = true;
+                }
+            } else {
+                touched = editEnd > run.start && editStart < run.end;
+            }
+            if (!touched)
+                continue;
+            const QString runText =
+                text.mid(run.start - blockStart, run.end - run.start);
+            QString normalized;
+            bool autoUrl = linkTargetForToken(runText, &normalized)
+                && normalized == run.href;
+            if (activeMatch)
+                autoUrl = m_anchorEditAutoUrl;
+            if (boundaryInsertion && insertPosition == run.start && !autoUrl)
+                continue;
+            snapshots.append({run.start, run.end, run.href, autoUrl});
+        }
+        if (block == last)
+            break;
+        block = block.next();
+    }
+    return snapshots;
+}
+
+void NoteEditor::synchronizeAnchorsAfterEdit(const QList<AnchorEditSnapshot> &snapshots,
+                                             int editStart, int editEnd, int oldCharCount)
+{
+    if (snapshots.isEmpty() || m_syncingAnchors)
+        return;
+    const int maxPosition = std::max(0, document()->characterCount() - 1);
+    const int delta = document()->characterCount() - oldCharCount;
+    const int oldRemoved = std::max(0, editEnd - editStart);
+    const int newInserted = std::max(0, oldRemoved + delta);
+    const int insertedStart = std::clamp(editStart, 0, maxPosition);
+    const int insertedEnd =
+        std::clamp(insertedStart + newInserted, insertedStart, maxPosition);
+    struct MappedAnchor
+    {
+        AnchorEditSnapshot snapshot;
+        int start = 0;
+        int end = 0;
+    };
+    QList<MappedAnchor> mapped;
+    QList<QPair<int, int>> protectedRanges;
+    for (const AnchorEditSnapshot &snapshot : snapshots) {
+        int start = snapshot.start;
+        int end = snapshot.end;
+        if (editStart == editEnd) {
+            const int position = editStart;
+            if (start > position)
+                start += delta;
+            if (end >= position)
+                end += delta;
+        } else {
+            if (start > editStart && start < editEnd)
+                start = editStart;
+            else if (start >= editEnd)
+                start += delta;
+            if (end <= editStart)
+                end = snapshot.end;
+            else if (end >= editEnd)
+                end += delta;
+            else
+                end = editStart + newInserted;
+        }
+        start = std::clamp(start, 0, maxPosition);
+        end = std::clamp(end, 0, maxPosition);
+        if (end <= start)
+            continue;
+        mapped.append({snapshot, start, end});
+        if (!snapshot.autoUrl)
+            protectedRanges.append({start, end});
+    }
+    if (mapped.isEmpty())
+        return;
+    m_syncingAnchors = true;
+    for (const MappedAnchor &item : mapped) {
+        QTextCursor cursor(document());
+        cursor.setPosition(item.start);
+        cursor.setPosition(item.end, QTextCursor::KeepAnchor);
+        cursor.mergeCharFormat(linkCharFormat(item.snapshot.href, m_palette.link));
+    }
+    for (const MappedAnchor &item : mapped) {
+        if (!item.snapshot.autoUrl)
+            continue;
+        synchronizeAutoUrlAnchor(item.start, item.end, protectedRanges);
+    }
+    m_syncingAnchors = false;
+}
+
+void NoteEditor::synchronizeAutoUrlAnchor(int mappedStart, int mappedEnd,
+                                          const QList<QPair<int, int>> &protectedRanges)
+{
+    const int maxPosition = std::max(0, document()->characterCount() - 1);
+    mappedStart = std::clamp(mappedStart, 0, maxPosition);
+    mappedEnd = std::clamp(mappedEnd, mappedStart, maxPosition);
+    if (mappedEnd <= mappedStart)
+        return;
+    QList<QPair<int, int>> keptSpans;
+    QTextBlock block = document()->findBlock(mappedStart);
+    const QTextBlock last = document()->findBlock(std::max(mappedStart, mappedEnd - 1));
+    while (block.isValid()) {
+        const int blockStart = block.position();
+        const QString blockText = block.text();
+        const int blockEnd = blockStart + static_cast<int>(blockText.size());
+        if (blockStart < mappedEnd && blockEnd > mappedStart) {
+            const QList<LinkSpan> spans = linkSpansInText(blockText);
+            for (const LinkSpan &span : spans) {
+                const int absoluteStart = blockStart + span.start;
+                const int absoluteEnd = absoluteStart + span.length;
+                if (absoluteEnd <= mappedStart || absoluteStart >= mappedEnd)
+                    continue;
+                QTextCursor cursor(block);
+                cursor.setPosition(absoluteStart);
+                cursor.setPosition(absoluteEnd, QTextCursor::KeepAnchor);
+                cursor.mergeCharFormat(linkCharFormat(span.href, m_palette.link));
+                keptSpans.append({absoluteStart, absoluteEnd});
+            }
+        }
+        if (block == last)
+            break;
+        block = block.next();
+    }
+    const bool keepPartialUrl = !m_anchorEditHref.isEmpty() && m_anchorEditAutoUrl;
+    QList<QPair<int, int>> sortedProtected = protectedRanges;
+    std::sort(sortedProtected.begin(), sortedProtected.end());
+    int keptIndex = 0;
+    int protectedIndex = 0;
+    QTextCursor probeCursor(document());
+    QTextCursor clearCursor(document());
+    for (int position = mappedStart; position < mappedEnd; ++position) {
+        while (keptIndex < keptSpans.size() && keptSpans.at(keptIndex).second <= position)
+            ++keptIndex;
+        if (keptIndex < keptSpans.size() && keptSpans.at(keptIndex).first <= position
+            && position < keptSpans.at(keptIndex).second) {
+            continue;
+        }
+        while (protectedIndex < sortedProtected.size()
+               && sortedProtected.at(protectedIndex).second <= position) {
+            ++protectedIndex;
+        }
+        if (protectedIndex < sortedProtected.size()
+            && sortedProtected.at(protectedIndex).first <= position
+            && position < sortedProtected.at(protectedIndex).second) {
+            continue;
+        }
+        probeCursor.setPosition(position + 1);
+        if (!probeCursor.charFormat().isAnchor())
+            continue;
+        const QTextBlock charBlock = document()->findBlock(position);
+        const int local = position - charBlock.position();
+        if (local < 0 || local >= charBlock.text().size())
+            continue;
+        const QChar character = charBlock.text().at(local);
+        if (keepPartialUrl && isAsciiUrlChar(character))
+            continue;
+        clearCursor.setPosition(position);
+        clearCursor.setPosition(position + 1, QTextCursor::KeepAnchor);
+        QTextCharFormat plain;
+        plain.setAnchor(false);
+        plain.setAnchorHref(QString());
+        plain.setFontUnderline(false);
+        plain.setForeground(m_palette.ink);
+        clearCursor.mergeCharFormat(plain);
+    }
 }
 
 void NoteEditor::runCleanDocumentTransaction(const std::function<void()> &edit)
@@ -2607,6 +3100,8 @@ void NoteEditor::paintEvent(QPaintEvent *event)
 
 void NoteEditor::focusOutEvent(QFocusEvent *event)
 {
+    m_anchorEditHref.clear();
+    m_anchorEditAutoUrl = false;
     QTextEdit::focusOutEvent(event);
     clearImageSelection();
     if (!m_slashManual) {
@@ -2660,14 +3155,10 @@ void NoteEditor::insertLink()
         // next typed character, so select the inserted label first.
         cursor.movePosition(QTextCursor::Left, QTextCursor::KeepAnchor, label.length());
     }
-    QTextCharFormat format;
-    format.setAnchor(true);
-    format.setAnchorHref(url.toString());
-    format.setForeground(m_palette.link);
-    format.setFontUnderline(true);
-    cursor.mergeCharFormat(format);
+    cursor.mergeCharFormat(linkCharFormat(url.toString(), m_palette.link));
     cursor.clearSelection();
     setTextCursor(cursor);
+    resetLinkCharFormat();
 }
 
 void NoteEditor::setImageWidth(int percent)
@@ -2966,19 +3457,7 @@ bool NoteEditor::tryAutoLinkBeforeCursor()
         return false;
 
     QString href;
-    if (token.startsWith(QStringLiteral("http://")) || token.startsWith(QStringLiteral("https://"))) {
-        href = token;
-    } else if (token.startsWith(QStringLiteral("www."))) {
-        href = QStringLiteral("https://") + token;
-    } else {
-        static const QRegularExpression email(
-            QStringLiteral("^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$"));
-        if (!email.match(token).hasMatch())
-            return false;
-        href = QStringLiteral("mailto:") + token;
-    }
-    const QUrl url(href);
-    if (!isSafeLinkUrl(url))
+    if (!linkTargetForToken(token, &href))
         return false;
 
     // Never restyle text that already carries a link.
@@ -2994,22 +3473,49 @@ bool NoteEditor::tryAutoLinkBeforeCursor()
     QTextCursor linkCursor(block);
     linkCursor.setPosition(block.position() + start);
     linkCursor.setPosition(block.position() + start + token.size(), QTextCursor::KeepAnchor);
-    QTextCharFormat format;
-    format.setAnchor(true);
-    format.setAnchorHref(href);
-    format.setForeground(m_palette.link);
-    format.setFontUnderline(true);
-    linkCursor.mergeCharFormat(format);
+    linkCursor.mergeCharFormat(linkCharFormat(href, m_palette.link));
 
-    // The next typed character must not inherit the anchor: otherwise typing
-    // after a link would extend the link over the following words.
+    resetLinkCharFormat();
+    return true;
+}
+
+void NoteEditor::resetLinkCharFormat()
+{
     QTextCharFormat plain = currentCharFormat();
     plain.setAnchor(false);
     plain.setAnchorHref(QString());
     plain.setFontUnderline(false);
     plain.setForeground(m_palette.ink);
     setCurrentCharFormat(plain);
+}
+
+bool NoteEditor::atLinkEndBoundary() const
+{
+    const QTextCursor cursor = textCursor();
+    if (cursor.hasSelection())
+        return false;
+    const int position = cursor.position();
+    const QTextBlock block = cursor.block();
+    if (position <= block.position())
+        return false;
+    QTextCursor previous(document());
+    previous.setPosition(position);
+    if (!previous.charFormat().isAnchor())
+        return false;
+    const int blockTextEnd = block.position() + block.text().size();
+    if (position < blockTextEnd) {
+        QTextCursor next(document());
+        next.setPosition(position + 1);
+        if (next.charFormat().isAnchor())
+            return false;
+    }
     return true;
+}
+
+void NoteEditor::preparePlainInputAfterLink()
+{
+    if (atLinkEndBoundary())
+        resetLinkCharFormat();
 }
 
 void NoteEditor::keyPressEvent(QKeyEvent *event)
@@ -3310,9 +3816,94 @@ void NoteEditor::keyPressEvent(QKeyEvent *event)
     const qreal todoMargin = textCursor().blockFormat().leftMargin();
     const bool wasCode = inCodeBlock();
     const bool wasQuote = inQuote();
+    const bool pasteShortcut = (event->modifiers().testFlag(Qt::ControlModifier)
+                                && event->key() == Qt::Key_V)
+        || (event->modifiers().testFlag(Qt::ShiftModifier)
+            && event->key() == Qt::Key_Insert);
+    const QTextCursor beforeEditCursor = textCursor();
+    const int editRangeStart = beforeEditCursor.selectionStart();
+    const int editRangeEnd = beforeEditCursor.selectionEnd();
+    const bool insertsText = !event->modifiers().testFlag(Qt::ControlModifier)
+        && !event->modifiers().testFlag(Qt::AltModifier)
+        && (event->key() == Qt::Key_Space || event->key() == Qt::Key_Return
+            || event->key() == Qt::Key_Enter
+            || (event->text().size() == 1 && event->text().at(0).isPrint()));
+    const bool textEditKey = !pasteShortcut
+        && (insertsText || event->key() == Qt::Key_Backspace || event->key() == Qt::Key_Delete
+            || (event->modifiers().testFlag(Qt::ControlModifier)
+                && event->key() == Qt::Key_X));
+    const bool endActiveAnchorEdit = pasteShortcut
+        || event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter
+        || event->key() == Qt::Key_Escape || event->key() == Qt::Key_Tab
+        || event->key() == Qt::Key_Backtab || event->key() == Qt::Key_Left
+        || event->key() == Qt::Key_Right || event->key() == Qt::Key_Up
+        || event->key() == Qt::Key_Down || event->key() == Qt::Key_Home
+        || event->key() == Qt::Key_End
+        || event->modifiers().testFlag(Qt::ControlModifier)
+        || event->modifiers().testFlag(Qt::AltModifier)
+        || beforeEditCursor.hasSelection();
+    if (endActiveAnchorEdit) {
+        m_anchorEditHref.clear();
+        m_anchorEditAutoUrl = false;
+    } else if (!m_anchorEditHref.isEmpty()) {
+        const int position = beforeEditCursor.position();
+        const QTextBlock block = beforeEditCursor.block();
+        bool matches = false;
+        if (position > block.position()) {
+            QTextCursor previous(document());
+            previous.setPosition(position);
+            const QTextCharFormat format = previous.charFormat();
+            matches = format.isAnchor()
+                && (m_anchorEditAutoUrl || format.anchorHref() == m_anchorEditHref);
+        }
+        if (!matches) {
+            m_anchorEditHref.clear();
+            m_anchorEditAutoUrl = false;
+        }
+    }
+    int editStart = editRangeStart;
+    int editEnd = editRangeEnd;
+    bool collapsedInsertion = false;
+    int insertPosition = editRangeStart;
+    if (!beforeEditCursor.hasSelection()) {
+        const int position = beforeEditCursor.position();
+        if (event->key() == Qt::Key_Backspace && position > 0) {
+            editStart = position - 1;
+            editEnd = position;
+        } else if (event->key() == Qt::Key_Delete) {
+            editStart = position;
+            editEnd = position + 1;
+        } else if (!(event->modifiers().testFlag(Qt::ControlModifier)
+                     && event->key() == Qt::Key_X)) {
+            editStart = position;
+            editEnd = position;
+            collapsedInsertion = insertsText;
+            insertPosition = position;
+        }
+    }
+    const QList<AnchorEditSnapshot> snapshots = textEditKey
+        ? collectAnchorEditSnapshots(editStart, editEnd, collapsedInsertion, insertPosition)
+        : QList<AnchorEditSnapshot>();
+    if (textEditKey && beforeEditCursor.hasSelection() && !snapshots.isEmpty()) {
+        for (const AnchorEditSnapshot &snapshot : snapshots) {
+            const bool wholeAnchor = beforeEditCursor.selectionStart() <= snapshot.start
+                && beforeEditCursor.selectionEnd() >= snapshot.end;
+            if (!snapshot.autoUrl || wholeAnchor) {
+                m_anchorEditHref = snapshot.href;
+                m_anchorEditAutoUrl = snapshot.autoUrl;
+                break;
+            }
+        }
+    }
+    const int oldCharCount = document()->characterCount();
     QTextCursor keyGroup(document());
     keyGroup.beginEditBlock();
+    if (insertsText)
+        preparePlainInputAfterLink();
     QTextEdit::keyPressEvent(event);
+    if (textEditKey && !snapshots.isEmpty()) {
+        synchronizeAnchorsAfterEdit(snapshots, editStart, editEnd, oldCharCount);
+    }
 
     if (event->text() == QLatin1String("*")) {
         if (!tryInlineMarkdownAfterTyping(QStringLiteral("**"), [this] { toggleBold(); }))
@@ -3408,9 +3999,54 @@ void NoteEditor::inputMethodEvent(QInputMethodEvent *event)
     const bool wasTodo = isTodoBlock(beforeBlock);
     const bool beforeRule = beforeBlock.text() == horizontalRuleText();
     const bool hadSelection = textCursor().hasSelection();
+    const bool imeEdits = !event->preeditString().isEmpty()
+        || !event->commitString().isEmpty();
     QTextCursor group(document());
     group.beginEditBlock();
+    if (imeEdits)
+        preparePlainInputAfterLink();
+    const QTextCursor beforeEditCursor = textCursor();
+    const int editRangeStart = beforeEditCursor.selectionStart();
+    const int editRangeEnd = beforeEditCursor.selectionEnd();
+    if (imeEdits) {
+        if (hadSelection) {
+            m_anchorEditHref.clear();
+            m_anchorEditAutoUrl = false;
+        } else if (!m_anchorEditHref.isEmpty()) {
+            bool matches = false;
+            if (editRangeStart > beforeEditCursor.block().position()) {
+                QTextCursor previous(document());
+                previous.setPosition(editRangeStart);
+                const QTextCharFormat format = previous.charFormat();
+                matches = format.isAnchor()
+                    && (m_anchorEditAutoUrl || format.anchorHref() == m_anchorEditHref);
+            }
+            if (!matches) {
+                m_anchorEditHref.clear();
+                m_anchorEditAutoUrl = false;
+            }
+        }
+    }
+    const QList<AnchorEditSnapshot> snapshots = imeEdits
+        ? collectAnchorEditSnapshots(editRangeStart, editRangeEnd, !hadSelection,
+                                      editRangeStart)
+        : QList<AnchorEditSnapshot>();
+    if (imeEdits && hadSelection && !snapshots.isEmpty()) {
+        for (const AnchorEditSnapshot &snapshot : snapshots) {
+            const bool wholeAnchor = beforeEditCursor.selectionStart() <= snapshot.start
+                && beforeEditCursor.selectionEnd() >= snapshot.end;
+            if (!snapshot.autoUrl || wholeAnchor) {
+                m_anchorEditHref = snapshot.href;
+                m_anchorEditAutoUrl = snapshot.autoUrl;
+                break;
+            }
+        }
+    }
+    const int oldCharCount = document()->characterCount();
     QTextEdit::inputMethodEvent(event);
+    if (imeEdits && !snapshots.isEmpty()) {
+        synchronizeAnchorsAfterEdit(snapshots, editRangeStart, editRangeEnd, oldCharCount);
+    }
     const QTextBlock afterBlock = textCursor().block();
     const bool roleChanged = isTodoBlock(afterBlock) != wasTodo
         || (afterBlock.text() == horizontalRuleText()) != beforeRule;
@@ -3422,6 +4058,8 @@ void NoteEditor::inputMethodEvent(QInputMethodEvent *event)
 
 void NoteEditor::mousePressEvent(QMouseEvent *event)
 {
+    m_anchorEditHref.clear();
+    m_anchorEditAutoUrl = false;
     closeSlashMenu();
     if (event->button() == Qt::LeftButton) {
         const QTextCursor cursor = cursorForPosition(event->pos());
@@ -3784,8 +4422,35 @@ void NoteEditor::insertFromMimeData(const QMimeData *source)
     const auto insertWithLineHeights = [this](const QMimeData *mime) {
         QTextCursor edit(document());
         edit.beginEditBlock();
+        preparePlainInputAfterLink();
         QTextEdit::insertFromMimeData(mime);
         normalizeBlockLayout();
+        edit.endEditBlock();
+    };
+    const auto insertPlainTextWithLinks = [this](const QMimeData *mime) {
+        QTextCursor edit(document());
+        edit.beginEditBlock();
+        const int rangeStart = textCursor().selectionStart();
+        const QTextCharFormat formatBefore = currentCharFormat();
+        const bool targetCode = inCodeBlock();
+        preparePlainInputAfterLink();
+        QTextEdit::insertFromMimeData(mime);
+        const int rangeEnd = textCursor().position();
+        if (!targetCode) {
+            const bool linked = linkifyRange(document(), rangeStart, rangeEnd, m_palette.link);
+            if (linked || formatBefore.isAnchor()) {
+                QTextCharFormat desired = formatBefore;
+                if (desired.isAnchor()) {
+                    desired.setAnchor(false);
+                    desired.setAnchorHref(QString());
+                    desired.setFontUnderline(false);
+                    desired.setForeground(m_palette.ink);
+                }
+                setCurrentCharFormat(desired);
+            }
+        }
+        normalizeBlockLayout();
+        applyTodoVisibility();
         edit.endEditBlock();
     };
     if (source->hasHtml()) {
@@ -3797,11 +4462,38 @@ void NoteEditor::insertFromMimeData(const QMimeData *source)
         insertWithLineHeights(&sanitized);
         return;
     }
-    if (source->hasText() && looksLikeMarkdown(source->text())) {
+    if (source->hasText() && !inCodeBlock()) {
+        QString label;
+        QString href;
+        if (pastedLinkTarget(source->text(), &label, &href)) {
+            insertPastedLink(label, href);
+            return;
+        }
+    }
+    if (source->hasText() && !inCodeBlock() && looksLikeMarkdown(source->text())) {
         insertMarkdownText(source->text());
         return;
     }
-    insertWithLineHeights(source);
+    insertPlainTextWithLinks(source);
+}
+
+void NoteEditor::insertPastedLink(const QString &label, const QString &href)
+{
+    QTextCursor cursor = textCursor();
+    cursor.beginEditBlock();
+    // insertText replaces a selection in the same edit operation, keeping the
+    // whole selection replacement as one undo step.
+    QTextCharFormat format = cursor.charFormat();
+    format.merge(linkCharFormat(href, m_palette.link));
+    cursor.insertText(label, format);
+    setTextCursor(cursor);
+
+    // The next typed character must not inherit the anchor.
+    resetLinkCharFormat();
+
+    normalizeBlockLayout();
+    applyTodoVisibility();
+    cursor.endEditBlock();
 }
 
 void NoteEditor::insertMarkdownText(const QString &text)
@@ -4033,19 +4725,20 @@ void NoteEditor::insertMarkdownInline(QTextCursor &cursor, const QString &text,
     auto matches = pattern.globalMatch(text);
     while (matches.hasNext()) {
         const QRegularExpressionMatch match = matches.next();
-        if (match.capturedStart() > offset)
-            cursor.insertText(text.mid(offset, match.capturedStart() - offset), base);
+        if (match.capturedStart() > offset) {
+            insertTextWithLinks(cursor, text.mid(offset, match.capturedStart() - offset), base);
+        }
 
         QTextCharFormat format = base;
         if (!match.captured(2).isEmpty()) {
             format.setFontWeight(QFont::Bold);
-            cursor.insertText(match.captured(2), format);
+            insertTextWithLinks(cursor, match.captured(2), format);
         } else if (!match.captured(4).isEmpty()) {
             format.setFontItalic(true);
-            cursor.insertText(match.captured(4), format);
+            insertTextWithLinks(cursor, match.captured(4), format);
         } else if (!match.captured(6).isEmpty()) {
             format.setFontStrikeOut(true);
-            cursor.insertText(match.captured(6), format);
+            insertTextWithLinks(cursor, match.captured(6), format);
         } else if (!match.captured(8).isEmpty()) {
             format.setFontFamilies(Theme::codeFontFamilies());
             format.setFontPointSize(m_baseFontPointSize);
@@ -4055,16 +4748,36 @@ void NoteEditor::insertMarkdownInline(QTextCursor &cursor, const QString &text,
         } else if (!match.captured(10).isEmpty()) {
             const QUrl url(match.captured(11));
             if (isSafeLinkUrl(url)) {
-                format.setAnchor(true);
-                format.setAnchorHref(url.toString());
-                format.setForeground(m_palette.link);
-                format.setFontUnderline(true);
+                format.merge(linkCharFormat(url.toString(), m_palette.link));
                 cursor.insertText(match.captured(10), format);
             } else {
                 cursor.insertText(match.captured(0), base); // unsafe scheme stays literal
             }
         }
         offset = match.capturedEnd();
+    }
+    if (offset < text.size())
+        insertTextWithLinks(cursor, text.mid(offset), base);
+}
+
+void NoteEditor::insertTextWithLinks(QTextCursor &cursor, const QString &text,
+                                     const QTextCharFormat &base)
+{
+    if (text.isEmpty())
+        return;
+    const QList<LinkSpan> spans = linkSpansInText(text);
+    if (spans.isEmpty()) {
+        cursor.insertText(text, base);
+        return;
+    }
+    int offset = 0;
+    for (const LinkSpan &span : spans) {
+        if (span.start > offset)
+            cursor.insertText(text.mid(offset, span.start - offset), base);
+        QTextCharFormat format = base;
+        format.merge(linkCharFormat(span.href, m_palette.link));
+        cursor.insertText(text.mid(span.start, span.length), format);
+        offset = span.start + span.length;
     }
     if (offset < text.size())
         cursor.insertText(text.mid(offset), base);

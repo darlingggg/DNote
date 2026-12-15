@@ -492,6 +492,33 @@ private:
      */
     void normalizeBlockLayout();
 
+    struct AnchorEditSnapshot
+    {
+        int start = 0;
+        int end = 0;
+        QString href;
+        bool autoUrl = false;
+    };
+
+    /**
+     * @brief Captures anchor runs touched by an edit before the document changes.
+     */
+    QList<AnchorEditSnapshot> collectAnchorEditSnapshots(int editStart, int editEnd,
+                                                         bool collapsedInsertion,
+                                                         int insertPosition) const;
+
+    /**
+     * @brief Updates URL anchors or preserves custom label anchors after an edit.
+     */
+    void synchronizeAnchorsAfterEdit(const QList<AnchorEditSnapshot> &snapshots,
+                                     int editStart, int editEnd, int oldCharCount);
+
+    /**
+     * @brief Updates one edited auto-URL anchor range and clears stray tail chars.
+     */
+    void synchronizeAutoUrlAnchor(int mappedStart, int mappedEnd,
+                                  const QList<QPair<int, int>> &protectedRanges);
+
     /**
      * @brief Migrates legacy quote, todo and font sizes to the current layout.
      */
@@ -531,6 +558,34 @@ private:
      * @brief Converts a URL immediately before the cursor into a link.
      */
     bool tryAutoLinkBeforeCursor();
+
+    /**
+     * @brief Inserts a pasted single-link token as a clickable anchor.
+     * @param label Visible link text.
+     * @param href Validated href including scheme.
+     */
+    void insertPastedLink(const QString &label, const QString &href);
+
+    /**
+     * @brief Clears anchor state from the current input format.
+     */
+    void resetLinkCharFormat();
+
+    /**
+     * @brief Returns whether the collapsed cursor sits just after an anchor.
+     */
+    bool atLinkEndBoundary() const;
+
+    /**
+     * @brief Makes the next input plain when the cursor is just after a link.
+     */
+    void preparePlainInputAfterLink();
+
+    /**
+     * @brief Inserts text with bare safe links converted to anchors.
+     */
+    void insertTextWithLinks(QTextCursor &cursor, const QString &text,
+                             const QTextCharFormat &base);
 
     /**
      * @brief Inserts consecutive Markdown table lines at the cursor.
@@ -716,6 +771,9 @@ private:
     int m_baseFontPointSize = 11;
     bool m_legacyLayout = false;
     bool m_normalizingLayout = false;
+    bool m_syncingAnchors = false;
+    QString m_anchorEditHref;
+    bool m_anchorEditAutoUrl = false;
     QList<QTextTable *> m_pendingTables;
     QTextCursor m_imageCursor;
     QTextCursor m_selectedImage;

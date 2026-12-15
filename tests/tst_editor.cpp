@@ -1769,6 +1769,879 @@ private slots:
         QCOMPARE(emptyEditor.textCursor().position(), 0);
     }
 
+    void pastedUrlAndEmailBecomeLinks()
+    {
+        auto pastedProbe = [](NoteEditor &editor, const QString &text) {
+            paste(editor, text);
+            QTextCursor probe(editor.document()->firstBlock());
+            probe.movePosition(QTextCursor::Right, QTextCursor::KeepAnchor);
+            return probe;
+        };
+
+        NoteEditor httpsEditor;
+        httpsEditor.resize(400, 300);
+        httpsEditor.show();
+        const QString url = QStringLiteral("https://example.com/path");
+        const QTextCursor httpsProbe = pastedProbe(httpsEditor, url);
+        QCOMPARE(httpsEditor.toPlainText(), url);
+        QVERIFY(httpsProbe.charFormat().isAnchor());
+        QCOMPARE(httpsProbe.charFormat().anchorHref(), url);
+        QVERIFY(httpsProbe.charFormat().fontUnderline());
+        QCOMPARE(httpsProbe.charFormat().foreground().color(),
+                 Theme::notePalette(NoteColor::Yellow).link);
+        QCOMPARE(httpsEditor.document()->availableUndoSteps(), 1);
+        httpsEditor.undo();
+        QVERIFY(httpsEditor.document()->isEmpty());
+
+        NoteEditor wwwEditor;
+        wwwEditor.resize(400, 300);
+        wwwEditor.show();
+        const QTextCursor wwwProbe = pastedProbe(wwwEditor, QStringLiteral("www.example.com/docs"));
+        QCOMPARE(wwwEditor.toPlainText(), QStringLiteral("www.example.com/docs"));
+        QVERIFY(wwwProbe.charFormat().isAnchor());
+        QCOMPARE(wwwProbe.charFormat().anchorHref(), QStringLiteral("https://www.example.com/docs"));
+
+        NoteEditor mailEditor;
+        mailEditor.resize(400, 300);
+        mailEditor.show();
+        const QTextCursor mailProbe = pastedProbe(mailEditor, QStringLiteral("mail@example.com"));
+        QCOMPARE(mailEditor.toPlainText(), QStringLiteral("mail@example.com"));
+        QVERIFY(mailProbe.charFormat().isAnchor());
+        QCOMPARE(mailProbe.charFormat().anchorHref(), QStringLiteral("mailto:mail@example.com"));
+
+        NoteEditor unsafeEditor;
+        unsafeEditor.resize(400, 300);
+        unsafeEditor.show();
+        const QTextCursor unsafeProbe = pastedProbe(unsafeEditor, QStringLiteral("file:///etc/passwd"));
+        QCOMPARE(unsafeEditor.toPlainText(), QStringLiteral("file:///etc/passwd"));
+        QVERIFY(!unsafeProbe.charFormat().isAnchor());
+
+        NoteEditor proseEditor;
+        proseEditor.resize(400, 300);
+        proseEditor.show();
+        const QString prose = QStringLiteral("https://example.com and more text");
+        pastedProbe(proseEditor, prose);
+        QCOMPARE(proseEditor.toPlainText(), prose);
+        QTextCursor proseLink(proseEditor.document());
+        proseLink.setPosition(1);
+        QVERIFY(proseLink.charFormat().isAnchor());
+        QCOMPARE(proseLink.charFormat().anchorHref(), QStringLiteral("https://example.com"));
+        QTextCursor proseText(proseEditor.document());
+        proseText.setPosition(prose.indexOf(QStringLiteral("and")) + 1);
+        QVERIFY(!proseText.charFormat().isAnchor());
+
+        NoteEditor codeEditor;
+        codeEditor.resize(400, 300);
+        codeEditor.show();
+        codeEditor.toggleCodeBlock();
+        const QTextCursor codeProbe = pastedProbe(codeEditor, url);
+        QVERIFY(codeEditor.inCodeBlock());
+        QCOMPARE(codeEditor.toPlainText(), url);
+        QVERIFY(!codeProbe.charFormat().isAnchor());
+
+        NoteEditor typingEditor;
+        typingEditor.resize(400, 300);
+        typingEditor.show();
+        typingEditor.setEditing(true);
+        typingEditor.setFocus();
+        paste(typingEditor, url);
+        QTest::keyClicks(&typingEditor, QStringLiteral(" next"));
+        const int nextPosition = typingEditor.toPlainText().indexOf(QStringLiteral("next"));
+        QVERIFY(nextPosition >= 0);
+        QTextCursor nextProbe(typingEditor.document());
+        nextProbe.setPosition(nextPosition + 1);
+        QVERIFY(!nextProbe.charFormat().isAnchor());
+        QVERIFY(!nextProbe.charFormat().fontUnderline());
+        QCOMPARE(nextProbe.charFormat().foreground().color(),
+                 Theme::notePalette(NoteColor::Yellow).ink);
+    }
+
+    void pastedLinkTrimReplaceAndRichHtml()
+    {
+        NoteEditor trimmedEditor;
+        trimmedEditor.resize(400, 300);
+        trimmedEditor.show();
+        paste(trimmedEditor, QStringLiteral("  http://example.com  "));
+        QCOMPARE(trimmedEditor.toPlainText(), QStringLiteral("http://example.com"));
+        QTextCursor trimmedProbe(trimmedEditor.document()->firstBlock());
+        trimmedProbe.movePosition(QTextCursor::Right, QTextCursor::KeepAnchor);
+        QVERIFY(trimmedProbe.charFormat().isAnchor());
+        QCOMPARE(trimmedProbe.charFormat().anchorHref(), QStringLiteral("http://example.com"));
+
+        const QString url = QStringLiteral("https://example.com/path");
+        NoteEditor replaceEditor;
+        replaceEditor.resize(400, 300);
+        replaceEditor.show();
+        replaceEditor.setPlainText(QStringLiteral("old"));
+        replaceEditor.selectAll();
+        paste(replaceEditor, url);
+        QCOMPARE(replaceEditor.toPlainText(), url);
+        QTextCursor replaceProbe(replaceEditor.document()->firstBlock());
+        replaceProbe.movePosition(QTextCursor::Right, QTextCursor::KeepAnchor);
+        QVERIFY(replaceProbe.charFormat().isAnchor());
+        replaceEditor.undo();
+        QCOMPARE(replaceEditor.toPlainText(), QStringLiteral("old"));
+        QCOMPARE(replaceEditor.document()->availableUndoSteps(), 0);
+        QTextCursor restoredProbe(replaceEditor.document()->firstBlock());
+        restoredProbe.movePosition(QTextCursor::Right, QTextCursor::KeepAnchor);
+        QVERIFY(!restoredProbe.charFormat().isAnchor());
+
+        // Rich HTML must keep its own href/format instead of the plain-text path.
+        NoteEditor htmlEditor;
+        htmlEditor.resize(400, 300);
+        htmlEditor.show();
+        auto *richMime = new QMimeData;
+        richMime->setHtml(QStringLiteral(
+            "<a href=\"https://example.com/target\"><b>https://example.com</b></a>"));
+        richMime->setText(QStringLiteral("https://example.com"));
+        QApplication::clipboard()->setMimeData(richMime);
+        QTest::keyClick(&htmlEditor, Qt::Key_V, Qt::ControlModifier);
+        QTextCursor htmlProbe(htmlEditor.document()->firstBlock());
+        htmlProbe.movePosition(QTextCursor::Right, QTextCursor::KeepAnchor);
+        QVERIFY(htmlProbe.charFormat().isAnchor());
+        QCOMPARE(htmlProbe.charFormat().anchorHref(), QStringLiteral("https://example.com/target"));
+    }
+
+    void pastedLinksRespectTokenAndBracketBoundaries()
+    {
+        NoteEditor editor;
+        editor.resize(600, 300);
+        editor.show();
+        const QString unsupported = QStringLiteral(
+            "file:///home/user@example.com mailto:user@example.com "
+            "git@github.com:org/repo.git ssh://git@github.com/org/repo "
+            "file:///home/www.example.com/index.html ftp://www.example.com/file");
+        const QString mail = QStringLiteral("mail@example.com");
+        paste(editor, unsupported + QStringLiteral(" ") + mail);
+        auto formatAt = [&editor](int position) {
+            QTextCursor probe(editor.document());
+            probe.setPosition(position + 1);
+            return probe.charFormat();
+        };
+        const QStringList hiddenTokens = {
+            QStringLiteral("user@example.com"),
+            QStringLiteral("git@github.com"),
+            QStringLiteral("org/repo"),
+            QStringLiteral("www.example.com"),
+            QStringLiteral("www.example.com/file"),
+        };
+        for (const QString &token : hiddenTokens) {
+            int from = 0;
+            while (true) {
+                const int position = editor.toPlainText().indexOf(token, from);
+                if (position < 0)
+                    break;
+                QVERIFY(!formatAt(position).isAnchor());
+                from = position + token.size();
+            }
+        }
+        const int mailPosition = editor.toPlainText().indexOf(mail);
+        QVERIFY(mailPosition >= 0);
+        QVERIFY(formatAt(mailPosition).isAnchor());
+        QCOMPARE(formatAt(mailPosition).anchorHref(), QStringLiteral("mailto:mail@example.com"));
+
+        NoteEditor bracketEditor;
+        bracketEditor.resize(600, 300);
+        bracketEditor.show();
+        const QString bracketed = QStringLiteral(
+            "参见 https://en.wikipedia.org/wiki/Foo_(bar). 说明");
+        paste(bracketEditor, bracketed);
+        const int urlPosition = bracketed.indexOf(QStringLiteral("https://"));
+        QTextCursor bracketedProbe(bracketEditor.document());
+        bracketedProbe.setPosition(urlPosition + 1);
+        QVERIFY(bracketedProbe.charFormat().isAnchor());
+        QCOMPARE(bracketedProbe.charFormat().anchorHref(),
+                 QStringLiteral("https://en.wikipedia.org/wiki/Foo_(bar)"));
+        QTextCursor periodProbe(bracketEditor.document());
+        periodProbe.setPosition(bracketed.indexOf(QStringLiteral(").")) + 2);
+        QVERIFY(!periodProbe.charFormat().isAnchor());
+    }
+
+    void codeBlockMarkdownPasteStaysLiteral()
+    {
+        NoteEditor editor;
+        editor.resize(500, 300);
+        editor.show();
+        editor.toggleCodeBlock();
+        const QString text = QStringLiteral("# https://example.com\n[x](https://example.com)");
+        paste(editor, text);
+        QCOMPARE(editor.toPlainText(), text);
+        for (QTextBlock block = editor.document()->firstBlock(); block.isValid(); block = block.next()) {
+            for (int position = block.position();
+                 position < block.position() + block.length() - 1; ++position) {
+                QTextCursor probe(editor.document());
+                probe.setPosition(position + 1);
+                QVERIFY(!probe.charFormat().isAnchor());
+            }
+        }
+    }
+
+    void pastingPlainTextKeepsActiveCharacterFormat()
+    {
+        NoteEditor editor;
+        editor.resize(500, 300);
+        editor.show();
+        editor.setEditing(true);
+        editor.setFocus();
+        const QColor color(QStringLiteral("#123456"));
+        editor.toggleUnderline();
+        editor.setTextColor(color);
+        paste(editor, QStringLiteral("hello"));
+        QTest::keyClicks(&editor, QStringLiteral("x"));
+        QCOMPARE(editor.toPlainText(), QStringLiteral("hellox"));
+        QTextCursor probe(editor.document());
+        probe.setPosition(editor.toPlainText().size());
+        QVERIFY(probe.charFormat().fontUnderline());
+        QCOMPARE(probe.charFormat().foreground().color(), color);
+        QVERIFY(!probe.charFormat().isAnchor());
+    }
+
+    void typingUrlCharAtLinkEndUpdatesTarget()
+    {
+        const QString url = QStringLiteral("https://example.com/path");
+        NoteEditor editor;
+        editor.resize(500, 300);
+        editor.show();
+        editor.setEditing(true);
+        editor.setFocus();
+        paste(editor, url + QStringLiteral(" tail"));
+        QTextCursor cursor(editor.document());
+        cursor.setPosition(url.size());
+        editor.setTextCursor(cursor);
+        QTest::keyClicks(&editor, QStringLiteral("x"));
+        QCOMPARE(editor.toPlainText(), url + QStringLiteral("x tail"));
+        QTextCursor linkProbe(editor.document());
+        linkProbe.setPosition(1);
+        QVERIFY(linkProbe.charFormat().isAnchor());
+        QCOMPARE(linkProbe.charFormat().anchorHref(), url + QStringLiteral("x"));
+        QTextCursor tailProbe(editor.document());
+        tailProbe.setPosition(url.size() + 2);
+        QVERIFY(!tailProbe.charFormat().isAnchor());
+        QVERIFY(!tailProbe.charFormat().fontUnderline());
+    }
+
+    void editingUrlTextUpdatesAnchorTarget()
+    {
+        const QString oldUrl = QStringLiteral("https://example.com/path/1855");
+        const QString newUrl = QStringLiteral("https://example.com/path/1860");
+        NoteEditor editor;
+        editor.resize(500, 300);
+        editor.show();
+        editor.setEditing(true);
+        editor.setFocus();
+        paste(editor, oldUrl);
+        QTextCursor selection(editor.document());
+        const int suffixStart = oldUrl.indexOf(QStringLiteral("1855"));
+        selection.setPosition(suffixStart);
+        selection.setPosition(suffixStart + 4, QTextCursor::KeepAnchor);
+        editor.setTextCursor(selection);
+        QTest::keyClicks(&editor, QStringLiteral("1860"));
+        QCOMPARE(editor.toPlainText(), newUrl);
+        for (int i = 0; i < newUrl.size(); ++i) {
+            QTextCursor probe(editor.document());
+            probe.setPosition(i + 1);
+            QVERIFY(probe.charFormat().isAnchor());
+            QCOMPARE(probe.charFormat().anchorHref(), newUrl);
+            QVERIFY(probe.charFormat().fontUnderline());
+        }
+        const QString html = editor.noteHtml();
+        QVERIFY(html.contains(QStringLiteral("href=\"https://example.com/path/1860\"")));
+        QVERIFY(!html.contains(QStringLiteral("href=\"https://example.com/path/1855\"")));
+        NoteEditor reloaded;
+        reloaded.loadHtml(html);
+        QTextCursor reloadProbe(reloaded.document()->firstBlock());
+        reloadProbe.movePosition(QTextCursor::Right, QTextCursor::KeepAnchor);
+        QVERIFY(reloadProbe.charFormat().isAnchor());
+        QCOMPARE(reloadProbe.charFormat().anchorHref(), newUrl);
+    }
+
+    void editingUrlAtEndUndoRedoRestoresAnchorTarget()
+    {
+        const QString original = QStringLiteral("https://example.com/path/1855");
+        const QString shortened = QStringLiteral("https://example.com/path/185");
+        const QString updated = QStringLiteral("https://example.com/path/1856");
+        NoteEditor editor;
+        editor.resize(500, 300);
+        editor.show();
+        editor.setEditing(true);
+        editor.setFocus();
+        paste(editor, original);
+        QTest::keyClick(&editor, Qt::Key_Backspace);
+        QCOMPARE(editor.toPlainText(), shortened);
+        auto checkTarget = [&editor](const QString &text, const QString &href) {
+            QCOMPARE(editor.toPlainText(), text);
+            for (int i = 0; i < text.size(); ++i) {
+                QTextCursor probe(editor.document());
+                probe.setPosition(i + 1);
+                QVERIFY(probe.charFormat().isAnchor());
+                QCOMPARE(probe.charFormat().anchorHref(), href);
+            }
+        };
+        checkTarget(shortened, shortened);
+        QTest::keyClicks(&editor, QStringLiteral("6"));
+        checkTarget(updated, updated);
+        editor.undo();
+        checkTarget(shortened, shortened);
+        editor.undo();
+        checkTarget(original, original);
+        editor.redo();
+        checkTarget(shortened, shortened);
+        editor.redo();
+        checkTarget(updated, updated);
+    }
+
+    void replacingUrlSuffixWithTextUnlinksTailAndUpdatesPrefix()
+    {
+        const QString url = QStringLiteral("https://example.com/path/1855");
+        const QString prefix = QStringLiteral("https://example.com/path/");
+        auto checkPrefixAndTail = [&prefix](NoteEditor &editor, const QString &tail) {
+            QCOMPARE(editor.toPlainText(), prefix + tail);
+            for (int i = 0; i < prefix.size(); ++i) {
+                QTextCursor probe(editor.document());
+                probe.setPosition(i + 1);
+                QVERIFY(probe.charFormat().isAnchor());
+                QCOMPARE(probe.charFormat().anchorHref(), prefix);
+            }
+            for (int i = prefix.size(); i < editor.toPlainText().size(); ++i) {
+                QTextCursor probe(editor.document());
+                probe.setPosition(i + 1);
+                QVERIFY(!probe.charFormat().isAnchor());
+                QVERIFY(!probe.charFormat().fontUnderline());
+            }
+        };
+
+        NoteEditor spaceEditor;
+        spaceEditor.resize(500, 300);
+        spaceEditor.show();
+        spaceEditor.setEditing(true);
+        spaceEditor.setFocus();
+        paste(spaceEditor, url);
+        QTextCursor spaceSelection(spaceEditor.document());
+        spaceSelection.setPosition(prefix.size());
+        spaceSelection.setPosition(url.size(), QTextCursor::KeepAnchor);
+        spaceEditor.setTextCursor(spaceSelection);
+        QTest::keyClick(&spaceEditor, Qt::Key_Space);
+        checkPrefixAndTail(spaceEditor, QStringLiteral(" "));
+
+        NoteEditor textEditor;
+        textEditor.resize(500, 300);
+        textEditor.show();
+        textEditor.setEditing(true);
+        textEditor.setFocus();
+        paste(textEditor, url);
+        QTextCursor textSelection(textEditor.document());
+        textSelection.setPosition(prefix.size());
+        textSelection.setPosition(url.size(), QTextCursor::KeepAnchor);
+        textEditor.setTextCursor(textSelection);
+        QInputMethodEvent ime;
+        ime.setCommitString(QStringLiteral("中文"));
+        QApplication::sendEvent(&textEditor, &ime);
+        QApplication::processEvents();
+        checkPrefixAndTail(textEditor, QStringLiteral("中文"));
+    }
+
+    void replacingWholeUrlByTypingUpdatesTarget()
+    {
+        const QString oldUrl = QStringLiteral("https://example.com/old");
+        const QString newUrl = QStringLiteral("https://new.example/path");
+        NoteEditor editor;
+        editor.resize(500, 300);
+        editor.show();
+        editor.setEditing(true);
+        editor.setFocus();
+        paste(editor, oldUrl);
+        editor.selectAll();
+        QTest::keyClicks(&editor, newUrl);
+        QCOMPARE(editor.toPlainText(), newUrl);
+        for (int i = 0; i < newUrl.size(); ++i) {
+            QTextCursor probe(editor.document());
+            probe.setPosition(i + 1);
+            QVERIFY(probe.charFormat().isAnchor());
+            QCOMPARE(probe.charFormat().anchorHref(), newUrl);
+        }
+    }
+
+    void replacingMiddleUrlTextWithNonUrlUnlinksTail()
+    {
+        const QString url = QStringLiteral("https://example.com/path/1855");
+        const QString prefix = QStringLiteral("https://example.com/");
+        const QString tail = QStringLiteral("ath/1855");
+        const int replacePosition = url.indexOf(QStringLiteral("path"));
+        QVERIFY(replacePosition >= 0);
+
+        auto checkResult = [&prefix, &tail](NoteEditor &editor, const QString &inserted) {
+            QCOMPARE(editor.toPlainText(), prefix + inserted + tail);
+            for (int i = 0; i < prefix.size(); ++i) {
+                QTextCursor probe(editor.document());
+                probe.setPosition(i + 1);
+                QVERIFY(probe.charFormat().isAnchor());
+                QCOMPARE(probe.charFormat().anchorHref(), prefix);
+            }
+            for (int i = prefix.size(); i < prefix.size() + inserted.size() + tail.size(); ++i) {
+                QTextCursor probe(editor.document());
+                probe.setPosition(i + 1);
+                QVERIFY(!probe.charFormat().isAnchor());
+                QVERIFY(!probe.charFormat().fontUnderline());
+            }
+        };
+
+        NoteEditor spaceEditor;
+        spaceEditor.resize(500, 300);
+        spaceEditor.show();
+        spaceEditor.setEditing(true);
+        spaceEditor.setFocus();
+        paste(spaceEditor, url);
+        QTextCursor spaceSelection(spaceEditor.document());
+        spaceSelection.setPosition(replacePosition);
+        spaceSelection.setPosition(replacePosition + 1, QTextCursor::KeepAnchor);
+        spaceEditor.setTextCursor(spaceSelection);
+        QTest::keyClick(&spaceEditor, Qt::Key_Space);
+        checkResult(spaceEditor, QStringLiteral(" "));
+
+        NoteEditor imeEditor;
+        imeEditor.resize(500, 300);
+        imeEditor.show();
+        imeEditor.setEditing(true);
+        imeEditor.setFocus();
+        paste(imeEditor, url);
+        QTextCursor imeSelection(imeEditor.document());
+        imeSelection.setPosition(replacePosition);
+        imeSelection.setPosition(replacePosition + 1, QTextCursor::KeepAnchor);
+        imeEditor.setTextCursor(imeSelection);
+        QInputMethodEvent ime;
+        ime.setCommitString(QStringLiteral("中文"));
+        QApplication::sendEvent(&imeEditor, &ime);
+        QApplication::processEvents();
+        checkResult(imeEditor, QStringLiteral("中文"));
+
+        NoteEditor deleteEditor;
+        deleteEditor.resize(500, 300);
+        deleteEditor.show();
+        deleteEditor.setEditing(true);
+        deleteEditor.setFocus();
+        paste(deleteEditor, url);
+        QTextCursor deleteSelection(deleteEditor.document());
+        deleteSelection.setPosition(0);
+        deleteSelection.setPosition(QStringLiteral("https://").size(), QTextCursor::KeepAnchor);
+        deleteEditor.setTextCursor(deleteSelection);
+        QTest::keyClick(&deleteEditor, Qt::Key_Delete);
+        QCOMPARE(deleteEditor.toPlainText(), QStringLiteral("example.com/path/1855"));
+        for (int i = 0; i < deleteEditor.toPlainText().size(); ++i) {
+            QTextCursor probe(deleteEditor.document());
+            probe.setPosition(i + 1);
+            QVERIFY(!probe.charFormat().isAnchor());
+            QVERIFY(!probe.charFormat().fontUnderline());
+        }
+    }
+
+    void insertingNonUrlTextInsideUrlUnlinksTailAndUpdatesPrefix()
+    {
+        const QString url = QStringLiteral("https://example.com/path/1855");
+        const QString prefix = QStringLiteral("https://example.com/path/");
+        const QString tail = QStringLiteral("1855");
+        auto checkPrefixAndTail = [&prefix, &tail](NoteEditor &editor, const QString &inserted) {
+            QCOMPARE(editor.toPlainText(), prefix + inserted + tail);
+            QTextCursor prefixProbe(editor.document());
+            prefixProbe.setPosition(1);
+            QVERIFY(prefixProbe.charFormat().isAnchor());
+            QCOMPARE(prefixProbe.charFormat().anchorHref(), prefix);
+            const int tailStart = editor.toPlainText().indexOf(tail, prefix.size());
+            QVERIFY(tailStart >= 0);
+            for (int i = prefix.size(); i < editor.toPlainText().size(); ++i) {
+                QTextCursor probe(editor.document());
+                probe.setPosition(i + 1);
+                QVERIFY(!probe.charFormat().isAnchor());
+                QVERIFY(!probe.charFormat().fontUnderline());
+            }
+        };
+
+        NoteEditor spaceEditor;
+        spaceEditor.resize(500, 300);
+        spaceEditor.show();
+        spaceEditor.setEditing(true);
+        spaceEditor.setFocus();
+        paste(spaceEditor, url);
+        QTextCursor spaceCursor(spaceEditor.document());
+        spaceCursor.setPosition(prefix.size());
+        spaceEditor.setTextCursor(spaceCursor);
+        QTest::keyClick(&spaceEditor, Qt::Key_Space);
+        checkPrefixAndTail(spaceEditor, QStringLiteral(" "));
+
+        NoteEditor imeEditor;
+        imeEditor.resize(500, 300);
+        imeEditor.show();
+        imeEditor.setEditing(true);
+        imeEditor.setFocus();
+        paste(imeEditor, url);
+        QTextCursor imeCursor(imeEditor.document());
+        imeCursor.setPosition(prefix.size());
+        imeEditor.setTextCursor(imeCursor);
+        QInputMethodEvent ime;
+        ime.setCommitString(QStringLiteral("中文"));
+        QApplication::sendEvent(&imeEditor, &ime);
+        QApplication::processEvents();
+        checkPrefixAndTail(imeEditor, QStringLiteral("中文"));
+
+        NoteEditor enterEditor;
+        enterEditor.resize(500, 300);
+        enterEditor.show();
+        enterEditor.setEditing(true);
+        enterEditor.setFocus();
+        paste(enterEditor, url);
+        QTextCursor enterCursor(enterEditor.document());
+        enterCursor.setPosition(prefix.size());
+        enterEditor.setTextCursor(enterCursor);
+        QTest::keyClick(&enterEditor, Qt::Key_Return);
+        QCOMPARE(enterEditor.document()->blockCount(), 2);
+        QCOMPARE(enterEditor.document()->findBlockByNumber(0).text(), prefix);
+        QCOMPARE(enterEditor.document()->findBlockByNumber(1).text(), tail);
+        QTextCursor splitPrefix(enterEditor.document()->findBlockByNumber(0));
+        splitPrefix.movePosition(QTextCursor::Right, QTextCursor::KeepAnchor);
+        QVERIFY(splitPrefix.charFormat().isAnchor());
+        QCOMPARE(splitPrefix.charFormat().anchorHref(), prefix);
+        QTextCursor splitTail(enterEditor.document()->findBlockByNumber(1));
+        splitTail.movePosition(QTextCursor::Right, QTextCursor::KeepAnchor);
+        QVERIFY(!splitTail.charFormat().isAnchor());
+        QVERIFY(!splitTail.charFormat().fontUnderline());
+    }
+
+    void shorterReplacementKeepsFollowingLinkTarget()
+    {
+        NoteEditor editor;
+        editor.resize(600, 300);
+        editor.show();
+        editor.setEditing(true);
+        editor.setFocus();
+        auto *richMime = new QMimeData;
+        richMime->setHtml(QStringLiteral(
+            "<a href=\"https://example.com/longpath\">https://example.com/longpath</a> "
+            "<a href=\"https://target.com\">https://other.com</a>"));
+        richMime->setText(QStringLiteral(
+            "https://example.com/longpath https://other.com"));
+        QApplication::clipboard()->setMimeData(richMime);
+        QTest::keyClick(&editor, Qt::Key_V, Qt::ControlModifier);
+        QApplication::processEvents();
+        const QString prefix = QStringLiteral("https://example.com");
+        QTextCursor selection(editor.document());
+        selection.setPosition(prefix.size());
+        selection.setPosition(prefix.size() + 9, QTextCursor::KeepAnchor);
+        editor.setTextCursor(selection);
+        QTest::keyClicks(&editor, QStringLiteral("x"));
+        QCOMPARE(editor.toPlainText(), QStringLiteral("https://example.comx https://other.com"));
+        QTextCursor first(editor.document());
+        first.setPosition(1);
+        QVERIFY(first.charFormat().isAnchor());
+        QCOMPARE(first.charFormat().anchorHref(), QStringLiteral("https://example.comx"));
+        const int secondStart = editor.toPlainText().indexOf(QStringLiteral("https://other.com"));
+        QTextCursor second(editor.document());
+        second.setPosition(secondStart + 1);
+        QVERIFY(second.charFormat().isAnchor());
+        QCOMPARE(second.charFormat().anchorHref(), QStringLiteral("https://target.com"));
+    }
+
+    void replacingUrlLabelWithMultilineLabelKeepsTarget()
+    {
+        NoteEditor chineseEditor;
+        chineseEditor.resize(500, 300);
+        chineseEditor.show();
+        chineseEditor.setEditing(true);
+        chineseEditor.setFocus();
+        paste(chineseEditor, QStringLiteral("[see https://example.com](https://example.com/target)"));
+        chineseEditor.selectAll();
+        QInputMethodEvent ime;
+        ime.setCommitString(QStringLiteral("新标签"));
+        QApplication::sendEvent(&chineseEditor, &ime);
+        QApplication::processEvents();
+        QCOMPARE(chineseEditor.toPlainText(), QStringLiteral("新标签"));
+        for (int i = 0; i < 3; ++i) {
+            QTextCursor probe(chineseEditor.document());
+            probe.setPosition(i + 1);
+            QVERIFY(probe.charFormat().isAnchor());
+            QCOMPARE(probe.charFormat().anchorHref(), QStringLiteral("https://example.com/target"));
+        }
+
+        NoteEditor wordsEditor;
+        wordsEditor.resize(500, 300);
+        wordsEditor.show();
+        wordsEditor.setEditing(true);
+        wordsEditor.setFocus();
+        paste(wordsEditor, QStringLiteral("[see https://example.com](https://example.com/target)"));
+        wordsEditor.selectAll();
+        QTest::keyClicks(&wordsEditor, QStringLiteral("new label"));
+        QCOMPARE(wordsEditor.toPlainText(), QStringLiteral("new label"));
+        for (int i = 0; i < 9; ++i) {
+            QTextCursor probe(wordsEditor.document());
+            probe.setPosition(i + 1);
+            QVERIFY(probe.charFormat().isAnchor());
+            QCOMPARE(probe.charFormat().anchorHref(), QStringLiteral("https://example.com/target"));
+        }
+    }
+
+    void unrelatedEditsAndNavigationPreserveCustomTarget()
+    {
+        NoteEditor editor;
+        editor.resize(500, 300);
+        editor.show();
+        editor.setEditing(true);
+        editor.setFocus();
+        auto *richMime = new QMimeData;
+        richMime->setHtml(QStringLiteral(
+            "<a href=\"https://example.com/target\">https://example.com</a>"));
+        richMime->setText(QStringLiteral("https://example.com"));
+        QApplication::clipboard()->setMimeData(richMime);
+        QTest::keyClick(&editor, Qt::Key_V, Qt::ControlModifier);
+        QApplication::processEvents();
+        auto checkTarget = [&editor] {
+            QTextCursor probe(editor.document());
+            probe.setPosition(1);
+            QVERIFY(probe.charFormat().isAnchor());
+            QCOMPARE(probe.charFormat().anchorHref(), QStringLiteral("https://example.com/target"));
+        };
+        checkTarget();
+        QTest::keyClick(&editor, Qt::Key_Left);
+        checkTarget();
+        QTest::keyClick(&editor, Qt::Key_End);
+        QTest::keyClick(&editor, Qt::Key_Space);
+        QTest::keyClicks(&editor, QStringLiteral("next"));
+        QCOMPARE(editor.toPlainText(), QStringLiteral("https://example.com next"));
+        checkTarget();
+
+        NoteEditor labelEditor;
+        labelEditor.resize(500, 300);
+        labelEditor.show();
+        labelEditor.setEditing(true);
+        labelEditor.setFocus();
+        paste(labelEditor, QStringLiteral("[see https://example.com](https://example.com/target)"));
+        QTextCursor labelSelection(labelEditor.document());
+        labelSelection.setPosition(0);
+        labelSelection.setPosition(3, QTextCursor::KeepAnchor);
+        labelEditor.setTextCursor(labelSelection);
+        QTest::keyClicks(&labelEditor, QStringLiteral("read"));
+        QCOMPARE(labelEditor.toPlainText(), QStringLiteral("read https://example.com"));
+        QTextCursor labelProbe(labelEditor.document());
+        labelProbe.setPosition(1);
+        QVERIFY(labelProbe.charFormat().isAnchor());
+        QCOMPARE(labelProbe.charFormat().anchorHref(), QStringLiteral("https://example.com/target"));
+    }
+
+    void editingCustomLabelKeepsTargetAndUpdatesWwwEmailTargets()
+    {
+        NoteEditor labelEditor;
+        labelEditor.resize(500, 300);
+        labelEditor.show();
+        labelEditor.setEditing(true);
+        labelEditor.setFocus();
+        paste(labelEditor, QStringLiteral("[docs](https://example.com/target)"));
+        QCOMPARE(labelEditor.toPlainText(), QStringLiteral("docs"));
+        QTextCursor labelSelection(labelEditor.document());
+        labelSelection.setPosition(0);
+        labelSelection.setPosition(4, QTextCursor::KeepAnchor);
+        labelEditor.setTextCursor(labelSelection);
+        QTest::keyClicks(&labelEditor, QStringLiteral("guide"));
+        QCOMPARE(labelEditor.toPlainText(), QStringLiteral("guide"));
+        for (int i = 0; i < 5; ++i) {
+            QTextCursor probe(labelEditor.document());
+            probe.setPosition(i + 1);
+            QVERIFY(probe.charFormat().isAnchor());
+            QCOMPARE(probe.charFormat().anchorHref(), QStringLiteral("https://example.com/target"));
+        }
+
+        NoteEditor wwwEditor;
+        wwwEditor.resize(500, 300);
+        wwwEditor.show();
+        wwwEditor.setEditing(true);
+        wwwEditor.setFocus();
+        paste(wwwEditor, QStringLiteral("www.example.com/docs"));
+        QTextCursor wwwSelection(wwwEditor.document());
+        wwwSelection.setPosition(16);
+        wwwSelection.setPosition(20, QTextCursor::KeepAnchor);
+        wwwEditor.setTextCursor(wwwSelection);
+        QTest::keyClicks(&wwwEditor, QStringLiteral("guide"));
+        QCOMPARE(wwwEditor.toPlainText(), QStringLiteral("www.example.com/guide"));
+        QTextCursor wwwProbe(wwwEditor.document());
+        wwwProbe.setPosition(1);
+        QVERIFY(wwwProbe.charFormat().isAnchor());
+        QCOMPARE(wwwProbe.charFormat().anchorHref(), QStringLiteral("https://www.example.com/guide"));
+
+        NoteEditor mailEditor;
+        mailEditor.resize(500, 300);
+        mailEditor.show();
+        mailEditor.setEditing(true);
+        mailEditor.setFocus();
+        paste(mailEditor, QStringLiteral("mail@example.com"));
+        QTextCursor mailSelection(mailEditor.document());
+        mailSelection.setPosition(0);
+        mailSelection.setPosition(4, QTextCursor::KeepAnchor);
+        mailEditor.setTextCursor(mailSelection);
+        QTest::keyClicks(&mailEditor, QStringLiteral("admin"));
+        QCOMPARE(mailEditor.toPlainText(), QStringLiteral("admin@example.com"));
+        QTextCursor mailProbe(mailEditor.document());
+        mailProbe.setPosition(1);
+        QVERIFY(mailProbe.charFormat().isAnchor());
+        QCOMPARE(mailProbe.charFormat().anchorHref(), QStringLiteral("mailto:admin@example.com"));
+    }
+
+    void pastedProseLinksBareUrlsAndKeepsOtherText()
+    {
+        NoteEditor editor;
+        editor.resize(500, 400);
+        editor.show();
+        const QString first = QStringLiteral("https://github.com/linuxdeepin/treeland/pull/1859");
+        const QString second = QStringLiteral("www.example.com/docs");
+        const QString mail = QStringLiteral("mail@example.com");
+        const QString text = first + QStringLiteral(" 隐藏复制屏幕漏掉的部分\n")
+            + second + QStringLiteral(" 与 ") + mail + QStringLiteral(" 以及 file:///etc/passwd");
+        paste(editor, text);
+        QCOMPARE(editor.toPlainText(), text);
+
+        auto formatAt = [&editor](int position) {
+            QTextCursor probe(editor.document());
+            probe.setPosition(position + 1);
+            return probe.charFormat();
+        };
+        for (int i = 0; i < first.size(); ++i) {
+            const QTextCharFormat format = formatAt(i);
+            QVERIFY(format.isAnchor());
+            QCOMPARE(format.anchorHref(), first);
+        }
+        const int descriptionPosition = text.indexOf(QStringLiteral("隐藏"));
+        QVERIFY(descriptionPosition > 0);
+        QVERIFY(!formatAt(descriptionPosition).isAnchor());
+        const int secondPosition = text.indexOf(second);
+        QVERIFY(formatAt(secondPosition).isAnchor());
+        QCOMPARE(formatAt(secondPosition).anchorHref(),
+                 QStringLiteral("https://www.example.com/docs"));
+        const int mailPosition = text.indexOf(mail);
+        QVERIFY(formatAt(mailPosition).isAnchor());
+        QCOMPARE(formatAt(mailPosition).anchorHref(),
+                 QStringLiteral("mailto:mail@example.com"));
+        const int filePosition = text.indexOf(QStringLiteral("file:///etc/passwd"));
+        QVERIFY(!formatAt(filePosition).isAnchor());
+
+        editor.undo();
+        QVERIFY(editor.document()->isEmpty());
+
+        NoteEditor codeEditor;
+        codeEditor.resize(500, 300);
+        codeEditor.show();
+        codeEditor.toggleCodeBlock();
+        paste(codeEditor, text);
+        QVERIFY(codeEditor.inCodeBlock());
+        QTextCursor codeProbe(codeEditor.document());
+        codeProbe.setPosition(1);
+        QVERIFY(!codeProbe.charFormat().isAnchor());
+
+        NoteEditor markdownEditor;
+        markdownEditor.resize(500, 300);
+        markdownEditor.show();
+        paste(markdownEditor, QStringLiteral("# 标题\n参见 https://example.com/docs 说明"));
+        QCOMPARE(markdownEditor.document()->blockCount(), 2);
+        const QTextBlock body = markdownEditor.document()->findBlockByNumber(1);
+        const int urlOffset = body.text().indexOf(QStringLiteral("https://example.com/docs"));
+        QVERIFY(urlOffset >= 0);
+        QTextCursor bodyProbe(markdownEditor.document());
+        bodyProbe.setPosition(body.position() + urlOffset + 1);
+        QVERIFY(bodyProbe.charFormat().isAnchor());
+        QCOMPARE(bodyProbe.charFormat().anchorHref(), QStringLiteral("https://example.com/docs"));
+        QTextCursor bodyTail(markdownEditor.document());
+        bodyTail.setPosition(body.position() + urlOffset + 1 + QStringLiteral("https://example.com/docs").size());
+        QVERIFY(!bodyTail.charFormat().isAnchor());
+    }
+
+    void typingAtEndOfLinkStaysPlain()
+    {
+        const QString url = QStringLiteral("https://github.com/linuxdeepin/treeland/pull/1855");
+        const Theme::NotePalette palette = Theme::notePalette(NoteColor::Yellow);
+        auto verifyPlainTail = [&palette](NoteEditor &editor, int linkLength) {
+            const QString text = editor.toPlainText();
+            for (int i = 0; i < linkLength; ++i) {
+                QTextCursor linkProbe(editor.document());
+                linkProbe.setPosition(i + 1);
+                QVERIFY(linkProbe.charFormat().isAnchor());
+            }
+            for (int i = linkLength; i < text.size(); ++i) {
+                QTextCursor tail(editor.document());
+                tail.setPosition(i + 1);
+                QVERIFY(!tail.charFormat().isAnchor());
+                QVERIFY(!tail.charFormat().fontUnderline());
+                QCOMPARE(tail.charFormat().foreground().color(), palette.ink);
+            }
+        };
+
+        // Moving the caret to the end after paste, then typing space + IME text.
+        NoteEditor endEditor;
+        endEditor.resize(500, 300);
+        endEditor.show();
+        endEditor.setEditing(true);
+        endEditor.setFocus();
+        paste(endEditor, url);
+        QTest::keyClick(&endEditor, Qt::Key_End);
+        QTest::keyClick(&endEditor, Qt::Key_Space);
+        QInputMethodEvent ime;
+        ime.setCommitString(QStringLiteral("打字测试"));
+        QApplication::sendEvent(&endEditor, &ime);
+        QApplication::processEvents();
+        QCOMPARE(endEditor.toPlainText(), url + QStringLiteral(" 打字测试"));
+        verifyPlainTail(endEditor, url.size());
+
+        // Reopening a saved note, moving to the end, then preedit + commit.
+        NoteEditor saved;
+        saved.resize(500, 300);
+        saved.show();
+        paste(saved, url);
+        const QString html = saved.noteHtml();
+        NoteEditor restored;
+        restored.resize(500, 300);
+        restored.show();
+        restored.setEditing(true);
+        restored.setFocus();
+        restored.loadHtml(html);
+        QTextCursor end = restored.textCursor();
+        end.movePosition(QTextCursor::End);
+        restored.setTextCursor(end);
+        QInputMethodEvent preedit(QStringLiteral("dazi"), {});
+        QApplication::sendEvent(&restored, &preedit);
+        QInputMethodEvent commit;
+        commit.setCommitString(QStringLiteral("打字测试"));
+        QApplication::sendEvent(&restored, &commit);
+        QApplication::processEvents();
+        QCOMPARE(restored.toPlainText(), url + QStringLiteral("打字测试"));
+        verifyPlainTail(restored, url.size());
+
+        // Markdown link paste must not extend over following typed text.
+        NoteEditor markdown;
+        markdown.resize(500, 300);
+        markdown.show();
+        markdown.setEditing(true);
+        markdown.setFocus();
+        paste(markdown, QStringLiteral("[x](https://example.com)"));
+        QTest::keyClick(&markdown, Qt::Key_Space);
+        QInputMethodEvent markdownIme;
+        markdownIme.setCommitString(QStringLiteral("打字测试"));
+        QApplication::sendEvent(&markdown, &markdownIme);
+        QApplication::processEvents();
+        QCOMPARE(markdown.toPlainText(), QStringLiteral("x 打字测试"));
+        verifyPlainTail(markdown, 1);
+
+        // A pasted prose description followed by typing keeps only the URL linked.
+        NoteEditor prose;
+        prose.resize(500, 300);
+        prose.show();
+        prose.setEditing(true);
+        prose.setFocus();
+        paste(prose, url + QStringLiteral(" 描述"));
+        QTextCursor proseEnd = prose.textCursor();
+        proseEnd.movePosition(QTextCursor::End);
+        prose.setTextCursor(proseEnd);
+        QTest::keyClick(&prose, Qt::Key_Space);
+        QInputMethodEvent proseIme;
+        proseIme.setCommitString(QStringLiteral("追加"));
+        QApplication::sendEvent(&prose, &proseIme);
+        QApplication::processEvents();
+        QCOMPARE(prose.toPlainText(), url + QStringLiteral(" 描述 追加"));
+        verifyPlainTail(prose, url.size());
+    }
+
     void typedUrlAndEmailBecomeLinks()
     {
         NoteEditor editor;
