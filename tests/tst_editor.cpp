@@ -1,18 +1,27 @@
 #include <QtTest>
 
+#include "IconFactory.h"
 #include "NoteEditor.h"
 #include "SlashMenu.h"
+#include "Theme.h"
 
 #include <QClipboard>
+#include <QFontDatabase>
+#include <QFontInfo>
+#include <QGlyphRun>
 #include <QImage>
 #include <QKeyEvent>
 #include <QLineEdit>
 #include <QMimeData>
 #include <QMouseEvent>
+#include <QPainter>
+#include <QPixmap>
 #include <QTemporaryDir>
 #include <QTextBlock>
+#include <QTextBlockFormat>
 #include <QTextCursor>
 #include <QTextFrame>
+#include <QTextLayout>
 #include <QTextImageFormat>
 #include <QTextTable>
 
@@ -27,6 +36,22 @@ void typeText(QWidget *widget, const QString &text)
         QKeyEvent release(QEvent::KeyRelease, 0, Qt::NoModifier, QString(character));
         QApplication::sendEvent(widget, &release);
     }
+}
+
+qreal proportionalLineHeight(const QTextBlock &block)
+{
+    const QTextBlockFormat format = block.blockFormat();
+    return format.lineHeightType() == QTextBlockFormat::ProportionalHeight
+        ? format.lineHeight()
+        : -1.0;
+}
+
+QImage iconImage(IconType type, const QColor &color, int size, qreal dpr = 1.0)
+{
+    return IconFactory::make(type, color, size)
+        .pixmap(QSize(size, size), dpr)
+        .toImage()
+        .convertToFormat(QImage::Format_ARGB32);
 }
 
 } // namespace
@@ -1603,6 +1628,477 @@ private slots:
         QTextCursor nextProbe(editor.document());
         nextProbe.setPosition(nextPosition + 1);
         QVERIFY(!nextProbe.charFormat().isAnchor());
+    }
+
+    void bundledFontsRegisterAndProvideCjkFallback()
+    {
+        QVERIFY(Theme::ensureFontsLoaded());
+        QVERIFY(Theme::ensureFontsLoaded()); // idempotent after the first load
+        QCOMPARE(Theme::defaultFontFamily(), QStringLiteral("JetBrains Mono"));
+        QCOMPARE(Theme::builtinFontDisplayName(), QStringLiteral("JetBrains Mono（内置）"));
+        QCOMPARE(Theme::defaultFontFamilies(),
+                 QStringList({QStringLiteral("JetBrains Mono"),
+                              QStringLiteral("Source Han Sans SC"),
+                              QStringLiteral("Noto Sans CJK SC"),
+                              QStringLiteral("WenQuanYi Micro Hei")}));
+
+        const QStringList families = QFontDatabase::families();
+        QVERIFY(families.contains(QStringLiteral("JetBrains Mono")));
+        const QStringList styles = QFontDatabase::styles(QStringLiteral("JetBrains Mono"));
+        QVERIFY(styles.contains(QStringLiteral("Regular"), Qt::CaseInsensitive));
+        QVERIFY(styles.contains(QStringLiteral("Bold"), Qt::CaseInsensitive));
+        QVERIFY(styles.contains(QStringLiteral("Italic"), Qt::CaseInsensitive));
+        QVERIFY(styles.contains(QStringLiteral("Bold Italic"), Qt::CaseInsensitive));
+
+        const QFont font = Theme::editorFont(13);
+        QCOMPARE(font.families(), Theme::defaultFontFamilies());
+        QCOMPARE(QFontInfo(font).family(), QStringLiteral("JetBrains Mono"));
+        // The CJK fallbacks are real installed families and can shape text.
+        int availableFallbacks = 0;
+        for (const QString &family : Theme::defaultFontFamilies().mid(1)) {
+            if (families.contains(family))
+                ++availableFallbacks;
+        }
+        QVERIFY(QFontMetricsF(font).horizontalAdvance(QStringLiteral("你好 DNote")) > 0);
+        if (availableFallbacks > 0) {
+            // Shaping a mixed string must split into separate glyph runs so
+            // the CJK characters really come from a fallback family.
+            QTextLayout layout(QStringLiteral("A你"), font);
+            layout.beginLayout();
+            QTextLine line = layout.createLine();
+            QVERIFY(line.isValid());
+            line.setLineWidth(200);
+            layout.endLayout();
+            const QList<QGlyphRun> runs = line.glyphRuns();
+            QVERIFY(runs.size() >= 2);
+            bool usedFallback = false;
+            for (const QGlyphRun &run : runs) {
+                QVERIFY(!run.glyphIndexes().isEmpty());
+                if (run.rawFont().familyName() != Theme::defaultFontFamily())
+                    usedFallback = true;
+            }
+            QVERIFY(usedFallback);
+        } else {
+            QWARN("No CJK fallback font installed; skipping glyph fallback assertion");
+        }
+
+        NoteEditor editor;
+        QCOMPARE(editor.document()->defaultFont().families(), Theme::defaultFontFamilies());
+        editor.setNoteFontFamily(QStringLiteral("DejaVu Sans"));
+        QCOMPARE(editor.document()->defaultFont().families(),
+                 Theme::fontFamiliesFor(QStringLiteral("DejaVu Sans")));
+        QCOMPARE(editor.document()->defaultFont().family(), QStringLiteral("DejaVu Sans"));
+        editor.setBaseFontPointSize(16);
+        QCOMPARE(editor.document()->defaultFont().families(),
+                 Theme::fontFamiliesFor(QStringLiteral("DejaVu Sans")));
+        QVERIFY(Theme::codeFontFamilies().first().contains(QStringLiteral("Mono")));
+
+        // Rewriting loaded runs keeps the complete fallback chain.
+        NoteEditor source;
+        source.setPlainText(QStringLiteral("hello"));
+        source.setNoteFontFamily(QStringLiteral("DejaVu Sans"));
+        NoteEditor loaded;
+        loaded.loadHtml(source.noteHtml());
+        loaded.setDefaultFontFamily(QStringLiteral("Noto Sans"));
+        QTextCursor probe(loaded.document());
+        probe.setPosition(1);
+        QCOMPARE(probe.charFormat().fontFamilies().toStringList(),
+                 Theme::fontFamiliesFor(QStringLiteral("Noto Sans")));
+
+        // Code blocks stay fixed-pitch even when HTML drops fontFixedPitch.
+        NoteEditor codeSource;
+        codeSource.setPlainText(QStringLiteral("code"));
+        codeSource.toggleCodeBlock();
+        NoteEditor codeLoaded;
+        codeLoaded.loadHtml(codeSource.noteHtml());
+        codeLoaded.setDefaultFontFamily(QStringLiteral("DejaVu Sans"));
+        QTextCursor codeProbe(codeLoaded.document());
+        codeProbe.setPosition(1);
+        const QStringList codeFamilies = codeProbe.charFormat().fontFamilies().toStringList();
+        QVERIFY(!codeFamilies.isEmpty());
+        QVERIFY(codeFamilies.first().contains(QStringLiteral("Mono"), Qt::CaseInsensitive));
+        QVERIFY(codeFamilies.first() != QStringLiteral("DejaVu Sans"));
+
+        // Inline code survives the same round trip, while a user highlight
+        // keeps following the default font like ordinary text.
+        NoteEditor inlineSource;
+        inlineSource.setPlainText(QStringLiteral("a code b"));
+        QTextCursor inlineSelection(inlineSource.document());
+        inlineSelection.setPosition(2);
+        inlineSelection.setPosition(6, QTextCursor::KeepAnchor);
+        inlineSource.setTextCursor(inlineSelection);
+        inlineSource.toggleInlineCode();
+        QVERIFY(inlineSource.currentCharFormat().fontFixedPitch());
+        NoteEditor inlineLoaded;
+        inlineLoaded.loadHtml(inlineSource.noteHtml());
+        inlineLoaded.setDefaultFontFamily(QStringLiteral("DejaVu Sans"));
+        QTextCursor inlineProbe(inlineLoaded.document());
+        inlineProbe.setPosition(3);
+        const QStringList inlineFamilies = inlineProbe.charFormat().fontFamilies().toStringList();
+        QVERIFY(!inlineFamilies.isEmpty());
+        QVERIFY(inlineFamilies.first().contains(QStringLiteral("Mono"), Qt::CaseInsensitive));
+        QVERIFY(inlineFamilies.first() != QStringLiteral("DejaVu Sans"));
+        QVERIFY(inlineProbe.charFormat().background().color().alpha() > 0);
+
+        NoteEditor highlightSource;
+        highlightSource.setPlainText(QStringLiteral("hello"));
+        highlightSource.setNoteFontFamily(QStringLiteral("DejaVu Sans"));
+        NoteEditor highlighted;
+        highlighted.loadHtml(highlightSource.noteHtml());
+        highlighted.selectAll();
+        highlighted.setHighlight(QColor(QStringLiteral("#FFE58A")));
+        highlighted.setDefaultFontFamily(QStringLiteral("Noto Sans"));
+        QTextCursor highlightProbe(highlighted.document());
+        highlightProbe.setPosition(1);
+        QCOMPARE(highlightProbe.charFormat().fontFamilies().toStringList().value(0),
+                 QStringLiteral("Noto Sans"));
+        QCOMPARE(highlightProbe.charFormat().background().color(), QColor(QStringLiteral("#FFE58A")));
+
+        // Highlighted text is not inline code: toggling inline code must
+        // enter code formatting instead of stripping the highlight.
+        NoteEditor highlightCode;
+        highlightCode.setPlainText(QStringLiteral("hello"));
+        highlightCode.selectAll();
+        highlightCode.setHighlight(QColor(QStringLiteral("#FFE58A")));
+        QVERIFY(highlightCode.currentCharFormat().background().color().alpha() > 32);
+        highlightCode.toggleInlineCode();
+        QVERIFY(highlightCode.currentCharFormat().fontFixedPitch());
+        QVERIFY(highlightCode.currentCharFormat().fontFamilies().toStringList().first()
+                    .contains(QStringLiteral("Mono"), Qt::CaseInsensitive));
+        QVERIFY(highlightCode.currentCharFormat().background().color().alpha() <= 32);
+        highlightCode.toggleInlineCode();
+        QVERIFY(!highlightCode.currentCharFormat().fontFixedPitch());
+
+        // Code + opaque highlight still stays code through HTML and font changes.
+        NoteEditor codeHighlightSource;
+        codeHighlightSource.setPlainText(QStringLiteral("a code b"));
+        QTextCursor codeSelection(codeHighlightSource.document());
+        codeSelection.setPosition(2);
+        codeSelection.setPosition(6, QTextCursor::KeepAnchor);
+        codeHighlightSource.setTextCursor(codeSelection);
+        codeHighlightSource.toggleInlineCode();
+        QTextCursor highlightSelection(codeHighlightSource.document());
+        highlightSelection.setPosition(2);
+        highlightSelection.setPosition(6, QTextCursor::KeepAnchor);
+        codeHighlightSource.setTextCursor(highlightSelection);
+        codeHighlightSource.setHighlight(QColor(QStringLiteral("#FFE58A")));
+        NoteEditor codeHighlightLoaded;
+        codeHighlightLoaded.loadHtml(codeHighlightSource.noteHtml());
+        codeHighlightLoaded.setDefaultFontFamily(QStringLiteral("DejaVu Sans"));
+        QTextCursor codeHighlightProbe(codeHighlightLoaded.document());
+        codeHighlightProbe.setPosition(3);
+        const QStringList codeHighlightFamilies =
+            codeHighlightProbe.charFormat().fontFamilies().toStringList();
+        QVERIFY(!codeHighlightFamilies.isEmpty());
+        QVERIFY(codeHighlightFamilies.first().contains(QStringLiteral("Mono"), Qt::CaseInsensitive));
+        QVERIFY(codeHighlightFamilies.first() != QStringLiteral("DejaVu Sans"));
+    }
+
+    void lineHeightsApplyToBodyHeadingsAndCodeAndSurviveRoundTrip()
+    {
+        NoteEditor editor;
+        // The initial block of a fresh editor must already carry the body height.
+        QCOMPARE(proportionalLineHeight(editor.document()->firstBlock()), 162.0);
+
+        editor.setPlainText(QStringLiteral("body\nheading\ncode"));
+        QCOMPARE(editor.document()->blockCount(), 3);
+        for (QTextBlock block = editor.document()->firstBlock(); block.isValid(); block = block.next())
+            QCOMPARE(proportionalLineHeight(block), 162.0);
+
+        moveCursorToBlock(editor, 1);
+        editor.setHeadingLevel(2);
+        moveCursorToBlock(editor, 2);
+        editor.toggleCodeBlock();
+        QCOMPARE(proportionalLineHeight(editor.document()->findBlockByNumber(0)), 162.0);
+        QCOMPARE(proportionalLineHeight(editor.document()->findBlockByNumber(1)), 135.0);
+        QCOMPARE(proportionalLineHeight(editor.document()->findBlockByNumber(2)), 150.0);
+
+        // HTML round trips must keep the three line heights and stay clean.
+        NoteEditor restored;
+        restored.loadHtml(editor.noteHtml());
+        QVERIFY(restored.document()->blockCount() >= 3);
+        QCOMPARE(proportionalLineHeight(restored.document()->findBlockByNumber(0)), 162.0);
+        QCOMPARE(proportionalLineHeight(restored.document()->findBlockByNumber(1)), 135.0);
+        QCOMPARE(proportionalLineHeight(restored.document()->findBlockByNumber(2)), 150.0);
+        QCOMPARE(restored.document()->availableUndoSteps(), 0);
+        QCOMPARE(restored.document()->isModified(), false);
+
+        // A saved note with no line-height metadata must be migrated on load.
+        NoteEditor legacy;
+        legacy.loadHtml(QStringLiteral("<p>old</p><h1>title</h1>"));
+        QCOMPARE(proportionalLineHeight(legacy.document()->findBlockByNumber(0)), 162.0);
+        QCOMPARE(proportionalLineHeight(legacy.document()->findBlockByNumber(1)), 135.0);
+        QCOMPARE(legacy.document()->availableUndoSteps(), 0);
+        QCOMPARE(legacy.document()->isModified(), false);
+
+        NoteEditor empty;
+        empty.loadHtml(QString());
+        QCOMPARE(proportionalLineHeight(empty.document()->firstBlock()), 162.0);
+        QCOMPARE(empty.document()->availableUndoSteps(), 0);
+        QCOMPARE(empty.document()->isModified(), false);
+    }
+
+    void lineHeightsFollowBlockConversionsAndNewBlocks()
+    {
+        NoteEditor editor;
+        editor.setPlainText(QStringLiteral("one\ntwo\nthree"));
+
+        moveCursorToBlock(editor, 0);
+        editor.toggleCodeBlock();
+        QCOMPARE(proportionalLineHeight(editor.textCursor().block()), 150.0);
+        editor.clearFormatting();
+        QCOMPARE(proportionalLineHeight(editor.textCursor().block()), 162.0);
+
+        moveCursorToBlock(editor, 1);
+        editor.toggleBulletList();
+        QCOMPARE(proportionalLineHeight(editor.textCursor().block()), 162.0);
+        editor.toggleBulletList();
+        QCOMPARE(proportionalLineHeight(editor.textCursor().block()), 162.0);
+        editor.toggleTodo();
+        QCOMPARE(proportionalLineHeight(editor.textCursor().block()), 162.0);
+        editor.toggleQuote();
+        QCOMPARE(proportionalLineHeight(editor.textCursor().block()), 162.0);
+
+        moveCursorToBlock(editor, 2);
+        editor.setHeadingLevel(1);
+        QCOMPARE(proportionalLineHeight(editor.textCursor().block()), 135.0);
+        editor.setHeadingLevel(0);
+        QCOMPARE(proportionalLineHeight(editor.textCursor().block()), 162.0);
+
+        // Enter after a heading starts a body paragraph with the body height.
+        NoteEditor headingEnter;
+        headingEnter.setPlainText(QStringLiteral("title"));
+        QTextCursor headingCursor = headingEnter.textCursor();
+        headingCursor.movePosition(QTextCursor::EndOfBlock);
+        headingEnter.setTextCursor(headingCursor);
+        headingEnter.setHeadingLevel(1);
+        QCOMPARE(proportionalLineHeight(headingEnter.textCursor().block()), 135.0);
+        QTest::keyClick(&headingEnter, Qt::Key_Return);
+        QCOMPARE(headingEnter.document()->blockCount(), 2);
+        QCOMPARE(proportionalLineHeight(headingEnter.document()->findBlockByNumber(0)), 135.0);
+        QCOMPARE(proportionalLineHeight(headingEnter.document()->findBlockByNumber(1)), 162.0);
+
+        // Enter inside a code block returns to a body paragraph at 162%.
+        NoteEditor codeEnter;
+        codeEnter.setPlainText(QStringLiteral("code"));
+        QTextCursor codeCursor = codeEnter.textCursor();
+        codeCursor.movePosition(QTextCursor::EndOfBlock);
+        codeEnter.setTextCursor(codeCursor);
+        codeEnter.toggleCodeBlock();
+        QCOMPARE(proportionalLineHeight(codeEnter.textCursor().block()), 150.0);
+        QTest::keyClick(&codeEnter, Qt::Key_Return);
+        QCOMPARE(codeEnter.document()->blockCount(), 2);
+        QCOMPARE(proportionalLineHeight(codeEnter.document()->findBlockByNumber(0)), 150.0);
+        QCOMPARE(proportionalLineHeight(codeEnter.document()->findBlockByNumber(1)), 162.0);
+
+        // Ctrl+Enter and Backspace at block start both return to body height.
+        NoteEditor codeExit;
+        codeExit.setPlainText(QStringLiteral("code"));
+        QTextCursor codeExitCursor = codeExit.textCursor();
+        codeExitCursor.movePosition(QTextCursor::EndOfBlock);
+        codeExit.setTextCursor(codeExitCursor);
+        codeExit.toggleCodeBlock();
+        QTest::keyClick(&codeExit, Qt::Key_Return, Qt::ControlModifier);
+        QCOMPARE(codeExit.document()->blockCount(), 2);
+        QCOMPARE(proportionalLineHeight(codeExit.document()->findBlockByNumber(1)), 162.0);
+
+        NoteEditor headingExit;
+        headingExit.setPlainText(QStringLiteral("title"));
+        headingExit.setHeadingLevel(2);
+        QTextCursor headingStart = headingExit.textCursor();
+        headingStart.movePosition(QTextCursor::StartOfBlock);
+        headingExit.setTextCursor(headingStart);
+        QTest::keyClick(&headingExit, Qt::Key_Backspace);
+        QCOMPARE(headingExit.headingLevel(), 0);
+        QCOMPARE(proportionalLineHeight(headingExit.document()->firstBlock()), 162.0);
+
+        // Deleting an indented todo block resets it to a clean body block.
+        NoteEditor cleared;
+        cleared.setPlainText(QStringLiteral("☐ task"));
+        QTextCursor clearedCursor = cleared.textCursor();
+        clearedCursor.movePosition(QTextCursor::StartOfBlock);
+        cleared.setTextCursor(clearedCursor);
+        QTest::keyClick(&cleared, Qt::Key_Tab);
+        QTest::keyClick(&cleared, Qt::Key_Tab);
+        QVERIFY(cleared.textCursor().blockFormat().leftMargin() > 0);
+        cleared.selectAll();
+        QTest::keyClick(&cleared, Qt::Key_Delete);
+        QVERIFY(cleared.document()->isEmpty());
+        QCOMPARE(cleared.textCursor().blockFormat().leftMargin(), 0.0);
+        QCOMPARE(proportionalLineHeight(cleared.document()->firstBlock()), 162.0);
+    }
+
+    void lineHeightsApplyToTablesImagesAndMarkdownBlocks()
+    {
+        NoteEditor tableEditor;
+        tableEditor.insertTable(2, 2);
+        QTextTable *table = findTable(tableEditor);
+        QVERIFY(table);
+        for (int row = 0; row < table->rows(); ++row) {
+            for (int column = 0; column < table->columns(); ++column) {
+                const QTextBlock block = table->cellAt(row, column).firstCursorPosition().block();
+                QCOMPARE(proportionalLineHeight(block), 162.0);
+            }
+        }
+        tableEditor.addTableRowAfter();
+        tableEditor.addTableColumnAfter();
+        QCOMPARE(table->rows(), 3);
+        QCOMPARE(table->columns(), 3);
+        for (int row = 0; row < table->rows(); ++row) {
+            for (int column = 0; column < table->columns(); ++column) {
+                const QTextBlock block = table->cellAt(row, column).firstCursorPosition().block();
+                QCOMPARE(proportionalLineHeight(block), 162.0);
+            }
+        }
+        NoteEditor restoredTable;
+        restoredTable.loadHtml(tableEditor.noteHtml());
+        QTextTable *restored = findTable(restoredTable);
+        QVERIFY(restored);
+        for (int row = 0; row < restored->rows(); ++row) {
+            for (int column = 0; column < restored->columns(); ++column) {
+                const QTextBlock block = restored->cellAt(row, column).firstCursorPosition().block();
+                QCOMPARE(proportionalLineHeight(block), 162.0);
+            }
+        }
+
+        NoteEditor imageEditor;
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const QString path = directory.path() + QStringLiteral("/image.png");
+        QImage image(40, 20, QImage::Format_ARGB32);
+        image.fill(Qt::red);
+        QVERIFY(image.save(path));
+        imageEditor.resize(400, 300);
+        imageEditor.show();
+        imageEditor.insertImagePath(path);
+        for (QTextBlock block = imageEditor.document()->firstBlock(); block.isValid(); block = block.next())
+            QCOMPARE(proportionalLineHeight(block), 162.0);
+
+        NoteEditor markdown;
+        markdown.resize(500, 400);
+        markdown.show();
+        paste(markdown, QStringLiteral("# 标题\n正文\n- 列表\n> 引用\n```\ncode\n```\n"
+                                       "| A | B |\n| --- | --- |\n| 1 | 2 |"));
+        QVERIFY(markdown.document()->blockCount() >= 8);
+        QCOMPARE(proportionalLineHeight(markdown.document()->findBlockByNumber(0)), 135.0);
+        QCOMPARE(proportionalLineHeight(markdown.document()->findBlockByNumber(1)), 162.0);
+        QCOMPARE(proportionalLineHeight(markdown.document()->findBlockByNumber(2)), 162.0);
+        QCOMPARE(proportionalLineHeight(markdown.document()->findBlockByNumber(3)), 162.0);
+        QCOMPARE(proportionalLineHeight(markdown.document()->findBlockByNumber(4)), 150.0);
+        QTextTable *markdownTable = findTable(markdown);
+        QVERIFY(markdownTable);
+        QCOMPARE(proportionalLineHeight(markdownTable->cellAt(0, 0).firstCursorPosition().block()), 162.0);
+        QCOMPARE(proportionalLineHeight(markdownTable->cellAt(1, 0).firstCursorPosition().block()), 162.0);
+    }
+
+    void pastedBlocksGetStandardLineHeightsInOneUndoStep()
+    {
+        NoteEditor richEditor;
+        richEditor.resize(500, 400);
+        richEditor.show();
+        auto *rich = new QMimeData;
+        rich->setHtml(QStringLiteral(
+            "<h2>heading</h2>"
+            "<p style=\"line-height:300%\">body</p>"
+            "<p style=\"background-color:rgba(0,0,0,0.06)\">code</p>"));
+        rich->setText(QStringLiteral("heading\nbody\ncode"));
+        QApplication::clipboard()->setMimeData(rich);
+        QTest::keyClick(&richEditor, Qt::Key_V, Qt::ControlModifier);
+
+        auto blockWithText = [&richEditor](const QString &text) {
+            for (QTextBlock block = richEditor.document()->firstBlock();
+                 block.isValid(); block = block.next()) {
+                if (block.text().trimmed() == text)
+                    return block;
+            }
+            return QTextBlock();
+        };
+        const QTextBlock headingBlock = blockWithText(QStringLiteral("heading"));
+        const QTextBlock bodyBlock = blockWithText(QStringLiteral("body"));
+        const QTextBlock codeBlock = blockWithText(QStringLiteral("code"));
+        QVERIFY(headingBlock.isValid());
+        QVERIFY(bodyBlock.isValid());
+        QVERIFY(codeBlock.isValid());
+        QCOMPARE(proportionalLineHeight(headingBlock), 135.0);
+        QCOMPARE(proportionalLineHeight(bodyBlock), 162.0);
+        QCOMPARE(proportionalLineHeight(codeBlock), 150.0);
+        QVERIFY(richEditor.document()->availableUndoSteps() > 0);
+        richEditor.undo();
+        QVERIFY(richEditor.toPlainText().isEmpty());
+
+        NoteEditor plainEditor;
+        plainEditor.resize(500, 400);
+        plainEditor.show();
+        paste(plainEditor, QStringLiteral("plain one\nplain two"));
+        QCOMPARE(plainEditor.document()->blockCount(), 2);
+        QCOMPARE(proportionalLineHeight(plainEditor.document()->findBlockByNumber(0)), 162.0);
+        QCOMPARE(proportionalLineHeight(plainEditor.document()->findBlockByNumber(1)), 162.0);
+        QVERIFY(plainEditor.document()->availableUndoSteps() > 0);
+        plainEditor.undo();
+        QVERIFY(plainEditor.toPlainText().isEmpty());
+    }
+
+    void lucideIconsRenderEveryTypeWithRequestedColor()
+    {
+        const QColor red(220, 40, 60);
+        for (int value = static_cast<int>(IconType::Grip);
+             value <= static_cast<int>(IconType::Check); ++value) {
+            const IconType type = static_cast<IconType>(value);
+            const QImage image = iconImage(type, red, 24);
+            QCOMPARE(image.size(), QSize(24, 24));
+            int ink = 0;
+            int redInk = 0;
+            for (int y = 0; y < image.height(); ++y) {
+                for (int x = 0; x < image.width(); ++x) {
+                    const QColor pixel = image.pixelColor(x, y);
+                    if (pixel.alpha() == 0)
+                        continue;
+                    ++ink;
+                    if (pixel.red() > pixel.green() * 2 && pixel.red() > pixel.blue() * 2)
+                        ++redInk;
+                }
+            }
+            QVERIFY2(ink > 0, qPrintable(QStringLiteral("empty icon %1").arg(value)));
+            QCOMPARE(redInk, ink);
+        }
+
+        // Pin and PinOff are distinct shapes; TextInk and Palette share one.
+        QVERIFY(iconImage(IconType::Pin, red, 24) != iconImage(IconType::PinOff, red, 24));
+        QCOMPARE(iconImage(IconType::TextInk, red, 24), iconImage(IconType::Palette, red, 24));
+    }
+
+    void lucideIconsKeepColorAlphaAndHiDpiDetail()
+    {
+        const QColor translucent(30, 90, 180, 128);
+        const QImage image = iconImage(IconType::Bell, translucent, 24);
+        int maxAlpha = 0;
+        int blueInk = 0;
+        for (int y = 0; y < image.height(); ++y) {
+            for (int x = 0; x < image.width(); ++x) {
+                const QColor pixel = image.pixelColor(x, y);
+                maxAlpha = std::max(maxAlpha, pixel.alpha());
+                if (pixel.alpha() > 0 && pixel.blue() > pixel.red() && pixel.blue() > pixel.green())
+                    ++blueInk;
+            }
+        }
+        QVERIFY(maxAlpha > 60);
+        QVERIFY(maxAlpha <= 128);
+        QVERIFY(blueInk > 0);
+
+        QPixmap hiDpi = IconFactory::make(IconType::Bell, QColor(220, 40, 60), 24)
+                            .pixmap(QSize(24, 24), 2.0);
+        QCOMPARE(hiDpi.width(), 48);
+        QCOMPARE(hiDpi.height(), 48);
+        QCOMPARE(hiDpi.devicePixelRatio(), 2.0);
+        const QImage hiImage = hiDpi.toImage().convertToFormat(QImage::Format_ARGB32);
+        int hiInk = 0;
+        for (int y = 0; y < hiImage.height(); ++y) {
+            for (int x = 0; x < hiImage.width(); ++x) {
+                if (hiImage.pixelColor(x, y).alpha() > 0)
+                    ++hiInk;
+            }
+        }
+        QVERIFY(hiInk > 0);
     }
 };
 

@@ -7,9 +7,10 @@
  * @brief Available line-icon shapes.
  */
 enum class IconType {
-    Grip,           ///< Six-dot drag handle.
+    Grip,           ///< Drag grip dots.
     Plus,           ///< New note.
-    Pin,            ///< Pin/always-on-top.
+    Pin,            ///< Pinned/always-on-top.
+    PinOff,         ///< Not pinned.
     Bell,           ///< Reminder.
     EyeOff,         ///< Hide note.
     CheckCircle,    ///< Archive/complete.
@@ -47,7 +48,7 @@ enum class IconType {
 };
 
 /**
- * @brief Paints QIcons for DNote's flat controls.
+ * @brief Renders Lucide SVG icons for DNote's flat controls.
  */
 namespace IconFactory {
 

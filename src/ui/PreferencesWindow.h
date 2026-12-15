@@ -67,7 +67,7 @@ signals:
     void dockAtEdgesChanged(bool enabled);
 
     /**
-     * @brief Emitted when the default body font changes; empty restores the theme font.
+     * @brief Emitted when the default body font changes; empty restores the built-in default font.
      */
     void defaultFontFamilyChanged(const QString &family);
 

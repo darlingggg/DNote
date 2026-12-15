@@ -6,6 +6,7 @@
 #include "app/AppController.h"
 #include "app/SingleInstance.h"
 #include "app/SmokeTest.h"
+#include "ui/Theme.h"
 
 #include <unistd.h>
 
@@ -16,6 +17,8 @@ int main(int argc, char *argv[])
     QApplication::setApplicationVersion(QStringLiteral(DNOTE_VERSION));
     QApplication::setOrganizationName(QStringLiteral("DNote"));
     QApplication::setDesktopFileName(QStringLiteral("dnote"));
+    Theme::ensureFontsLoaded();
+    QApplication::setFont(Theme::uiFont());
 
     QCommandLineParser parser;
     parser.setApplicationDescription(QStringLiteral("DNote - DSticky for Linux"));

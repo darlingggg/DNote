@@ -1,12 +1,13 @@
 cmake_minimum_required(VERSION 3.21)
-project(DNote VERSION 0.6.1 LANGUAGES CXX)
+project(DNote VERSION 0.6.4 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
+set(CMAKE_AUTORCC ON)
 set(CMAKE_INCLUDE_CURRENT_DIR ON)
 
-find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets Gui Core DBus Network Test)
+find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets Gui Core DBus Network Svg Test)
 find_package(X11 REQUIRED)
 
 set(DNOTE_INCLUDE_DIRS
@@ -30,6 +31,7 @@ target_include_directories(dnote_model PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(dnote_model PUBLIC Qt6::Core Qt6::Gui)
 
 add_executable(DNote
+    resources/dnote.qrc
     src/main.cpp
     src/app/AppController.cpp
     src/app/DBusMenu.cpp
@@ -63,6 +65,7 @@ target_link_libraries(DNote PRIVATE
     Qt6::Core
     Qt6::DBus
     Qt6::Network
+    Qt6::Svg
     X11::X11
 )
 target_include_directories(DNote PRIVATE ${DNOTE_INCLUDE_DIRS})
@@ -87,12 +90,13 @@ target_include_directories(tst_reminder PRIVATE ${DNOTE_INCLUDE_DIRS})
 add_test(NAME tst_reminder COMMAND tst_reminder)
 
 add_executable(tst_editor tests/tst_editor.cpp
+    resources/dnote.qrc
     src/ui/IconFactory.cpp
     src/ui/NoteEditor.cpp
     src/ui/SlashMenu.cpp
     src/ui/Theme.cpp
 )
-target_link_libraries(tst_editor PRIVATE dnote_model Qt6::Widgets Qt6::Test)
+target_link_libraries(tst_editor PRIVATE dnote_model Qt6::Widgets Qt6::Svg Qt6::Test)
 target_include_directories(tst_editor PRIVATE ${DNOTE_INCLUDE_DIRS})
 add_test(NAME tst_editor COMMAND tst_editor)
 set_tests_properties(tst_editor PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
@@ -105,6 +109,7 @@ target_include_directories(tst_singleinstance PRIVATE ${DNOTE_INCLUDE_DIRS})
 add_test(NAME tst_singleinstance COMMAND tst_singleinstance)
 
 add_executable(tst_notemanager tests/tst_notemanager.cpp
+    resources/dnote.qrc
     src/app/Notification.cpp
     src/controller/NoteManager.cpp
     src/platform/X11Window.cpp
@@ -127,6 +132,7 @@ target_link_libraries(tst_notemanager PRIVATE
     dnote_model
     Qt6::Widgets
     Qt6::DBus
+    Qt6::Svg
     Qt6::Test
     X11::X11
 )
@@ -146,6 +152,7 @@ add_test(NAME tst_tray COMMAND tst_tray)
 set_tests_properties(tst_tray PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 add_executable(tst_dock tests/tst_dock.cpp
+    resources/dnote.qrc
     src/ui/DockRail.cpp
     src/ui/Theme.cpp
     src/platform/X11Window.cpp

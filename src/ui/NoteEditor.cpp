@@ -80,6 +80,12 @@ constexpr qreal HeadingScale1 = 1.46;
 constexpr qreal HeadingScale2 = 1.31;
 constexpr qreal HeadingScale3 = 1.15;
 
+// Paragraph line heights match the Windows client: relaxed body text, tighter
+// headings and code blocks with a visible background.
+constexpr qreal BodyLineHeightPercent = 162.0;
+constexpr qreal HeadingLineHeightPercent = 135.0;
+constexpr qreal CodeBlockLineHeightPercent = 150.0;
+
 enum class SlashAction {
     Heading1, Heading2, Heading3, Body, BulletList, NumberList, Todo,
     CodeBlock, InlineCode, Quote, HorizontalRule, Link, Image, Highlight, ClearFormat, Table,
@@ -120,6 +126,28 @@ const QList<SlashCommand> &slashCommands()
 bool hasVisibleBackground(const QBrush &brush)
 {
     return brush.style() != Qt::NoBrush && brush.color().alpha() > 0;
+}
+
+qreal lineHeightPercentFor(const QTextBlockFormat &format)
+{
+    if (format.headingLevel() > 0)
+        return HeadingLineHeightPercent;
+    if (hasVisibleBackground(format.background()))
+        return CodeBlockLineHeightPercent;
+    return BodyLineHeightPercent;
+}
+
+// Applies the proportional line height that belongs to the block's current
+// style. Returns true when the format actually changed.
+bool applyLineHeight(QTextBlockFormat &format)
+{
+    const qreal percent = lineHeightPercentFor(format);
+    if (format.lineHeightType() == QTextBlockFormat::ProportionalHeight
+        && qFuzzyCompare(format.lineHeight() + 1.0, percent + 1.0)) {
+        return false;
+    }
+    format.setLineHeight(percent, QTextBlockFormat::ProportionalHeight);
+    return true;
 }
 
 bool isSafeLinkUrl(const QUrl &url)
@@ -187,6 +215,24 @@ bool isMonospaceFamily(const QString &family)
         || family.compare(QStringLiteral("monospace"), Qt::CaseInsensitive) == 0;
 }
 
+// Recognizes inline-code/code-block character formats. The faint background tint
+// is specific to code; opaque backgrounds are user highlights and must not be
+// mistaken for code when toggling inline code or changing the default font.
+bool isCodeCharFormat(const QTextCharFormat &format)
+{
+    if (format.fontFixedPitch())
+        return true;
+    const QBrush background = format.background();
+    if (hasVisibleBackground(background) && background.color().alpha() <= 32)
+        return true;
+    const QStringList families = format.fontFamilies().toStringList();
+    for (const QString &family : families) {
+        if (isMonospaceFamily(family))
+            return true;
+    }
+    return false;
+}
+
 enum class MarkdownBlock {
     Body, Heading1, Heading2, Heading3, Bullet, Number, Todo, Quote, Code, Rule,
 };
@@ -239,6 +285,7 @@ void applyMarkdownBlock(QTextCursor &cursor, MarkdownBlock kind)
     default:
         break;
     }
+    applyLineHeight(format);
     cursor.setBlockFormat(format);
 
     if (!wantsList || list)
@@ -308,6 +355,7 @@ NoteEditor::NoteEditor(QWidget *parent)
     document()->setDefaultFont(Theme::editorFont(13));
     setFont(Theme::editorFont(13));
     m_appliedFontFamily = bodyFontFamily();
+    runCleanDocumentTransaction([] {});
     setTextColor(m_palette.ink);
     setStyleSheet(QStringLiteral(
         "QTextEdit { background: transparent; border: none; padding: 0; }"
@@ -384,19 +432,48 @@ QString NoteEditor::effectiveFontFamily() const
 
 QString NoteEditor::bodyFontFamily() const
 {
-    const QString family = effectiveFontFamily();
-    return family.isEmpty() ? Theme::editorFont(m_baseFontPointSize).family() : family;
+    return bodyFontFamilies().value(0, Theme::defaultFontFamily());
+}
+
+QStringList NoteEditor::bodyFontFamilies() const
+{
+    return Theme::fontFamiliesFor(effectiveFontFamily());
+}
+
+void NoteEditor::normalizeBlockLineHeights()
+{
+    for (QTextBlock block = document()->firstBlock(); block.isValid(); block = block.next()) {
+        QTextBlockFormat format = block.blockFormat();
+        if (!applyLineHeight(format))
+            continue;
+        QTextCursor cursor(block);
+        cursor.setBlockFormat(format);
+    }
+}
+
+void NoteEditor::runCleanDocumentTransaction(const std::function<void()> &edit)
+{
+    const bool previous = document()->isUndoRedoEnabled();
+    document()->setUndoRedoEnabled(false);
+    {
+        const QSignalBlocker blocker(this);
+        edit();
+        normalizeBlockLineHeights();
+    }
+    document()->setUndoRedoEnabled(previous);
+    document()->clearUndoRedoStacks();
+    document()->setModified(false);
 }
 
 void NoteEditor::applyFontFamily()
 {
     const QString family = bodyFontFamily();
+    const QStringList targetFamilies = bodyFontFamilies();
     const QString previousFamily = m_appliedFontFamily;
     m_appliedFontFamily = family;
 
     QFont font = Theme::editorFont(m_baseFontPointSize);
-    if (!family.isEmpty())
-        font.setFamily(family);
+    font.setFamilies(targetFamilies);
     document()->setDefaultFont(font);
     setFont(font);
 
@@ -422,13 +499,16 @@ void NoteEditor::applyFontFamily()
                     if (families.isEmpty())
                         continue;
                     const QString current = families.first();
-                    if (format.fontFixedPitch() || isMonospaceFamily(current) || current == family)
+                    if (isCodeCharFormat(format)
+                        || hasVisibleBackground(block.blockFormat().background()))
+                        continue;
+                    if (current == family && families == targetFamilies)
                         continue;
                     QTextCursor cursor(document());
                     cursor.setPosition(position);
                     cursor.movePosition(QTextCursor::Right, QTextCursor::KeepAnchor);
                     QTextCharFormat patch;
-                    patch.setFontFamilies({family});
+                    patch.setFontFamilies(targetFamilies);
                     cursor.mergeCharFormat(patch);
                 }
             }
@@ -533,23 +613,24 @@ void NoteEditor::loadHtml(const QString &html)
     clearImageSelection();
     m_appliedFontFamily.clear();
     if (html.trimmed().isEmpty()) {
-        clear();
+        runCleanDocumentTransaction([this] { clear(); });
         return;
     }
-    const bool previous = document()->isUndoRedoEnabled();
-    document()->setUndoRedoEnabled(false);
-    {
-        // Loading is not an edit: do not report it as a content change.
-        const QSignalBlocker blocker(this);
-        setHtml(sanitizeHtml(html));
-    }
-    document()->setUndoRedoEnabled(previous);
+    // Loading is not an edit: do not report it as a content change. Older
+    // notes have no line-height metadata, so normalize every block (including
+    // table cells) before the undo state is restored.
+    runCleanDocumentTransaction([this, &html] { setHtml(sanitizeHtml(html)); });
     // A freshly parsed document carries no fold state and nothing hidden.
     // Normalizing the todo gutter here keeps that migration out of the undo
     // stack and out of the modified flag.
     applyTodoVisibility();
     document()->clearUndoRedoStacks();
     document()->setModified(false);
+}
+
+void NoteEditor::setPlainText(const QString &text)
+{
+    runCleanDocumentTransaction([this, &text] { QTextEdit::setPlainText(text); });
 }
 
 QString NoteEditor::noteHtml() const
@@ -582,8 +663,7 @@ void NoteEditor::setBaseFontPointSize(int pointSize)
     const qreal oldBase = m_baseFontPointSize;
     m_baseFontPointSize = std::clamp(pointSize, 10, 22);
     QFont font = Theme::editorFont(m_baseFontPointSize);
-    if (!effectiveFontFamily().isEmpty())
-        font.setFamily(effectiveFontFamily());
+    font.setFamilies(bodyFontFamilies());
     document()->setDefaultFont(font);
     setFont(font);
 
@@ -647,6 +727,7 @@ void NoteEditor::setHeadingLevel(int level)
         QTextCursor blockCursor(block);
         QTextBlockFormat blockFormat = blockCursor.blockFormat();
         blockFormat.setHeadingLevel(clamped);
+        applyLineHeight(blockFormat);
         blockCursor.setBlockFormat(blockFormat);
         applyParagraphFont(clamped, block);
         if (block == lastBlock)
@@ -760,6 +841,7 @@ void NoteEditor::setTextAlignment(Qt::Alignment alignment)
         QTextCursor blockCursor(block);
         QTextBlockFormat format = blockCursor.blockFormat();
         format.setAlignment(alignment & HorizontalAlignmentMask);
+        applyLineHeight(format);
         blockCursor.setBlockFormat(format);
         if (block == lastBlock)
             break;
@@ -808,6 +890,7 @@ void NoteEditor::insertTable(int rows, int columns)
         after.insertBlock();
     cursor = table->cellAt(0, 0).firstCursorPosition();
     setTextCursor(cursor);
+    normalizeBlockLineHeights();
     cursor.endEditBlock();
     emit formatStateChanged();
 }
@@ -818,7 +901,11 @@ void NoteEditor::addTableRowAfter()
     if (!table)
         return;
     const int row = table->cellAt(textCursor()).row();
+    QTextCursor edit(document());
+    edit.beginEditBlock();
     table->insertRows(row + 1, 1);
+    normalizeBlockLineHeights();
+    edit.endEditBlock();
     emit formatStateChanged();
 }
 
@@ -828,7 +915,11 @@ void NoteEditor::addTableColumnAfter()
     if (!table)
         return;
     const int column = table->cellAt(textCursor()).column();
+    QTextCursor edit(document());
+    edit.beginEditBlock();
     table->insertColumns(column + 1, 1);
+    normalizeBlockLineHeights();
+    edit.endEditBlock();
     emit formatStateChanged();
 }
 
@@ -935,10 +1026,14 @@ void NoteEditor::toggleList(int style)
         current->remove(block);
         QTextBlockFormat blockFormat = cursor.blockFormat();
         blockFormat.setIndent(0);
+        applyLineHeight(blockFormat);
         cursor.setBlockFormat(blockFormat);
         if (sameStyle)
             return;
     }
+    QTextBlockFormat lineFormat = cursor.blockFormat();
+    if (applyLineHeight(lineFormat))
+        cursor.setBlockFormat(lineFormat);
     QTextListFormat listFormat;
     listFormat.setStyle(static_cast<QTextListFormat::Style>(style));
     listFormat.setIndent(1);
@@ -993,6 +1088,7 @@ void NoteEditor::setTodoCollapsed(const QTextBlock &block, bool collapsed)
     if (format.leftMargin() < TodoGutter)
         format.setLeftMargin(TodoGutter);
     format.setProperty(TodoCollapsedProperty, collapsed);
+    applyLineHeight(format);
     cursor.setBlockFormat(format);
 }
 
@@ -1011,6 +1107,7 @@ void NoteEditor::shiftTodoLevel(const QTextBlock &block, int delta)
         QTextBlockFormat format = blockCursor.blockFormat();
         format.setLeftMargin(TodoGutter
                              + std::clamp(level + delta, 0, MaxTodoLevel) * TodoIndentStep);
+        applyLineHeight(format);
         blockCursor.setBlockFormat(format);
     }
     cursor.endEditBlock();
@@ -1032,6 +1129,7 @@ void NoteEditor::applyTodoVisibility()
             QTextCursor blockCursor(block);
             QTextBlockFormat format = blockCursor.blockFormat();
             format.setLeftMargin(TodoGutter);
+            applyLineHeight(format);
             blockCursor.setBlockFormat(format);
         }
         const int level = todoLevel(block);
@@ -1145,6 +1243,7 @@ void NoteEditor::toggleTodo()
         // The gutter leaves room for the fold triangle.
         format.setLeftMargin(std::max<qreal>(format.leftMargin(), TodoGutter));
     }
+    applyLineHeight(format);
     cursor.setBlockFormat(format);
     cursor.endEditBlock();
     emit formatStateChanged();
@@ -1175,18 +1274,15 @@ void NoteEditor::toggleTodoAtBlock(const QTextBlock &block)
 void NoteEditor::toggleInlineCode()
 {
     const QTextCharFormat current = currentCharFormat();
-    const QStringList families = current.fontFamilies().toStringList();
-    const bool code = !families.isEmpty()
-        && (families.first().contains(QStringLiteral("Mono"), Qt::CaseInsensitive)
-            || hasVisibleBackground(current.background()));
+    const bool code = isCodeCharFormat(current);
     QTextCharFormat format;
     if (code) {
-        format.setFontFamilies({bodyFontFamily()});
+        format.setFontFamilies(bodyFontFamilies());
         format.setFontPointSize(m_baseFontPointSize);
         format.setFontFixedPitch(false);
         format.setBackground(Qt::transparent);
     } else {
-        format.setFontFamilies({QStringLiteral("Noto Sans Mono"), QStringLiteral("DejaVu Sans Mono")});
+        format.setFontFamilies(Theme::codeFontFamilies());
         format.setFontPointSize(11.5);
         format.setFontFixedPitch(true);
         format.setBackground(QColor(0, 0, 0, 18));
@@ -1222,15 +1318,16 @@ void NoteEditor::applyCodeBlockFormat()
         blockFormat.setTopMargin(0);
         blockFormat.setBottomMargin(0);
     }
+    applyLineHeight(blockFormat);
     cursor.setBlockFormat(blockFormat);
 
     QTextCharFormat charFormat;
     if (m_codeBlockMode) {
-        charFormat.setFontFamilies({QStringLiteral("Noto Sans Mono"), QStringLiteral("DejaVu Sans Mono")});
+        charFormat.setFontFamilies(Theme::codeFontFamilies());
         charFormat.setFontPointSize(11.5);
         charFormat.setFontFixedPitch(true);
     } else {
-        charFormat.setFontFamilies({bodyFontFamily()});
+        charFormat.setFontFamilies(bodyFontFamilies());
         charFormat.setFontPointSize(m_baseFontPointSize);
         charFormat.setFontFixedPitch(false);
     }
@@ -1292,7 +1389,9 @@ void NoteEditor::normalizeEmptyDocument()
         && format.topMargin() == 0 && format.bottomMargin() == 0)
         return;
     QTextCursor cursor(block);
-    cursor.setBlockFormat(QTextBlockFormat());
+    QTextBlockFormat clean;
+    applyLineHeight(clean);
+    cursor.setBlockFormat(clean);
 }
 
 void NoteEditor::applyQuoteFormat(bool on)
@@ -1300,6 +1399,7 @@ void NoteEditor::applyQuoteFormat(bool on)
     QTextCursor cursor = textCursor();
     QTextBlockFormat blockFormat = cursor.blockFormat();
     blockFormat.setLeftMargin(on ? QuoteLeftMargin : 0);
+    applyLineHeight(blockFormat);
     cursor.setBlockFormat(blockFormat);
 
     QTextCharFormat charFormat;
@@ -1328,11 +1428,12 @@ void NoteEditor::convertBlockToBody()
     blockFormat.setTopMargin(0);
     blockFormat.setBottomMargin(0);
     blockFormat.setBackground(Qt::transparent);
+    applyLineHeight(blockFormat);
     cursor.setBlockFormat(blockFormat);
     m_codeBlockMode = false;
 
     QTextCharFormat charFormat;
-    charFormat.setFontFamilies({bodyFontFamily()});
+    charFormat.setFontFamilies(bodyFontFamilies());
     charFormat.setFontPointSize(m_baseFontPointSize);
     charFormat.setFontWeight(QFont::Normal);
     charFormat.setFontFixedPitch(false);
@@ -1946,11 +2047,13 @@ void NoteEditor::insertImagePath(const QString &path)
     imageBlock.setLeftMargin(0);
     imageBlock.setHeadingLevel(0);
     imageBlock.setBackground(Qt::transparent);
+    applyLineHeight(imageBlock);
     cursor.setBlockFormat(imageBlock);
     cursor.insertImage(format);
     cursor.insertBlock();
     QTextBlockFormat afterBlock;
     afterBlock.setLeftMargin(0);
+    applyLineHeight(afterBlock);
     cursor.setBlockFormat(afterBlock);
     cursor.endEditBlock();
     setTextCursor(cursor); // keep typing after the image paragraph
@@ -1963,12 +2066,15 @@ void NoteEditor::insertHorizontalRule()
     QTextBlockFormat blockFormat;
     blockFormat.setTopMargin(8);
     blockFormat.setBottomMargin(8);
+    applyLineHeight(blockFormat);
     cursor.setBlockFormat(blockFormat);
     QTextCharFormat format;
     format.setForeground(QColor(0, 0, 0, 55));
     cursor.insertText(QStringLiteral("────────────────────────────────"), format);
     cursor.insertBlock();
-    cursor.setBlockFormat(QTextBlockFormat());
+    QTextBlockFormat afterBlock;
+    applyLineHeight(afterBlock);
+    cursor.setBlockFormat(afterBlock);
     setTextCursor(cursor);
 }
 
@@ -1981,11 +2087,12 @@ void NoteEditor::clearFormatting()
     blockFormat.setTopMargin(0);
     blockFormat.setBottomMargin(0);
     blockFormat.setHeadingLevel(0);
+    applyLineHeight(blockFormat);
     textCursor().setBlockFormat(blockFormat);
     m_codeBlockMode = false;
 
     QTextCharFormat format;
-    format.setFontFamilies({bodyFontFamily()});
+    format.setFontFamilies(bodyFontFamilies());
     format.setFontPointSize(m_baseFontPointSize);
     format.setFontWeight(QFont::Normal);
     format.setFontItalic(false);
@@ -2233,6 +2340,7 @@ void NoteEditor::keyPressEvent(QKeyEvent *event)
                 QTextCursor cursor(block);
                 QTextBlockFormat blockFormat = cursor.blockFormat();
                 blockFormat.setLeftMargin(TodoGutter + (level - 1) * TodoIndentStep);
+                applyLineHeight(blockFormat);
                 cursor.setBlockFormat(blockFormat);
                 // The checkbox text is still there, so the caret has to stay
                 // after it instead of at the start of the block.
@@ -2248,6 +2356,7 @@ void NoteEditor::keyPressEvent(QKeyEvent *event)
             cursor.removeSelectedText();
             QTextBlockFormat blockFormat = cursor.blockFormat();
             blockFormat.setLeftMargin(0);
+            applyLineHeight(blockFormat);
             cursor.setBlockFormat(blockFormat);
             setTextCursor(cursor);
             event->accept();
@@ -2439,6 +2548,7 @@ void NoteEditor::keyPressEvent(QKeyEvent *event)
             blockFormat.setBackground(Qt::transparent);
             blockFormat.setLeftMargin(margin);
             blockFormat.setProperty(TodoCollapsedProperty, false);
+            applyLineHeight(blockFormat);
             cursor.setBlockFormat(blockFormat);
             QTextCharFormat fresh;
             fresh.setFontStrikeOut(false);
@@ -2455,6 +2565,10 @@ void NoteEditor::keyPressEvent(QKeyEvent *event)
     const qreal todoMargin = textCursor().blockFormat().leftMargin();
     const bool wasCode = inCodeBlock();
     const bool wasQuote = inQuote();
+    const bool groupEnter = event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter;
+    QTextCursor enterGroup(document());
+    if (groupEnter)
+        enterGroup.beginEditBlock();
     QTextEdit::keyPressEvent(event);
 
     if (event->text() == QLatin1String("*")) {
@@ -2475,6 +2589,7 @@ void NoteEditor::keyPressEvent(QKeyEvent *event)
             // The new item continues at the current item's level but always
             // keeps a fold gutter.
             blockFormat.setLeftMargin(std::max<qreal>(todoMargin, TodoGutter));
+            applyLineHeight(blockFormat);
             cursor.setBlockFormat(blockFormat);
             // A new item must not inherit the completed styling of the previous one.
             QTextCharFormat fresh;
@@ -2496,11 +2611,22 @@ void NoteEditor::keyPressEvent(QKeyEvent *event)
             QTextCursor cursor = textCursor();
             QTextBlockFormat blockFormat = cursor.blockFormat();
             blockFormat.setBackground(Qt::transparent);
+            applyLineHeight(blockFormat);
             cursor.setBlockFormat(blockFormat);
             QTextCharFormat charFormat;
             charFormat.setBackground(Qt::transparent);
             cursor.mergeCharFormat(charFormat);
         }
+    }
+
+    if (groupEnter) {
+        // Pressing Enter after a heading can inherit its 135% line height; the
+        // fresh paragraph always follows its own body line height.
+        QTextCursor cursor = textCursor();
+        QTextBlockFormat blockFormat = cursor.blockFormat();
+        if (applyLineHeight(blockFormat))
+            cursor.setBlockFormat(blockFormat);
+        enterGroup.endEditBlock();
     }
 
     normalizeEmptyDocument();
@@ -2699,6 +2825,7 @@ void NoteEditor::setImageBlockMargin(const QTextCursor &imageCursor, qreal margi
     if (qFuzzyCompare(format.leftMargin() + 1.0, margin + 1.0))
         return;
     format.setLeftMargin(std::max<qreal>(0, margin));
+    applyLineHeight(format);
     blockCursor.setBlockFormat(format);
 }
 
@@ -2855,20 +2982,27 @@ void NoteEditor::insertFromMimeData(const QMimeData *source)
         if (inserted)
             return;
     }
+    const auto insertWithLineHeights = [this](const QMimeData *mime) {
+        QTextCursor edit(document());
+        edit.beginEditBlock();
+        QTextEdit::insertFromMimeData(mime);
+        normalizeBlockLineHeights();
+        edit.endEditBlock();
+    };
     if (source->hasHtml()) {
         // Rich-text paste: drop scripts, embedded objects and unsafe protocols.
         QMimeData sanitized;
         sanitized.setHtml(sanitizeHtml(source->html()));
         if (source->hasText())
             sanitized.setText(source->text());
-        QTextEdit::insertFromMimeData(&sanitized);
+        insertWithLineHeights(&sanitized);
         return;
     }
     if (source->hasText() && looksLikeMarkdown(source->text())) {
         insertMarkdownText(source->text());
         return;
     }
-    QTextEdit::insertFromMimeData(source);
+    insertWithLineHeights(source);
 }
 
 void NoteEditor::insertMarkdownText(const QString &text)
@@ -2933,7 +3067,7 @@ void NoteEditor::insertMarkdownText(const QString &text)
         applyMarkdownBlock(cursor, kind);
 
         QTextCharFormat base;
-        base.setFontFamilies({bodyFontFamily()});
+        base.setFontFamilies(bodyFontFamilies());
         base.setFontPointSize(m_baseFontPointSize);
         base.setForeground(m_palette.ink);
         switch (kind) {
@@ -2953,7 +3087,7 @@ void NoteEditor::insertMarkdownText(const QString &text)
             base.setForeground(m_palette.secondary);
             break;
         case MarkdownBlock::Code:
-            base.setFontFamilies({QStringLiteral("Noto Sans Mono"), QStringLiteral("DejaVu Sans Mono")});
+            base.setFontFamilies(Theme::codeFontFamilies());
             base.setFontPointSize(11.5);
             base.setFontFixedPitch(true);
             break;
@@ -2973,12 +3107,14 @@ void NoteEditor::insertMarkdownText(const QString &text)
                 // Pasted checklists need the same gutter as typed ones.
                 QTextBlockFormat todoFormat = cursor.blockFormat();
                 todoFormat.setLeftMargin(std::max<qreal>(todoFormat.leftMargin(), TodoGutter));
+                applyLineHeight(todoFormat);
                 cursor.setBlockFormat(todoFormat);
             }
             insertMarkdownInline(cursor, content, base);
         }
     }
 
+    normalizeBlockLineHeights();
     cursor.endEditBlock();
     setTextCursor(cursor);
     normalizeEmptyDocument();
@@ -3035,12 +3171,12 @@ bool NoteEditor::insertMarkdownTable(const QStringList &lines, int &index, QText
         blockFormat.setAlignment(column < separators.size()
                                      ? markdownColumnAlignment(separators.at(column))
                                      : Qt::AlignLeft);
+        applyLineHeight(blockFormat);
         cellCursor.setBlockFormat(blockFormat);
 
         QTextCharFormat charFormat;
         charFormat.setFontPointSize(m_baseFontPointSize);
-        if (!effectiveFontFamily().isEmpty())
-            charFormat.setFontFamilies({effectiveFontFamily()});
+        charFormat.setFontFamilies(bodyFontFamilies());
         charFormat.setFontWeight(headerRow ? QFont::Bold : QFont::Normal);
         charFormat.setForeground(m_palette.ink);
         insertMarkdownInline(cellCursor, value, charFormat);
@@ -3065,6 +3201,9 @@ bool NoteEditor::insertMarkdownTable(const QStringList &lines, int &index, QText
         after.insertBlock();
     else
         after.movePosition(QTextCursor::StartOfBlock);
+    QTextBlockFormat afterFormat = after.blockFormat();
+    if (applyLineHeight(afterFormat))
+        after.setBlockFormat(afterFormat);
     cursor = after;
     index = next - 1;
     return true;
@@ -3098,7 +3237,7 @@ void NoteEditor::insertMarkdownInline(QTextCursor &cursor, const QString &text,
             format.setFontStrikeOut(true);
             cursor.insertText(match.captured(6), format);
         } else if (!match.captured(8).isEmpty()) {
-            format.setFontFamilies({QStringLiteral("Noto Sans Mono"), QStringLiteral("DejaVu Sans Mono")});
+            format.setFontFamilies(Theme::codeFontFamilies());
             format.setFontPointSize(11.5);
             format.setFontFixedPitch(true);
             format.setBackground(QColor(0, 0, 0, 18));

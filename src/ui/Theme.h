@@ -4,6 +4,7 @@
 
 #include <QColor>
 #include <QFont>
+#include <QStringList>
 
 /**
  * @brief Shared visual constants and colors for DNote.
@@ -73,6 +74,40 @@ QColor shadow();
  * @brief Returns the highlight choices, the last one clearing the highlight.
  */
 QList<QPair<QString, QColor>> highlightColors();
+
+/**
+ * @brief Registers the bundled JetBrains Mono faces with Qt.
+ *
+ * Safe to call repeatedly; must run after QApplication is created.
+ * @return true when every bundled font face was registered.
+ */
+bool ensureFontsLoaded();
+
+/**
+ * @brief Returns the bundled primary font family name.
+ */
+QString defaultFontFamily();
+
+/**
+ * @brief Returns the default primary family followed by CJK fallbacks.
+ */
+QStringList defaultFontFamilies();
+
+/**
+ * @brief Returns the user-facing name of the built-in default font.
+ */
+QString builtinFontDisplayName();
+
+/**
+ * @brief Returns a primary family followed by the shared CJK fallbacks.
+ * @param family Primary family; empty selects the built-in default.
+ */
+QStringList fontFamiliesFor(const QString &family);
+
+/**
+ * @brief Returns the fixed-pitch families used by inline code and code blocks.
+ */
+QStringList codeFontFamilies();
 
 /**
  * @brief Returns the UI font at the requested point size.

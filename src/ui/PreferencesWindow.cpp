@@ -163,6 +163,7 @@ PreferencesWindow::PreferencesWindow(QWidget *parent)
     connect(m_dataTab, &QPushButton::clicked, this, [this] { m_stack->setCurrentIndex(2); });
 
     outer->addWidget(card);
+    setDefaultFontFamily(QString());
 }
 
 QWidget *PreferencesWindow::buildShortcutsPage()
@@ -268,7 +269,7 @@ QWidget *PreferencesWindow::buildGeneralPage()
     auto *fontLabel = new QLabel(QStringLiteral("默认正文字体"), card);
     fontLabel->setStyleSheet(QStringLiteral("color: #2B2B2B; font-size: 14px;"));
     fontRow->addWidget(fontLabel, 1);
-    m_resetFontButton = new QPushButton(QStringLiteral("跟随主题"), card);
+    m_resetFontButton = new QPushButton(QStringLiteral("恢复内置字体"), card);
     m_resetFontButton->setCursor(Qt::PointingHandCursor);
     m_resetFontButton->setStyleSheet(QStringLiteral(
         "QPushButton { border: none; background: transparent; color: #6A6A6A; padding: 4px 6px; }"
@@ -286,7 +287,9 @@ QWidget *PreferencesWindow::buildGeneralPage()
         "QPushButton:hover { background: rgba(0,0,0,0.04); }"));
     connect(m_defaultFontButton, &QPushButton::clicked, this, [this] {
         bool accepted = false;
-        QFont initial(m_defaultFontFamily);
+        QFont initial = Theme::editorFont(13);
+        if (!m_defaultFontFamily.isEmpty())
+            initial.setFamilies(Theme::fontFamiliesFor(m_defaultFontFamily));
         const QFont picked = QFontDialog::getFont(&accepted, initial, this,
                                                   QStringLiteral("默认正文字体"));
         if (!accepted)
@@ -297,7 +300,7 @@ QWidget *PreferencesWindow::buildGeneralPage()
     fontRow->addWidget(m_defaultFontButton);
     cardLayout->addLayout(fontRow);
 
-    auto *fontHint = new QLabel(QStringLiteral("未单独设置字体的便签都会使用这个字体。"), card);
+    auto *fontHint = new QLabel(QStringLiteral("未单独设置字体的便签都会使用这个字体；默认使用内置的 JetBrains Mono。"), card);
     fontHint->setWordWrap(true);
     fontHint->setStyleSheet(QStringLiteral("color: #7A7A7A; font-size: 11px;"));
     cardLayout->addWidget(fontHint);
@@ -415,7 +418,7 @@ void PreferencesWindow::setDefaultFontFamily(const QString &family)
     m_defaultFontFamily = family;
     if (m_defaultFontButton) {
         m_defaultFontButton->setText(family.isEmpty()
-                                         ? QStringLiteral("跟随主题字体")
+                                         ? Theme::builtinFontDisplayName()
                                          : family);
     }
     if (m_resetFontButton)

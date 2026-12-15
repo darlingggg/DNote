@@ -235,12 +235,7 @@ private:
     void snapToEdges();
 
     /**
-     * @brief Shrinks an inactive note to its document height.
-     */
-    void adjustHeightToContent();
-
-    /**
-     * @brief Shows/hides the top bar, toolbar and scrollbars.
+     * @brief Keeps the top bar visible and shows/hides editing chrome.
      */
     void setChromeVisible(bool visible);
 
@@ -298,9 +293,6 @@ private:
     bool m_active = false;
     bool m_chromeVisible = true;
     bool m_editing = false;
-    bool m_ready = false;
-    bool m_autoShrinking = false;
-    int m_expandedHeight = 0;
     std::function<QString(const QString &)> m_fileSaver;
     std::function<QString(const QImage &)> m_imageSaver;
 };

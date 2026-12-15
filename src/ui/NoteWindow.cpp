@@ -31,8 +31,8 @@
 #include <QWidgetAction>
 #include <QWindow>
 
-#include <algorithm>
-#include <cmath>
+#include <cstdlib>
+#include <utility>
 
 NoteWindow::NoteWindow(const Note &note, QWidget *parent)
     : QWidget(parent)
@@ -91,9 +91,6 @@ NoteWindow::NoteWindow(const Note &note, QWidget *parent)
             [this](QScreen *) { ensureOnScreen(); });
     connect(qApp, &QGuiApplication::screenRemoved, this,
             [this](QScreen *) { ensureOnScreen(); });
-
-    m_ready = true;
-    m_expandedHeight = height();
 }
 
 void NoteWindow::buildUi()
@@ -432,7 +429,7 @@ void NoteWindow::saveNow()
 {
     if (m_note.id.isEmpty())
         return;
-    // Keep the recorded size: the window may currently be auto-shrunk.
+    // Sync only the position here; size changes are recorded in resizeEvent.
     m_note.geometry.moveTopLeft(geometry().topLeft());
     m_note.contentHtml = m_editor->noteHtml();
     m_note.plainText = m_editor->toPlainText();
@@ -588,8 +585,6 @@ void NoteWindow::mouseReleaseEvent(QMouseEvent *event)
 void NoteWindow::moveEvent(QMoveEvent *event)
 {
     QWidget::moveEvent(event);
-    // Only the position is always current; the size is recorded by
-    // resizeEvent so an automatic shrink never overwrites the user's size.
     m_note.geometry.moveTopLeft(geometry().topLeft());
     if (isVisible())
         m_geometryTimer.start();
@@ -598,11 +593,7 @@ void NoteWindow::moveEvent(QMoveEvent *event)
 void NoteWindow::resizeEvent(QResizeEvent *event)
 {
     QWidget::resizeEvent(event);
-    if (m_autoShrinking)
-        return; // an automatic height change is not the size the user chose
     m_note.geometry = geometry();
-    if (m_ready)
-        m_expandedHeight = height();
     if (isVisible())
         m_geometryTimer.start();
 }
@@ -615,21 +606,12 @@ void NoteWindow::changeEvent(QEvent *event)
         if (m_active) {
             raise();
             setChromeVisible(true);
-            if (!m_editing && m_expandedHeight > height()) {
-                m_autoShrinking = true;
-                resize(width(), m_expandedHeight);
-                m_autoShrinking = false;
-            }
             emit windowActivated(m_note.id);
         } else {
             if (m_editing)
                 setEditing(false);
-            if (!underMouse()) {
-                if (m_expandedHeight <= 0)
-                    m_expandedHeight = height();
+            if (!underMouse())
                 setChromeVisible(false);
-                QTimer::singleShot(0, this, [this] { adjustHeightToContent(); });
-            }
         }
         update();
     }
@@ -650,31 +632,13 @@ void NoteWindow::leaveEvent(QEvent *event)
     update();
 }
 
-void NoteWindow::adjustHeightToContent()
-{
-    if (!m_ready || !m_editor)
-        return;
-    const int shadow = Theme::ShadowMargin * 2;
-    // Always reserve room for the chrome: it reappears as soon as the pointer
-    // enters the note, and a height computed without it would clip the text.
-    int desired = shadow + 18 + 6 + qCeil(m_editor->document()->size().height()) + 8;
-    desired += Theme::TopBarHeight + Theme::ToolBarHeight;
-    if (m_note.reminderAt.isValid())
-        desired += 24;
-    const int minimum = Theme::NoteMinHeight + shadow;
-    const int target = std::clamp(desired, minimum, std::max(minimum, height()));
-    if (target < height()) {
-        m_autoShrinking = true;
-        resize(width(), target);
-        m_autoShrinking = false;
-    }
-}
-
 void NoteWindow::setChromeVisible(bool visible)
 {
     m_chromeVisible = visible;
+    // The top bar doubles as the drag handle and must stay reachable even
+    // when the note loses focus; only the editing chrome hides.
     if (m_topBar)
-        m_topBar->setVisible(visible);
+        m_topBar->setVisible(true);
     if (m_toolBar)
         m_toolBar->setVisible(visible && m_editing);
     if (m_editor)
@@ -686,11 +650,6 @@ void NoteWindow::setChromeVisible(bool visible)
 void NoteWindow::setEditing(bool editing)
 {
     m_editing = editing;
-    if (editing && m_expandedHeight > height()) {
-        m_autoShrinking = true;
-        resize(width(), m_expandedHeight);
-        m_autoShrinking = false;
-    }
     if (m_editor) {
         m_editor->setEditing(editing);
         if (editing)

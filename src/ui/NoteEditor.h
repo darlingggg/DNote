@@ -40,7 +40,7 @@ public:
 
     /**
      * @brief Applies the application-wide default body font.
-     * @param family Font family, empty for the theme font.
+     * @param family Font family, empty for the default font.
      */
     void setDefaultFontFamily(const QString &family);
 
@@ -101,6 +101,11 @@ public:
      * @brief Replaces the document with saved HTML.
      */
     void loadHtml(const QString &html);
+
+    /**
+     * @brief Replaces the document with plain text and applies block line heights.
+     */
+    void setPlainText(const QString &text);
 
     /**
      * @brief Serializes the document back to HTML.
@@ -449,9 +454,27 @@ private:
     void applyFontFamily();
 
     /**
-     * @brief Returns the effective body family, falling back to the theme font.
+     * @brief Returns the effective body family, falling back to the default font.
      */
     QString bodyFontFamily() const;
+
+    /**
+     * @brief Returns the complete body family list including CJK fallbacks.
+     */
+    QStringList bodyFontFamilies() const;
+
+    /**
+     * @brief Normalizes every block to the body, heading or code line height.
+     *
+     * Callers must disable undo and block signals when this runs outside an
+     * edit block (for example while loading saved HTML).
+     */
+    void normalizeBlockLineHeights();
+
+    /**
+     * @brief Runs a full-document replacement without undo history and normalizes heights.
+     */
+    void runCleanDocumentTransaction(const std::function<void()> &edit);
 
     /**
      * @brief Recolors table borders and header cells after a palette change.

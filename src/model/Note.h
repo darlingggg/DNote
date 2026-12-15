@@ -46,7 +46,7 @@ struct Note {
     QString id;                 ///< Unique note identifier (UUID).
     NoteColor color = NoteColor::Yellow; ///< Background color.
     QString customColor;        ///< Optional #RRGGBB background override.
-    QString fontFamily;         ///< Optional note font family; empty for the theme font.
+    QString fontFamily;         ///< Optional note font family; empty for the default font.
     bool pinned = true;         ///< Whether the window stays above normal windows.
     bool hidden = false;        ///< Temporarily hidden from the desktop.
     bool archived = false;      ///< Completed and moved to the archive.

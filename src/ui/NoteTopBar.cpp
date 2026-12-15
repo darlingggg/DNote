@@ -116,6 +116,8 @@ void NoteTopBar::setPinned(bool pinned)
 {
     QSignalBlocker blocker(m_pin);
     m_pin->setChecked(pinned);
+    // Match the Windows client: pinned shows the Pin icon, unpinned PinOff.
+    m_pin->setIconType(pinned ? IconType::Pin : IconType::PinOff);
     m_pin->setToolTip(pinned ? QStringLiteral("取消置顶") : QStringLiteral("置顶"));
 }
 

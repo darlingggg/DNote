@@ -1,5 +1,6 @@
 #include "Theme.h"
 
+#include <QDebug>
 #include <QFontDatabase>
 #include <QRegularExpression>
 
@@ -8,22 +9,27 @@
 
 namespace {
 
-QString uiFontFamily()
+const QString &bundledFamily()
 {
-    static const QString family = [] {
-        const QStringList families = QFontDatabase::families();
-        const QStringList preferred = {
-            QStringLiteral("Source Han Sans SC"),
-            QStringLiteral("Noto Sans CJK SC"),
-            QStringLiteral("WenQuanYi Micro Hei"),
-        };
-        for (const QString &candidate : preferred) {
-            if (families.contains(candidate))
-                return candidate;
-        }
-        return QFontDatabase::systemFont(QFontDatabase::GeneralFont).family();
-    }();
+    static const QString family = QStringLiteral("JetBrains Mono");
     return family;
+}
+
+const QStringList &cjkFallbacks()
+{
+    static const QStringList families = {
+        QStringLiteral("Source Han Sans SC"),
+        QStringLiteral("Noto Sans CJK SC"),
+        QStringLiteral("WenQuanYi Micro Hei"),
+    };
+    return families;
+}
+
+int &fontLoadState()
+{
+    // 0 = not attempted, 1 = loaded, -1 = failed.
+    static int state = 0;
+    return state;
 }
 
 QColor mixColor(const QColor &from, const QColor &to, qreal factor)
@@ -138,9 +144,81 @@ QList<QPair<QString, QColor>> highlightColors()
     };
 }
 
+bool ensureFontsLoaded()
+{
+    if (fontLoadState() > 0)
+        return true;
+    const QStringList resources = {
+        QStringLiteral(":/fonts/JetBrainsMono-Regular.ttf"),
+        QStringLiteral(":/fonts/JetBrainsMono-Bold.ttf"),
+        QStringLiteral(":/fonts/JetBrainsMono-Italic.ttf"),
+        QStringLiteral(":/fonts/JetBrainsMono-BoldItalic.ttf"),
+    };
+    bool ok = true;
+    for (const QString &resource : resources) {
+        const int id = QFontDatabase::addApplicationFont(resource);
+        if (id < 0) {
+            qWarning("DNote: failed to register bundled font %s", qPrintable(resource));
+            ok = false;
+        }
+    }
+    fontLoadState() = ok ? 1 : -1;
+    return ok;
+}
+
+QString defaultFontFamily()
+{
+    ensureFontsLoaded();
+    return bundledFamily();
+}
+
+QStringList defaultFontFamilies()
+{
+    ensureFontsLoaded();
+    QStringList families;
+    families.reserve(cjkFallbacks().size() + 1);
+    families.append(bundledFamily());
+    families.append(cjkFallbacks());
+    return families;
+}
+
+QString builtinFontDisplayName()
+{
+    return defaultFontFamily() + QStringLiteral("（内置）");
+}
+
+QStringList fontFamiliesFor(const QString &family)
+{
+    ensureFontsLoaded();
+    const QString primary = family.trimmed();
+    if (primary.isEmpty())
+        return defaultFontFamilies();
+    QStringList families;
+    families.reserve(cjkFallbacks().size() + 1);
+    families.append(primary);
+    for (const QString &fallback : cjkFallbacks()) {
+        if (fallback != primary)
+            families.append(fallback);
+    }
+    return families;
+}
+
+QStringList codeFontFamilies()
+{
+    ensureFontsLoaded();
+    QStringList families = {
+        bundledFamily(),
+        QStringLiteral("Noto Sans Mono"),
+        QStringLiteral("DejaVu Sans Mono"),
+    };
+    families.append(cjkFallbacks());
+    return families;
+}
+
 QFont uiFont(int pointSize)
 {
-    QFont font(uiFontFamily());
+    QFont font;
+    font.setFamilies(defaultFontFamilies());
     font.setPointSizeF(pointSize);
     font.setStyleStrategy(QFont::PreferAntialias);
     return font;

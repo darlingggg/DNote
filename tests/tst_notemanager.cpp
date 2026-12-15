@@ -2,17 +2,25 @@
 
 #include "EditorToolBar.h"
 #include "DockRail.h"
+#include "IconButton.h"
+#include "IconFactory.h"
 #include "NoteManager.h"
 #include "NoteStore.h"
+#include "NoteTopBar.h"
 #include "NoteWindow.h"
+#include "PreferencesWindow.h"
 #include "Settings.h"
 #include "Theme.h"
 
 #include <QApplication>
+#include <QEvent>
 #include <QFile>
+#include <QImage>
 #include <QLayout>
 #include <QMouseEvent>
+#include <QPushButton>
 #include <QScreen>
+#include <QSignalSpy>
 #include <QTemporaryDir>
 
 class TestNoteManager : public QObject
@@ -179,6 +187,42 @@ private slots:
         QCOMPARE(visibleDockRails(), 1);
     }
 
+    void deactivationKeepsWindowSize()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        NoteStore store(directory.path());
+        Settings settings(directory.path() + QStringLiteral("/DNote.conf"));
+        // Start with an empty note so the old content-height shrink would
+        // certainly have reduced the resized window.
+        settings.setFirstRun(false);
+        NoteManager manager(&store, &settings);
+        manager.load();
+        const QString id = manager.notes().first().id;
+        NoteWindow *window = visibleWindowFor(id);
+        QVERIFY(window);
+        QVERIFY(!window->isActiveWindow());
+        QVERIFY(!window->underMouse());
+        window->resize(520, 620);
+        window->setEditing(true);
+        auto *topBar = window->findChild<NoteTopBar *>();
+        auto *toolBar = window->findChild<EditorToolBar *>();
+        QVERIFY(topBar);
+        QVERIFY(toolBar);
+        QVERIFY(topBar->isVisible());
+        QVERIFY(toolBar->isVisible());
+        const QSize before = window->size();
+
+        QEvent activation(QEvent::ActivationChange);
+        QApplication::sendEvent(window, &activation);
+        QApplication::processEvents();
+
+        QCOMPARE(window->size(), before);
+        QVERIFY(!window->isEditing());
+        QVERIFY(topBar->isVisible());
+        QVERIFY(!toolBar->isVisible());
+    }
+
     void hideShowDoesNotOverwriteHidden()
     {
         QTemporaryDir directory;
@@ -276,6 +320,66 @@ private slots:
         Note withTable = empty;
         withTable.contentHtml = QStringLiteral("<table><tr><td></td></tr></table>");
         QVERIFY(NoteManager::requiresDeleteConfirmation(withTable));
+    }
+
+    void pinButtonSwitchesBetweenPinAndPinOff()
+    {
+        NoteTopBar bar;
+        IconButton *pin = nullptr;
+        for (IconButton *button : bar.findChildren<IconButton *>()) {
+            if (button->toolTip() == QStringLiteral("取消置顶")
+                || button->toolTip() == QStringLiteral("置顶")) {
+                pin = button;
+                break;
+            }
+        }
+        QVERIFY(pin);
+        const QColor ink = Theme::notePalette(NoteColor::Yellow).ink;
+        bar.setPinned(true);
+        QCOMPARE(pin->toolTip(), QStringLiteral("取消置顶"));
+        const QImage pinned = pin->icon().pixmap(22, 22).toImage().convertToFormat(QImage::Format_ARGB32);
+        const QImage expectedPin = IconFactory::make(IconType::Pin, ink, 22)
+                                       .pixmap(22, 22)
+                                       .toImage()
+                                       .convertToFormat(QImage::Format_ARGB32);
+        QCOMPARE(pinned, expectedPin);
+        bar.setPinned(false);
+        QCOMPARE(pin->toolTip(), QStringLiteral("置顶"));
+        const QImage unpinned = pin->icon().pixmap(22, 22).toImage().convertToFormat(QImage::Format_ARGB32);
+        const QImage expectedPinOff = IconFactory::make(IconType::PinOff, ink, 22)
+                                          .pixmap(22, 22)
+                                          .toImage()
+                                          .convertToFormat(QImage::Format_ARGB32);
+        QCOMPARE(unpinned, expectedPinOff);
+        QVERIFY(pinned != unpinned);
+    }
+
+    void preferencesShowsBuiltinFontAndResetsToIt()
+    {
+        PreferencesWindow preferences;
+        auto findButton = [&preferences](const QString &text) -> QPushButton * {
+            for (QPushButton *button : preferences.findChildren<QPushButton *>()) {
+                if (button->text() == text)
+                    return button;
+            }
+            return nullptr;
+        };
+        QPushButton *fontButton = findButton(QStringLiteral("JetBrains Mono（内置）"));
+        QVERIFY(fontButton);
+        QPushButton *resetButton = findButton(QStringLiteral("恢复内置字体"));
+        QVERIFY(resetButton);
+        QVERIFY(resetButton->isHidden());
+
+        QSignalSpy spy(&preferences, &PreferencesWindow::defaultFontFamilyChanged);
+        preferences.setDefaultFontFamily(QStringLiteral("DejaVu Sans"));
+        QCOMPARE(fontButton->text(), QStringLiteral("DejaVu Sans"));
+        QVERIFY(!resetButton->isHidden());
+
+        resetButton->click();
+        QCOMPARE(spy.count(), 1);
+        QCOMPARE(spy.takeFirst().at(0).toString(), QString());
+        QCOMPARE(fontButton->text(), QStringLiteral("JetBrains Mono（内置）"));
+        QVERIFY(resetButton->isHidden());
     }
 };
 
