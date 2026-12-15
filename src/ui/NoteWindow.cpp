@@ -18,6 +18,7 @@
 #include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QImage>
+#include <QKeyEvent>
 #include <QLabel>
 #include <QMenu>
 #include <QActionGroup>
@@ -512,6 +513,16 @@ void NoteWindow::closeEvent(QCloseEvent *event)
     }
     flushSave();
     event->accept();
+}
+
+void NoteWindow::keyPressEvent(QKeyEvent *event)
+{
+    if (event->key() == Qt::Key_Escape) {
+        emit collapseRequested(m_note.id);
+        event->accept();
+        return;
+    }
+    QWidget::keyPressEvent(event);
 }
 
 void NoteWindow::showEvent(QShowEvent *event)

@@ -186,6 +186,87 @@ private slots:
         QCOMPARE(visibleDockRails(), 0);
     }
 
+    void escapeInFocusedNoteCollapsesToRail()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        NoteStore store(directory.path());
+        Settings settings(directory.path() + QStringLiteral("/DNote.conf"));
+        NoteManager manager(&store, &settings);
+        manager.load();
+        const QString id = manager.notes().first().id;
+        NoteWindow *window = visibleWindowFor(id);
+        QVERIFY(window);
+        window->raise();
+        window->activateWindow();
+        window->setEditing(true);
+        NoteEditor *editor = window->findChild<NoteEditor *>();
+        QVERIFY(editor);
+        editor->setFocus();
+        QApplication::processEvents();
+
+        QTest::keyClick(editor, Qt::Key_Escape);
+        QVERIFY(manager.notes().first().dockEdge != DockEdge::None);
+        QVERIFY(!visibleWindowFor(id));
+        QCOMPARE(visibleDockRails(), 1);
+    }
+
+    void escapeInViewModeNoteCollapsesToRail()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        NoteStore store(directory.path());
+        Settings settings(directory.path() + QStringLiteral("/DNote.conf"));
+        NoteManager manager(&store, &settings);
+        manager.load();
+        const QString id = manager.notes().first().id;
+        NoteWindow *window = visibleWindowFor(id);
+        QVERIFY(window);
+        window->raise();
+        window->activateWindow();
+        window->setEditing(false);
+        NoteEditor *editor = window->findChild<NoteEditor *>();
+        QVERIFY(editor);
+        editor->setFocus();
+        QApplication::processEvents();
+
+        QTest::keyClick(editor, Qt::Key_Escape);
+        QVERIFY(manager.notes().first().dockEdge != DockEdge::None);
+        QVERIFY(!visibleWindowFor(id));
+        QCOMPARE(visibleDockRails(), 1);
+    }
+
+    void escapeClosesSlashMenuBeforeCollapsingNote()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        NoteStore store(directory.path());
+        Settings settings(directory.path() + QStringLiteral("/DNote.conf"));
+        NoteManager manager(&store, &settings);
+        manager.load();
+        const QString id = manager.notes().first().id;
+        NoteWindow *window = visibleWindowFor(id);
+        QVERIFY(window);
+        window->raise();
+        window->activateWindow();
+        window->setEditing(true);
+        NoteEditor *editor = window->findChild<NoteEditor *>();
+        QVERIFY(editor);
+        editor->setFocus();
+        editor->openInsertMenu();
+        QVERIFY(editor->isSlashMenuVisible());
+
+        QTest::keyClick(editor, Qt::Key_Escape);
+        QVERIFY(!editor->isSlashMenuVisible());
+        QVERIFY(manager.notes().first().dockEdge == DockEdge::None);
+        QVERIFY(visibleWindowFor(id));
+
+        QTest::keyClick(editor, Qt::Key_Escape);
+        QVERIFY(manager.notes().first().dockEdge != DockEdge::None);
+        QVERIFY(!visibleWindowFor(id));
+        QCOMPARE(visibleDockRails(), 1);
+    }
+
     void failedDockKeepsWindowOpen()
     {
         QTemporaryDir directory;

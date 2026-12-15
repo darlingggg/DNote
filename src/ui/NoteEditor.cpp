@@ -3134,7 +3134,11 @@ void NoteEditor::keyPressEvent(QKeyEvent *event)
 {
     if (isReadOnly()) {
         // View mode must never change the document; the base class still
-        // handles scrolling and copying.
+        // handles scrolling and copying. Escape bubbles to the note window.
+        if (event->key() == Qt::Key_Escape) {
+            event->ignore();
+            return;
+        }
         QTextEdit::keyPressEvent(event);
         return;
     }
@@ -3159,7 +3163,7 @@ void NoteEditor::keyPressEvent(QKeyEvent *event)
 
     if (event->key() == Qt::Key_Escape) {
         emit editFinished();
-        event->accept();
+        event->ignore();
         return;
     }
 

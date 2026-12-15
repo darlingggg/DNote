@@ -13,6 +13,7 @@ class NoteEditor;
 class NoteTopBar;
 class ReminderPopup;
 class QLabel;
+class QKeyEvent;
 class QEnterEvent;
 
 /**
@@ -142,6 +143,11 @@ protected:
      * @brief Hides instead of closing unless app shutdown is in progress.
      */
     void closeEvent(QCloseEvent *event) override;
+
+    /**
+     * @brief Collapses the note when Escape is pressed inside the window.
+     */
+    void keyPressEvent(QKeyEvent *event) override;
 
     /**
      * @brief Applies X11 window state and restores focus chrome.
