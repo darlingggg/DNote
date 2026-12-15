@@ -444,16 +444,6 @@ protected:
     void focusOutEvent(QFocusEvent *event) override;
 
     /**
-     * @brief Shows the selection toolbar when editing receives focus.
-     */
-    void focusInEvent(QFocusEvent *event) override;
-
-    /**
-     * @brief Re-positions the selection toolbar after a resize.
-     */
-    void resizeEvent(QResizeEvent *event) override;
-
-    /**
      * @brief Closes the command palette when the editor is hidden.
      */
     void hideEvent(QHideEvent *event) override;
@@ -531,16 +521,6 @@ private:
      * @brief Creates the command palette on first use and wires its signals.
      */
     void ensureSlashMenu();
-
-    /**
-     * @brief Creates the floating selection toolbar on first use.
-     */
-    void ensureSelectionBar();
-
-    /**
-     * @brief Shows, positions or hides the floating selection toolbar.
-     */
-    void updateSelectionBar();
 
     /**
      * @brief Rebuilds palette rows from a filter string.
@@ -748,7 +728,6 @@ private:
     qreal m_resizeStartMargin = 0;
     qreal m_resizeAspect = 1;
     SlashMenu *m_slashMenu = nullptr;
-    QWidget *m_selectionBar = nullptr;
     int m_slashStart = -1;
     bool m_slashManual = false;
     QList<int> m_slashMatches;

@@ -1580,7 +1580,7 @@ private slots:
         QCOMPARE(editor.toPlainText(), QString());
     }
 
-    void selectionToolBarShowsForSelection()
+    void selectionDoesNotShowFloatingToolBar()
     {
         NoteEditor editor;
         editor.resize(400, 300);
@@ -1593,15 +1593,15 @@ private slots:
         editor.selectAll();
         QApplication::processEvents();
 
-        QWidget *bar = editor.viewport()->findChild<QWidget *>(QStringLiteral("selectionToolBar"));
-        QVERIFY(bar);
-        QVERIFY(bar->isVisible());
+        QVERIFY(editor.viewport()->findChild<QWidget *>(QStringLiteral("selectionToolBar"))
+                == nullptr);
 
         QTextCursor cursor = editor.textCursor();
         cursor.clearSelection();
         editor.setTextCursor(cursor);
         QApplication::processEvents();
-        QVERIFY(!bar->isVisible());
+        QVERIFY(editor.viewport()->findChild<QWidget *>(QStringLiteral("selectionToolBar"))
+                == nullptr);
     }
 
     void typedUrlAndEmailBecomeLinks()

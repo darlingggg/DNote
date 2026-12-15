@@ -11,7 +11,6 @@
 #include <QDesktopServices>
 #include <QFileInfo>
 #include <QFocusEvent>
-#include <QHBoxLayout>
 #include <QHideEvent>
 #include <QMenu>
 #include <QFontDatabase>
@@ -43,7 +42,6 @@
 #include <QTextTableCellFormat>
 #include <QTextTableFormat>
 #include <QTimer>
-#include <QToolButton>
 #include <QUrl>
 
 #include <algorithm>
@@ -541,8 +539,6 @@ NoteEditor::NoteEditor(QWidget *parent)
     });
     connect(this, &QTextEdit::currentCharFormatChanged, this, &NoteEditor::formatStateChanged);
     connect(this, &QTextEdit::cursorPositionChanged, this, &NoteEditor::formatStateChanged);
-    connect(this, &QTextEdit::selectionChanged, this, &NoteEditor::updateSelectionBar);
-    connect(verticalScrollBar(), &QScrollBar::valueChanged, this, [this] { updateSelectionBar(); });
 }
 
 void NoteEditor::setNoteColor(NoteColor color, const QString &customColor)
@@ -561,11 +557,6 @@ void NoteEditor::setNoteColor(NoteColor color, const QString &customColor)
     if (oldPalette.ink != m_palette.ink || oldPalette.secondary != m_palette.secondary
         || oldPalette.muted != m_palette.muted || oldPalette.link != m_palette.link)
         applyInkColor(oldPalette, m_palette);
-    if (m_selectionBar) {
-        m_selectionBar->hide();
-        m_selectionBar->deleteLater();
-        m_selectionBar = nullptr;
-    }
     refreshTablePalette();
     viewport()->update();
 }
@@ -1239,11 +1230,8 @@ void NoteEditor::setChromeVisible(bool visible)
 void NoteEditor::setEditing(bool editing)
 {
     setReadOnly(!editing);
-    if (!editing) {
+    if (!editing)
         closeSlashMenu();
-        if (m_selectionBar)
-            m_selectionBar->hide();
-    }
     viewport()->setCursor(editing ? Qt::IBeamCursor : Qt::ArrowCursor);
     if (editing)
         setFocus();
@@ -2162,92 +2150,6 @@ void NoteEditor::ensureSlashMenu()
     });
 }
 
-void NoteEditor::ensureSelectionBar()
-{
-    if (m_selectionBar)
-        return;
-    m_selectionBar = new QWidget(viewport());
-    m_selectionBar->setObjectName(QStringLiteral("selectionToolBar"));
-    m_selectionBar->setAttribute(Qt::WA_TranslucentBackground);
-    m_selectionBar->setAttribute(Qt::WA_ShowWithoutActivating);
-    m_selectionBar->setFocusPolicy(Qt::NoFocus);
-    const QColor barPaper = m_palette.paper;
-    const QColor barHover = Theme::isDarkPaper(barPaper) ? barPaper.lighter(118)
-                                                         : barPaper.darker(108);
-    const QColor separator = m_palette.separator;
-    const QString border = QStringLiteral("rgba(%1, %2, %3, %4)")
-                               .arg(separator.red())
-                               .arg(separator.green())
-                               .arg(separator.blue())
-                               .arg(separator.alphaF(), 0, 'f', 3);
-    m_selectionBar->setStyleSheet(QStringLiteral(
-        "QWidget#selectionToolBar { background: %1;"
-        " border: 1px solid %2; border-radius: 8px; }"
-        "QToolButton { border: none; background: transparent; border-radius: 5px; }"
-        "QToolButton:hover { background: %3; }")
-        .arg(barPaper.name(QColor::HexRgb), border,
-             barHover.name(QColor::HexRgb)));
-
-    auto *layout = new QHBoxLayout(m_selectionBar);
-    layout->setContentsMargins(4, 3, 4, 3);
-    layout->setSpacing(1);
-    auto addButton = [this, layout](IconType type, const QString &tip,
-                                    const std::function<void()> &action) {
-        auto *button = new QToolButton(m_selectionBar);
-        button->setIcon(IconFactory::make(type, m_palette.ink, 18));
-        button->setIconSize(QSize(18, 18));
-        button->setFixedSize(26, 26);
-        button->setAutoRaise(true);
-        button->setToolTip(tip);
-        button->setFocusPolicy(Qt::NoFocus);
-        button->setCursor(Qt::PointingHandCursor);
-        connect(button, &QToolButton::clicked, this, [this, action] {
-            action();
-            updateSelectionBar();
-        });
-        layout->addWidget(button);
-    };
-    addButton(IconType::Bold, QStringLiteral("加粗"), [this] { toggleBold(); });
-    addButton(IconType::Italic, QStringLiteral("斜体"), [this] { toggleItalic(); });
-    addButton(IconType::Underline, QStringLiteral("下划线"), [this] { toggleUnderline(); });
-    addButton(IconType::Strike, QStringLiteral("删除线"), [this] { toggleStrike(); });
-    addButton(IconType::Code, QStringLiteral("行内代码"), [this] { toggleInlineCode(); });
-    addButton(IconType::Link, QStringLiteral("链接"), [this] {
-        if (m_selectionBar)
-            m_selectionBar->hide();
-        insertLink();
-        updateSelectionBar();
-    });
-    m_selectionBar->hide();
-    m_selectionBar->adjustSize();
-}
-
-void NoteEditor::updateSelectionBar()
-{
-    const QTextCursor cursor = textCursor();
-    const bool show = !isReadOnly() && hasFocus() && cursor.hasSelection();
-    if (!show) {
-        if (m_selectionBar)
-            m_selectionBar->hide();
-        return;
-    }
-    ensureSelectionBar();
-    const QRect anchor = cursorRect(cursor);
-    if (anchor.bottom() < 0 || anchor.top() > viewport()->height()) {
-        m_selectionBar->hide();
-        return;
-    }
-    int x = anchor.left();
-    int y = anchor.top() - m_selectionBar->height() - 6;
-    if (y < 0)
-        y = anchor.bottom() + 6;
-    x = std::clamp(x, 0, std::max(0, viewport()->width() - m_selectionBar->width()));
-    y = std::clamp(y, 0, std::max(0, viewport()->height() - m_selectionBar->height()));
-    m_selectionBar->move(x, y);
-    m_selectionBar->show();
-    m_selectionBar->raise();
-}
-
 void NoteEditor::openSlashMenu()
 {
     ensureSlashMenu();
@@ -2705,26 +2607,10 @@ void NoteEditor::paintEvent(QPaintEvent *event)
     }
 }
 
-void NoteEditor::focusInEvent(QFocusEvent *event)
-{
-    QTextEdit::focusInEvent(event);
-    if (!isReadOnly())
-        updateSelectionBar();
-}
-
-void NoteEditor::resizeEvent(QResizeEvent *event)
-{
-    QTextEdit::resizeEvent(event);
-    if (m_selectionBar && m_selectionBar->isVisible())
-        updateSelectionBar();
-}
-
 void NoteEditor::focusOutEvent(QFocusEvent *event)
 {
     QTextEdit::focusOutEvent(event);
     clearImageSelection();
-    if (m_selectionBar)
-        m_selectionBar->hide();
     if (!m_slashManual) {
         closeSlashMenu();
         return;
@@ -2747,8 +2633,6 @@ void NoteEditor::hideEvent(QHideEvent *event)
 {
     QTextEdit::hideEvent(event);
     clearImageSelection();
-    if (m_selectionBar)
-        m_selectionBar->hide();
     closeSlashMenu();
 }
 
