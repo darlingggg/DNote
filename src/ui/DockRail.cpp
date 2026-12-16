@@ -6,10 +6,13 @@
 #include <QFontMetricsF>
 #include <QGuiApplication>
 #include <QHideEvent>
+#include <QLinearGradient>
 #include <QMenu>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPainterPath>
 #include <QPropertyAnimation>
+#include <QRadialGradient>
 #include <QScreen>
 #include <QShowEvent>
 #include <QTextLayout>
@@ -51,6 +54,89 @@ QColor mixColor(const QColor &from, const QColor &to, qreal factor)
                             from.greenF() + (to.greenF() - from.greenF()) * clamped,
                             from.blueF() + (to.blueF() - from.blueF()) * clamped,
                             from.alphaF() + (to.alphaF() - from.alphaF()) * clamped);
+}
+
+// Paints the rail shell as a translucent liquid-glass capsule: a cool luminous
+// body, a leading specular streak, a bright inner rim and a soft trailing
+// caustic shadow. Tabs are drawn on top of this container unchanged.
+void paintLiquidGlassCapsule(QPainter &painter, const QRectF &frame, DockEdge edge)
+{
+    constexpr qreal CapsuleRadius = 8.0;
+    QPainterPath capsule;
+    capsule.addRoundedRect(frame, CapsuleRadius, CapsuleRadius);
+
+    painter.save();
+    painter.setClipPath(capsule);
+
+    QLinearGradient body(frame.topLeft(), frame.bottomRight());
+    body.setColorAt(0.0, QColor(255, 255, 255, 186));
+    body.setColorAt(0.30, QColor(246, 251, 255, 136));
+    body.setColorAt(0.65, QColor(225, 238, 252, 104));
+    body.setColorAt(1.0, QColor(198, 219, 244, 132));
+    painter.fillPath(capsule, body);
+
+    const qreal span = std::max(frame.width(), frame.height());
+    QRadialGradient bloom(frame.topLeft() + QPointF(6.0, 8.0), span * 0.85);
+    bloom.setColorAt(0.0, QColor(255, 255, 255, 120));
+    bloom.setColorAt(0.45, QColor(255, 255, 255, 32));
+    bloom.setColorAt(1.0, QColor(255, 255, 255, 0));
+    painter.fillPath(capsule, bloom);
+
+    QRadialGradient caustic(frame.bottomRight() - QPointF(4.0, 5.0), span * 0.7);
+    caustic.setColorAt(0.0, QColor(178, 215, 255, 86));
+    caustic.setColorAt(0.55, QColor(178, 215, 255, 26));
+    caustic.setColorAt(1.0, QColor(178, 215, 255, 0));
+    painter.fillPath(capsule, caustic);
+
+    // A narrow specular streak runs along the leading long edge, fading at
+    // both ends so the glass never looks like a flat outline.
+    painter.setPen(Qt::NoPen);
+    if (edge == DockEdge::Top) {
+        const QRectF streak(frame.left() + 7.0, frame.top() + 2.0,
+                            std::max(0.0, frame.width() - 14.0), 1.6);
+        QLinearGradient gradient(streak.left(), 0.0, streak.right(), 0.0);
+        gradient.setColorAt(0.0, QColor(255, 255, 255, 0));
+        gradient.setColorAt(0.25, QColor(255, 255, 255, 170));
+        gradient.setColorAt(0.75, QColor(255, 255, 255, 170));
+        gradient.setColorAt(1.0, QColor(255, 255, 255, 0));
+        painter.setBrush(gradient);
+        painter.drawRoundedRect(streak, 0.8, 0.8);
+    } else {
+        const QRectF streak(frame.left() + 2.0, frame.top() + 7.0,
+                            1.6, std::max(0.0, frame.height() - 14.0));
+        QLinearGradient gradient(0.0, streak.top(), 0.0, streak.bottom());
+        gradient.setColorAt(0.0, QColor(255, 255, 255, 0));
+        gradient.setColorAt(0.25, QColor(255, 255, 255, 170));
+        gradient.setColorAt(0.75, QColor(255, 255, 255, 170));
+        gradient.setColorAt(1.0, QColor(255, 255, 255, 0));
+        painter.setBrush(gradient);
+        painter.drawRoundedRect(streak, 0.8, 0.8);
+    }
+    painter.restore();
+
+    // Cool outer edge gives the glass definition even on bright wallpapers.
+    painter.setBrush(Qt::NoBrush);
+    painter.setPen(QPen(QColor(45, 63, 88, 64), 1.0));
+    painter.drawRoundedRect(frame, CapsuleRadius, CapsuleRadius);
+
+    // Bright inner rim fades from top-left toward the refracted bottom-right.
+    const QRectF innerRim = frame.adjusted(0.9, 0.9, -0.9, -0.9);
+    QLinearGradient rim(innerRim.topLeft(), innerRim.bottomRight());
+    rim.setColorAt(0.0, QColor(255, 255, 255, 220));
+    rim.setColorAt(0.38, QColor(255, 255, 255, 120));
+    rim.setColorAt(0.72, QColor(209, 231, 255, 58));
+    rim.setColorAt(1.0, QColor(186, 215, 247, 96));
+    painter.setPen(QPen(QBrush(rim), 1.1));
+    painter.drawRoundedRect(innerRim, CapsuleRadius - 0.9, CapsuleRadius - 0.9);
+
+    // Faint inner shade along the trailing edge adds glass thickness.
+    const QRectF innerShade = frame.adjusted(1.6, 1.6, -1.6, -1.6);
+    QLinearGradient shade(innerShade.topLeft(), innerShade.bottomRight());
+    shade.setColorAt(0.0, QColor(40, 65, 95, 0));
+    shade.setColorAt(0.65, QColor(40, 65, 95, 0));
+    shade.setColorAt(1.0, QColor(35, 55, 88, 46));
+    painter.setPen(QPen(QBrush(shade), 1.0));
+    painter.drawRoundedRect(innerShade, CapsuleRadius - 1.6, CapsuleRadius - 1.6);
 }
 
 } // namespace
@@ -404,9 +490,7 @@ void DockRail::paintEvent(QPaintEvent *)
     QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing);
     const QRectF frame = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
-    painter.setPen(QPen(QColor(0, 0, 0, 46), 1));
-    painter.setBrush(QColor(255, 253, 247, 238));
-    painter.drawRoundedRect(frame, 8, 8);
+    paintLiquidGlassCapsule(painter, frame, m_edge);
 
     for (int i = 0; i < m_tabs.size(); ++i) {
         const DockTab &tab = m_tabs.at(i);

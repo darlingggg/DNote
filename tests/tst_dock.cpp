@@ -63,6 +63,63 @@ private slots:
                  QRect(100 + (1000 - 67) / 2, 50, 67, 23));
     }
 
+    void railContainerUsesLiquidGlassStyle()
+    {
+        DockRail rail(DockEdge::Left, QStringLiteral("TEST-1"));
+        rail.setTabs({});
+        rail.show();
+        QApplication::processEvents();
+        const QPixmap shot = rail.grab();
+        QVERIFY(!shot.isNull());
+        const QImage image = shot.toImage().convertToFormat(QImage::Format_ARGB32);
+        QCOMPARE(image.size(), QSize(23, 23));
+
+        // The shell is now a translucent cool-tinted glass body instead of the
+        // previous near-opaque warm-white block.
+        const QColor leadingGlass = image.pixelColor(11, 6);
+        const QColor trailingGlass = image.pixelColor(11, 17);
+        QVERIFY(leadingGlass.alpha() > 80 && leadingGlass.alpha() < 210);
+        QVERIFY(trailingGlass.alpha() > 80 && trailingGlass.alpha() < 210);
+        QVERIFY(leadingGlass.alpha() > trailingGlass.alpha());
+        QVERIFY(leadingGlass.blue() > leadingGlass.red());
+        QVERIFY(trailingGlass.blue() > trailingGlass.red());
+
+        // A bright inner rim on the leading edge and a darker cool outer edge
+        // give the capsule its glass thickness.
+        const QColor leadingRim = image.pixelColor(11, 1);
+        const QColor trailingEdge = image.pixelColor(22, 11);
+        QVERIFY(leadingRim.alpha() > leadingGlass.alpha() + 25);
+        QVERIFY(leadingRim.lightness() > 220);
+        QVERIFY(trailingEdge.alpha() < 210);
+
+        // Drawn tabs remain untouched on top of the glass container.
+        DockTab tab;
+        tab.id = QStringLiteral("note-1");
+        tab.title = QStringLiteral("便签");
+        tab.paper = QColor(QStringLiteral("#FFF3C4"));
+        tab.ink = QColor(QStringLiteral("#2B2B2B"));
+        rail.setTabs({tab});
+        rail.show();
+        QApplication::processEvents();
+        const QImage withTab = rail.grab().toImage().convertToFormat(QImage::Format_ARGB32);
+        const QColor tabCenter = withTab.pixelColor(13, 18);
+        QVERIFY(tabCenter.alpha() > 220);
+        QVERIFY(tabCenter.red() > tabCenter.blue() + 10);
+        rail.hide();
+
+        // The horizontal top-edge capsule uses the same glass treatment.
+        DockRail topRail(DockEdge::Top, QStringLiteral("TEST-1"));
+        topRail.setTabs({tab, tab});
+        topRail.show();
+        QApplication::processEvents();
+        const QImage topImage = topRail.grab().toImage().convertToFormat(QImage::Format_ARGB32);
+        QCOMPARE(topImage.size(), QSize(67, 23));
+        const QColor topGlass = topImage.pixelColor(2, 11);
+        QVERIFY(topGlass.alpha() > 80 && topGlass.alpha() < 210);
+        QVERIFY(topGlass.blue() > topGlass.red());
+        topRail.hide();
+    }
+
     void railTabsResizeTheWidget()
     {
         DockRail rail(DockEdge::Left, QStringLiteral("TEST-1"));
