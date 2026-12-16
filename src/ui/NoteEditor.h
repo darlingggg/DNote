@@ -645,6 +645,16 @@ private:
     bool shouldInsertCjkLatinSpace(char32_t next) const;
 
     /**
+     * @brief Returns whether the collapsed cursor sits at the end of inline code.
+     */
+    bool atInlineCodeEndBoundary() const;
+
+    /**
+     * @brief Switches the insertion format from inline code to body text.
+     */
+    void leaveInlineCodeFormat();
+
+    /**
      * @brief Inserts text with bare safe links converted to anchors.
      */
     void insertTextWithLinks(QTextCursor &cursor, const QString &text,

@@ -4068,6 +4068,45 @@ bool NoteEditor::shouldInsertCjkLatinSpace(char32_t next) const
         return false;
     return needsCjkLatinSpace(codePointBefore(text, position), next);
 }
+
+bool NoteEditor::atInlineCodeEndBoundary() const
+{
+    const QTextCursor cursor = textCursor();
+    if (cursor.hasSelection())
+        return false;
+    const QTextBlock block = cursor.block();
+    if (isCodeBlockFormat(block.blockFormat()))
+        return false;
+    const int position = cursor.position();
+    if (position <= block.position())
+        return false;
+    QTextCursor previous(document());
+    previous.setPosition(position);
+    if (!isCodeCharFormat(previous.charFormat()))
+        return false;
+    const int blockTextEnd = block.position() + block.text().size();
+    if (position < blockTextEnd) {
+        QTextCursor next(document());
+        next.setPosition(position + 1);
+        if (isCodeCharFormat(next.charFormat()))
+            return false;
+    }
+    return true;
+}
+
+void NoteEditor::leaveInlineCodeFormat()
+{
+    if (isReadOnly())
+        return;
+    QTextCharFormat format;
+    format.setFontFamilies(bodyFontFamilies());
+    format.setFontPointSize(m_baseFontPointSize);
+    format.setFontFixedPitch(false);
+    format.setBackground(Qt::transparent);
+    mergeCurrentCharFormat(format);
+    emit formatStateChanged();
+}
+
 void NoteEditor::keyPressEvent(QKeyEvent *event)
 {
     const Qt::KeyboardModifiers findModifiers =
@@ -4441,6 +4480,12 @@ void NoteEditor::keyPressEvent(QKeyEvent *event)
             || isSinglePrintableCodePoint(event->text()));
     const bool insertAutoSpace = insertsText && !event->text().isEmpty()
         && shouldInsertCjkLatinSpace(leadingCodePoint(event->text()));
+    const bool leaveInlineCodeOnRight = event->key() == Qt::Key_Right
+        && (event->modifiers()
+            & (Qt::ControlModifier | Qt::ShiftModifier | Qt::AltModifier | Qt::MetaModifier))
+            == Qt::NoModifier
+        && !beforeEditCursor.hasSelection()
+        && atInlineCodeEndBoundary();
     const bool textEditKey = !pasteShortcut
         && (insertsText || event->key() == Qt::Key_Backspace || event->key() == Qt::Key_Delete
             || (event->modifiers().testFlag(Qt::ControlModifier)
@@ -4526,6 +4571,10 @@ void NoteEditor::keyPressEvent(QKeyEvent *event)
     }
     if (textEditKey && !snapshots.isEmpty()) {
         synchronizeAnchorsAfterEdit(snapshots, editStart, editEnd, oldCharCount);
+    }
+    if (leaveInlineCodeOnRight && !textCursor().hasSelection()
+        && atInlineCodeEndBoundary()) {
+        leaveInlineCodeFormat();
     }
 
     if (event->text() == QLatin1String("*")) {
@@ -4778,6 +4827,10 @@ void NoteEditor::mousePressEvent(QMouseEvent *event)
                 // to that line's end and blank space below content to the end.
                 setTextCursor(clicked);
                 ensureCursorVisible();
+                if (atInlineCodeEndBoundary()
+                    && event->pos().x() >= cursorRect(textCursor()).left()) {
+                    leaveInlineCodeFormat();
+                }
             }
             event->accept();
             return;
@@ -4794,6 +4847,11 @@ void NoteEditor::mousePressEvent(QMouseEvent *event)
             return;
     }
     QTextEdit::mousePressEvent(event);
+    if (event->button() == Qt::LeftButton && !isReadOnly()
+        && !textCursor().hasSelection() && atInlineCodeEndBoundary()
+        && event->pos().x() >= cursorRect(textCursor()).left()) {
+        leaveInlineCodeFormat();
+    }
 }
 
 void NoteEditor::mouseMoveEvent(QMouseEvent *event)

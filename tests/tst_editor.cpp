@@ -1199,6 +1199,123 @@ private slots:
         }
     }
 
+    void inlineCodeExitBoundaryResetsTypingFormat()
+    {
+        NoteEditor editor;
+        editor.resize(500, 300);
+        editor.show();
+        QApplication::processEvents();
+        editor.setEditing(true);
+        editor.setFocus();
+        editor.setPlainText(QStringLiteral("code"));
+        QTextCursor selection(editor.document());
+        selection.setPosition(0);
+        selection.setPosition(4, QTextCursor::KeepAnchor);
+        editor.setTextCursor(selection);
+        editor.toggleInlineCode();
+        QTextCursor end(editor.document());
+        end.setPosition(4);
+        editor.setTextCursor(end);
+        QVERIFY(editor.currentCharFormat().fontFixedPitch());
+
+        QTest::keyClick(&editor, Qt::Key_Right);
+        QApplication::processEvents();
+        QVERIFY(!editor.currentCharFormat().fontFixedPitch());
+        QCOMPARE(editor.currentCharFormat().background().color().alpha(), 0);
+        QCOMPARE(editor.toPlainText(), QStringLiteral("code"));
+        for (int i = 0; i < 4; ++i) {
+            QTextCursor probe(editor.document());
+            probe.setPosition(i + 1);
+            QVERIFY(probe.charFormat().fontFixedPitch());
+        }
+        QTest::keyClicks(&editor, QStringLiteral("x"));
+        QCOMPARE(editor.toPlainText(), QStringLiteral("codex"));
+        QTextCursor plainProbe(editor.document());
+        plainProbe.setPosition(5);
+        QVERIFY(!plainProbe.charFormat().fontFixedPitch());
+
+        // Clicking blank space to the right of the inline code also exits.
+        NoteEditor clickEditor;
+        clickEditor.resize(500, 300);
+        clickEditor.show();
+        QApplication::processEvents();
+        clickEditor.setEditing(true);
+        clickEditor.setFocus();
+        clickEditor.setPlainText(QStringLiteral("code"));
+        selection = QTextCursor(clickEditor.document());
+        selection.setPosition(0);
+        selection.setPosition(4, QTextCursor::KeepAnchor);
+        clickEditor.setTextCursor(selection);
+        clickEditor.toggleInlineCode();
+        end = QTextCursor(clickEditor.document());
+        end.setPosition(4);
+        clickEditor.setTextCursor(end);
+        const QRect caret = clickEditor.cursorRect(end);
+        QTest::mouseClick(clickEditor.viewport(), Qt::LeftButton, Qt::NoModifier,
+                          QPoint(caret.left() + 20, caret.center().y()));
+        QApplication::processEvents();
+        QVERIFY(!clickEditor.currentCharFormat().fontFixedPitch());
+        QCOMPARE(clickEditor.toPlainText(), QStringLiteral("code"));
+        QTest::keyClicks(&clickEditor, QStringLiteral("y"));
+        QCOMPARE(clickEditor.toPlainText(), QStringLiteral("codey"));
+        for (int i = 0; i < 4; ++i) {
+            QTextCursor probe(clickEditor.document());
+            probe.setPosition(i + 1);
+            QVERIFY(probe.charFormat().fontFixedPitch());
+        }
+        plainProbe = QTextCursor(clickEditor.document());
+        plainProbe.setPosition(5);
+        QVERIFY(!plainProbe.charFormat().fontFixedPitch());
+
+        // Moving inside the inline code keeps its format.
+        NoteEditor insideEditor;
+        insideEditor.resize(500, 300);
+        insideEditor.show();
+        QApplication::processEvents();
+        insideEditor.setEditing(true);
+        insideEditor.setFocus();
+        insideEditor.setPlainText(QStringLiteral("code"));
+        selection = QTextCursor(insideEditor.document());
+        selection.setPosition(0);
+        selection.setPosition(4, QTextCursor::KeepAnchor);
+        insideEditor.setTextCursor(selection);
+        insideEditor.toggleInlineCode();
+        QTextCursor inside(insideEditor.document());
+        inside.setPosition(1);
+        insideEditor.setTextCursor(inside);
+        QTest::keyClick(&insideEditor, Qt::Key_Right);
+        QApplication::processEvents();
+        QCOMPARE(insideEditor.textCursor().position(), 2);
+        QVERIFY(insideEditor.currentCharFormat().fontFixedPitch());
+
+        // After exiting, Chinese-to-Latin spacing is inserted as plain text.
+        NoteEditor boundaryEditor;
+        boundaryEditor.resize(500, 300);
+        boundaryEditor.show();
+        QApplication::processEvents();
+        boundaryEditor.setEditing(true);
+        boundaryEditor.setFocus();
+        boundaryEditor.setPlainText(QStringLiteral("中文"));
+        boundaryEditor.selectAll();
+        boundaryEditor.toggleInlineCode();
+        end = QTextCursor(boundaryEditor.document());
+        end.setPosition(2);
+        boundaryEditor.setTextCursor(end);
+        QTest::keyClick(&boundaryEditor, Qt::Key_Right);
+        QTest::keyClicks(&boundaryEditor, QStringLiteral("abc"));
+        QCOMPARE(boundaryEditor.toPlainText(), QStringLiteral("中文 abc"));
+        for (int i = 0; i < 2; ++i) {
+            QTextCursor probe(boundaryEditor.document());
+            probe.setPosition(i + 1);
+            QVERIFY(probe.charFormat().fontFixedPitch());
+        }
+        for (int i = 2; i < boundaryEditor.toPlainText().size(); ++i) {
+            QTextCursor probe(boundaryEditor.document());
+            probe.setPosition(i + 1);
+            QVERIFY(!probe.charFormat().fontFixedPitch());
+        }
+    }
+
     void inlineCodePillDoesNotOverlapFollowingText()
     {
         NoteEditor editor;
