@@ -15,6 +15,7 @@
 #include <QMenu>
 #include <QFontDatabase>
 #include <QFontInfo>
+#include <QFontMetricsF>
 #include <QImage>
 #include <QInputMethodEvent>
 #include <QInputDialog>
@@ -116,6 +117,7 @@ constexpr qreal CodeBlockLeftInset = 48.0;
 constexpr qreal CodeBlockPadding = 9.0;
 constexpr qreal CodeBlockOuterMargin = 2.0;
 constexpr qreal CodeBlockRadius = 4.0;
+constexpr qreal InlineCodePillOverhang = 5.0;
 constexpr int CodeBlockProperty = QTextFormat::UserProperty + 2;
 
 const QString &horizontalRuleText()
@@ -2874,10 +2876,17 @@ void NoteEditor::paintInlineCodePills(QPainter &painter) const
         const qreal lineHeight = targetLineHeightPixels(block.blockFormat(), m_baseFontPointSize);
         if (firstLine.bottom() + lineHeight < 0 || firstLine.top() > viewport()->height())
             continue;
+        const QString blockText = block.text();
         for (QTextBlock::iterator it = block.begin(); !it.atEnd(); ++it) {
             const QTextFragment fragment = it.fragment();
             if (!fragment.isValid() || !isCodeCharFormat(fragment.charFormat()))
                 continue;
+            QFont codeFont = fragment.charFormat().font();
+            if (codeFont.families().isEmpty())
+                codeFont.setFamilies(Theme::codeFontFamilies());
+            if (codeFont.pointSizeF() <= 0.0)
+                codeFont.setPointSizeF(m_baseFontPointSize);
+            const QFontMetricsF codeMetrics(codeFont);
             const int start = fragment.position() - block.position();
             const int end = start + fragment.length();
             for (int lineIndex = 0; lineIndex < layout->lineCount(); ++lineIndex) {
@@ -2894,8 +2903,23 @@ void NoteEditor::paintInlineCodePills(QPainter &painter) const
                 const qreal baseX = lineRect.x() - line.cursorToX(lineStart);
                 const qreal x1 = baseX + line.cursorToX(segStart);
                 const qreal x2 = baseX + line.cursorToX(segEnd);
-                const qreal top = lineRect.top() + (lineHeight - pillHeight) / 2.0;
-                const QRectF pill(x1 - 5.0, top, (x2 - x1) + 10.0, pillHeight);
+                // cursorRect() already reports the natural text line box
+                // inside the expanded block line height. Center the pill on
+                // the inline code font's ascent/descent around its baseline
+                // instead of adding the block line height again.
+                const qreal baseline = lineRect.top() + line.ascent();
+                const qreal codeCenter = baseline
+                    + (codeMetrics.descent() - codeMetrics.ascent()) / 2.0;
+                const qreal top = codeCenter - pillHeight / 2.0;
+                const bool padLeft = segStart == lineStart
+                    || (segStart > 0 && segStart <= blockText.size()
+                        && blockText.at(segStart - 1).isSpace());
+                const bool padRight = segEnd == lineEnd
+                    || (segEnd >= 0 && segEnd < blockText.size()
+                        && blockText.at(segEnd).isSpace());
+                const qreal left = x1 - (padLeft ? InlineCodePillOverhang : 0.0);
+                const qreal right = x2 + (padRight ? InlineCodePillOverhang : 0.0);
+                const QRectF pill(left, top, right - left, pillHeight);
                 painter.setPen(QPen(border, 1));
                 painter.setBrush(fill);
                 painter.drawRoundedRect(pill.adjusted(0.5, 0.5, -0.5, -0.5), 4.0, 4.0);

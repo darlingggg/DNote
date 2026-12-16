@@ -494,6 +494,85 @@ private slots:
         QVERIFY(families.first().contains(QStringLiteral("Mono"), Qt::CaseInsensitive));
     }
 
+    // Inline code pills must be vertically centered on the code glyph box in
+    // the natural line box instead of being pushed down by the block line
+    // height, including wrapped lines.
+    void inlineCodePillCentersOnCodeText()
+    {
+        NoteEditor editor;
+        editor.resize(300, 220);
+        editor.setPlainText(QStringLiteral(
+            "doc/Phase3_1_单路MediaPipeline抽取实现报告.md、"
+            "doc/Phase3_2_多路管理实现报告.md"));
+        editor.selectAll();
+        editor.toggleInlineCode();
+        editor.show();
+        QApplication::processEvents();
+        editor.viewport()->update();
+        QApplication::processEvents();
+
+        const QColor paper = Theme::notePalette(NoteColor::Yellow).paper;
+        QImage image(editor.viewport()->size(), QImage::Format_ARGB32);
+        image.fill(paper);
+        editor.viewport()->render(&image);
+        QCOMPARE(image.pixelColor(0, 0), paper);
+
+        const QTextBlock block = editor.document()->firstBlock();
+        QVERIFY(block.layout());
+        QVERIFY(block.layout()->lineCount() >= 2);
+        QTextFragment fragment;
+        for (QTextBlock::iterator it = block.begin(); !it.atEnd(); ++it) {
+            if (it.fragment().isValid()) {
+                fragment = it.fragment();
+                break;
+            }
+        }
+        QVERIFY(fragment.isValid());
+        const QFontMetricsF metrics(fragment.charFormat().font());
+        const qreal pillHeight = QFontInfo(Theme::editorFont(11)).pixelSize() + 4.0;
+
+        for (int lineIndex = 0;
+             lineIndex < std::min(2, block.layout()->lineCount()); ++lineIndex) {
+            const QTextLine line = block.layout()->lineAt(lineIndex);
+            QTextCursor startCursor(block);
+            startCursor.setPosition(block.position() + line.textStart());
+            const QRect lineRect = editor.cursorRect(startCursor);
+            QTextCursor endCursor(block);
+            endCursor.setPosition(block.position() + line.textStart() + line.textLength());
+            // The pill extends 5px past the code text; +2px lands in its right
+            // padding where the column contains only the pill background.
+            const int x = editor.cursorRect(endCursor).x() + 2;
+            QVERIFY(x >= 0 && x < image.width());
+
+            int top = -1;
+            int bottom = -1;
+            const int yMin = std::max(0, lineRect.top() - 2);
+            const int yMax = std::min(image.height() - 1, lineRect.bottom() + 4);
+            for (int y = yMin; y <= yMax; ++y) {
+                const QColor pixel = image.pixelColor(x, y);
+                if (qAbs(pixel.red() - paper.red()) > 4
+                    || qAbs(pixel.green() - paper.green()) > 4
+                    || qAbs(pixel.blue() - paper.blue()) > 4) {
+                    if (top < 0)
+                        top = y;
+                    bottom = y;
+                }
+            }
+            QVERIFY2(top >= 0 && bottom > top,
+                     qPrintable(QStringLiteral("pill not found on line %1").arg(lineIndex)));
+
+            const qreal expectedCenter = lineRect.top() + line.ascent()
+                + (metrics.descent() - metrics.ascent()) / 2.0;
+            const qreal measuredCenter = (top + bottom) / 2.0;
+            QVERIFY2(qAbs(measuredCenter - expectedCenter) <= 1.2,
+                     qPrintable(QStringLiteral("line %1 pill center %2 expected %3")
+                                    .arg(lineIndex).arg(measuredCenter).arg(expectedCenter)));
+            QVERIFY2((bottom - top + 1) >= static_cast<int>(pillHeight) - 1,
+                     qPrintable(QStringLiteral("line %1 pill height %2")
+                                    .arg(lineIndex).arg(bottom - top + 1)));
+        }
+    }
+
     // "/1" + Enter must turn the paragraph into a heading and eat the command.
     void slashCommandAppliesHeadingOnEnter()
     {
@@ -949,6 +1028,55 @@ private slots:
     {
         QTextCursor cursor(editor.document()->findBlockByNumber(blockNumber));
         editor.setTextCursor(cursor);
+    }
+
+    void inlineCodePillDoesNotOverlapFollowingText()
+    {
+        NoteEditor editor;
+        editor.resize(400, 200);
+        editor.setPlainText(QStringLiteral("code。"));
+        editor.show();
+        QApplication::processEvents();
+        editor.setEditing(true);
+        QTextCursor selection(editor.document());
+        selection.setPosition(0);
+        selection.setPosition(4, QTextCursor::KeepAnchor);
+        editor.setTextCursor(selection);
+        editor.toggleInlineCode();
+        QTextCursor end(editor.document());
+        end.setPosition(4);
+        editor.setTextCursor(end);
+        QApplication::processEvents();
+        editor.viewport()->update();
+        QApplication::processEvents();
+
+        const QColor paper = Theme::notePalette(NoteColor::Yellow).paper;
+        QImage image(editor.viewport()->size(), QImage::Format_ARGB32);
+        image.fill(paper);
+        editor.viewport()->render(&image);
+
+        const QTextBlock block = editor.document()->firstBlock();
+        QVERIFY(block.layout());
+        const QTextLine line = block.layout()->lineAt(0);
+        const QTextFragment fragment = block.begin().fragment();
+        QVERIFY(fragment.isValid());
+        const QFontMetricsF codeMetrics(fragment.charFormat().font());
+        const QRect lineRect = editor.cursorRect(QTextCursor(block));
+        const QRect endRect = editor.cursorRect(end);
+        const qreal pillHeight = QFontInfo(Theme::editorFont(11)).pixelSize() + 4.0;
+        const qreal codeCenter = lineRect.top() + line.ascent()
+            + (codeMetrics.descent() - codeMetrics.ascent()) / 2.0;
+        const int sampleY = qRound(codeCenter - pillHeight / 2.0 + 3.0);
+        for (int dx = 1; dx <= 4; ++dx) {
+            const int x = endRect.left() + dx;
+            QVERIFY(x >= 0 && x < image.width());
+            const QColor pixel = image.pixelColor(x, sampleY);
+            QVERIFY2(qAbs(pixel.red() - paper.red()) <= 4
+                         && qAbs(pixel.green() - paper.green()) <= 4
+                         && qAbs(pixel.blue() - paper.blue()) <= 4,
+                     qPrintable(QStringLiteral("pill overlaps following text at x=%1, pixel=(%2,%3,%4)")
+                                    .arg(x).arg(pixel.red()).arg(pixel.green()).arg(pixel.blue())));
+        }
     }
 
     // Indenting an item must carry its whole subtree, otherwise a collapsed
