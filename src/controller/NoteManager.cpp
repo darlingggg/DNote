@@ -760,6 +760,29 @@ bool NoteManager::dockNote(const QString &id, DockEdge edge, const QString &scre
     Note *note = findNote(id);
     if (!note || note->archived || note->hidden || note->dockEdge != DockEdge::None)
         return false;
+    // Keep a single capsule rail: when one already exists, collapse into it
+    // regardless of the edge computed from the note position.
+    DockEdge targetEdge = edge;
+    QString targetScreen = screenName;
+    DockRail *anyRail = nullptr;
+    DockRail *sameScreenRail = nullptr;
+    for (DockRail *rail : m_dockRails) {
+        if (!rail)
+            continue;
+        if (!anyRail)
+            anyRail = rail;
+        if (rail->screenName() != screenName)
+            continue;
+        if (!sameScreenRail || rail->edge() == edge)
+            sameScreenRail = rail;
+        if (rail->edge() == edge)
+            break;
+    }
+    DockRail *existingRail = sameScreenRail ? sameScreenRail : anyRail;
+    if (existingRail) {
+        targetEdge = existingRail->edge();
+        targetScreen = existingRail->screenName();
+    }
     NoteWindow *window = m_windows.value(id);
     if (window)
         window->flushSave();
@@ -768,8 +791,8 @@ bool NoteManager::dockNote(const QString &id, DockEdge edge, const QString &scre
         return false;
     const QRect geometry = window ? window->geometry() : note->geometry;
     note->geometry = geometry;
-    note->dockEdge = edge;
-    note->dockScreen = screenName;
+    note->dockEdge = targetEdge;
+    note->dockScreen = targetScreen;
     note->hidden = false;
     if (!saveNote(*note)) {
         note->dockEdge = DockEdge::None;

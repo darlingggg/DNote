@@ -235,6 +235,49 @@ private slots:
         QCOMPARE(visibleDockRails(), 0);
     }
 
+    void collapseReusesExistingDockRail()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        NoteStore store(directory.path());
+        Settings settings(directory.path() + QStringLiteral("/DNote.conf"));
+        NoteManager manager(&store, &settings);
+        manager.load();
+        const QString firstId = manager.notes().first().id;
+        QScreen *screen = QGuiApplication::primaryScreen();
+        QVERIFY(screen);
+
+        QVERIFY(manager.dockNote(firstId, DockEdge::Left, screen->name()));
+        DockRail *rail = visibleDockRail();
+        QVERIFY(rail);
+        QCOMPARE(rail->edge(), DockEdge::Left);
+
+        // A second note docked to the opposite edge still joins the same rail.
+        manager.createNote(NoteColor::Blue);
+        const QString secondId = manager.notes().last().id;
+        QVERIFY(manager.dockNote(secondId, DockEdge::Right, screen->name()));
+        const Note second = manager.notes().last();
+        QCOMPARE(second.dockEdge, DockEdge::Left);
+        QCOMPARE(second.dockScreen, screen->name());
+        rail = visibleDockRail();
+        QVERIFY(rail);
+        QCOMPARE(rail->edge(), DockEdge::Left);
+        QCOMPARE(rail->tabs().size(), 2);
+        QCOMPARE(visibleDockRails(), 1);
+
+        // Collapsing another note appends to that container as well.
+        manager.createNote(NoteColor::Mint);
+        const QString thirdId = manager.notes().last().id;
+        manager.collapseNote(thirdId);
+        const Note third = manager.notes().last();
+        QCOMPARE(third.dockEdge, DockEdge::Left);
+        QCOMPARE(third.dockScreen, screen->name());
+        rail = visibleDockRail();
+        QVERIFY(rail);
+        QCOMPARE(rail->tabs().size(), 3);
+        QCOMPARE(visibleDockRails(), 1);
+    }
+
     void ctrlFInViewModeWindowOpensFindBar()
     {
         QTemporaryDir directory;
