@@ -37,6 +37,7 @@
 #include <QTextCharFormat>
 #include <QTextCursor>
 #include <QTextDocument>
+#include <QTextFrame>
 #include <QTextImageFormat>
 #include <QTextList>
 #include <QTextListFormat>
@@ -73,6 +74,9 @@ constexpr int TodoToggleHit = TodoGutter;
 constexpr qreal TodoBoxSize = 16;
 constexpr qreal TodoBoxGap = 5;
 constexpr qreal TodoBoxRadius = 4;
+// Ordered and unordered list nesting: top-level lists use indent 1, matching
+// Yuque's ne-level 0..8 hierarchy range.
+constexpr int MaxListIndent = 9;
 // Image selection frame and resize handles. Left handles are available when
 // the image owns its paragraph and can shift that paragraph's left margin.
 constexpr int ImageHandleSize = 10;
@@ -132,6 +136,23 @@ qreal fontPixelSizeFor(qreal pointSize)
 }
 
 bool hasVisibleBackground(const QBrush &brush);
+
+bool blocksShareContainer(const QTextBlock &left, const QTextBlock &right)
+{
+    if (!left.isValid() || !right.isValid())
+        return false;
+    const QTextCursor leftCursor(left);
+    const QTextCursor rightCursor(right);
+    QTextTable *leftTable = leftCursor.currentTable();
+    QTextTable *rightTable = rightCursor.currentTable();
+    if (leftTable || rightTable) {
+        if (!leftTable || leftTable != rightTable)
+            return false;
+        return leftTable->cellAt(leftCursor.position()).firstPosition()
+            == leftTable->cellAt(rightCursor.position()).firstPosition();
+    }
+    return leftCursor.currentFrame() == rightCursor.currentFrame();
+}
 
 bool isCodeBlockFormat(const QTextBlockFormat &format)
 {
@@ -2222,6 +2243,77 @@ void NoteEditor::setTodoCollapsed(const QTextBlock &block, bool collapsed)
     cursor.setBlockFormat(format);
 }
 
+void NoteEditor::shiftListLevel(const QTextBlock &block, int delta)
+{
+    if (!block.isValid() || delta == 0 || !block.textList())
+        return;
+    struct ListShift
+    {
+        QTextBlock block;
+        QTextListFormat::Style style;
+        int indent = 0;
+    };
+    QList<ListShift> shifts;
+    const int baseLevel = block.textList()->format().indent();
+    for (QTextBlock current = block; current.isValid(); current = current.next()) {
+        if (current != block && !blocksShareContainer(block, current))
+            break;
+        QTextList *list = current.textList();
+        if (!list)
+            break;
+        const int level = list->format().indent();
+        if (current != block && level <= baseLevel)
+            break; // the subtree ends at the next item that is not deeper
+        const int target = level + delta;
+        if (target < 1 || target > MaxListIndent)
+            return;
+        shifts.append({current, list->format().style(), target});
+    }
+    QTextCursor edit(document());
+    edit.beginEditBlock();
+    for (const ListShift &shift : shifts) {
+        if (QTextList *list = shift.block.textList())
+            list->remove(shift.block);
+        QTextCursor cursor(shift.block);
+        QTextBlockFormat format = cursor.blockFormat();
+        if (format.indent() != 0) {
+            // QTextList::remove() writes the old list indent back into the block.
+            format.setIndent(0);
+            cursor.setBlockFormat(format);
+        }
+    }
+    for (const ListShift &shift : shifts) {
+        QTextList *target = nullptr;
+        for (QTextBlock previous = shift.block.previous(); previous.isValid();
+             previous = previous.previous()) {
+            if (!blocksShareContainer(shift.block, previous))
+                break;
+            QTextList *list = previous.textList();
+            if (!list)
+                break;
+            const int level = list->format().indent();
+            if (level < shift.indent)
+                break;
+            if (level == shift.indent) {
+                if (list->format().style() == shift.style)
+                    target = list;
+                break;
+            }
+        }
+        if (target) {
+            target->add(shift.block);
+        } else {
+            QTextListFormat format;
+            format.setStyle(shift.style);
+            format.setIndent(shift.indent);
+            QTextCursor cursor(shift.block);
+            cursor.createList(format);
+        }
+    }
+    normalizeBlockLayout();
+    edit.endEditBlock();
+}
+
 void NoteEditor::shiftTodoLevel(const QTextBlock &block, int delta)
 {
     if (!block.isValid() || delta == 0)
@@ -3678,6 +3770,32 @@ void NoteEditor::keyPressEvent(QKeyEvent *event)
         target = std::clamp(target, 0, MaxTodoLevel);
         if (target != level)
             shiftTodoLevel(block, target - level);
+        event->accept();
+        return;
+    }
+
+    if (!textCursor().hasSelection() && textCursor().block().textList()
+        && (event->key() == Qt::Key_Tab || event->key() == Qt::Key_Backtab)) {
+        const QTextBlock block = textCursor().block();
+        const int level = block.textList()->format().indent();
+        if (event->key() == Qt::Key_Tab) {
+            const QTextBlock previous = block.previous();
+            QTextList *previousList = previous.isValid()
+                    && blocksShareContainer(block, previous)
+                ? previous.textList()
+                : nullptr;
+            if (previousList) {
+                const int target = std::min({level + 1,
+                                             previousList->format().indent() + 1,
+                                             MaxListIndent});
+                if (target > level)
+                    shiftListLevel(block, target - level);
+            }
+        } else if (level > 1) {
+            shiftListLevel(block, -1);
+        }
+        m_anchorEditHref.clear();
+        m_anchorEditAutoUrl = false;
         event->accept();
         return;
     }

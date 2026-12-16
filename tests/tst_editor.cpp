@@ -24,6 +24,7 @@
 #include <QTextCursor>
 #include <QTextFrame>
 #include <QTextLayout>
+#include <QTextList>
 #include <QTextImageFormat>
 #include <QTextTable>
 
@@ -1108,6 +1109,212 @@ private slots:
         QCOMPARE(editor.todoLevel(editor.document()->findBlockByNumber(1)), 1);
         QTest::keyClick(&editor, Qt::Key_Tab);
         QCOMPARE(editor.todoLevel(editor.document()->findBlockByNumber(1)), 1);
+    }
+
+    static int listIndentAt(const NoteEditor &editor, int blockNumber)
+    {
+        const QTextBlock block = editor.document()->findBlockByNumber(blockNumber);
+        return block.textList() ? block.textList()->format().indent() : 0;
+    }
+
+    void listTabIndentsAndShiftTabOutdents()
+    {
+        for (const QString &markdown : {QStringLiteral("- one\n- two\n- three"),
+                                        QStringLiteral("1. one\n2. two\n3. three")}) {
+            NoteEditor editor;
+            editor.resize(400, 300);
+            editor.show();
+            editor.setEditing(true);
+            editor.setFocus();
+            paste(editor, markdown);
+            QVERIFY(editor.document()->findBlockByNumber(0).textList());
+            QCOMPARE(listIndentAt(editor, 0), 1);
+            QCOMPARE(listIndentAt(editor, 1), 1);
+            QCOMPARE(editor.document()->findBlockByNumber(1).textList(),
+                     editor.document()->findBlockByNumber(0).textList());
+
+            moveCursorToBlock(editor, 1);
+            QTest::keyClick(&editor, Qt::Key_Tab);
+            QCOMPARE(listIndentAt(editor, 0), 1);
+            QCOMPARE(listIndentAt(editor, 1), 2);
+            QCOMPARE(listIndentAt(editor, 2), 1);
+            QVERIFY(editor.document()->findBlockByNumber(1).textList()
+                    != editor.document()->findBlockByNumber(0).textList());
+            QCOMPARE(editor.document()->findBlockByNumber(2).textList(),
+                     editor.document()->findBlockByNumber(0).textList());
+            QCOMPARE(editor.toPlainText(), QStringLiteral("one\ntwo\nthree"));
+
+            // Undo restores the flat list in one step.
+            editor.undo();
+            QCOMPARE(listIndentAt(editor, 1), 1);
+            QCOMPARE(editor.document()->findBlockByNumber(1).textList(),
+                     editor.document()->findBlockByNumber(0).textList());
+
+            moveCursorToBlock(editor, 1);
+            QTest::keyClick(&editor, Qt::Key_Tab);
+            QCOMPARE(listIndentAt(editor, 1), 2);
+            QTest::keyClick(&editor, Qt::Key_Backtab);
+            QCOMPARE(listIndentAt(editor, 1), 1);
+            QCOMPARE(editor.document()->findBlockByNumber(1).textList(),
+                     editor.document()->findBlockByNumber(0).textList());
+        }
+    }
+
+    void listIndentMovesNestedSubtree()
+    {
+        NoteEditor editor;
+        editor.resize(400, 300);
+        editor.show();
+        editor.setEditing(true);
+        editor.setFocus();
+        paste(editor, QStringLiteral("- a\n- b\n- c\n- d"));
+        moveCursorToBlock(editor, 2);
+        QTest::keyClick(&editor, Qt::Key_Tab);
+        QCOMPARE(listIndentAt(editor, 2), 2);
+
+        moveCursorToBlock(editor, 1);
+        QTest::keyClick(&editor, Qt::Key_Tab);
+        QCOMPARE(listIndentAt(editor, 0), 1);
+        QCOMPARE(listIndentAt(editor, 1), 2);
+        QCOMPARE(listIndentAt(editor, 2), 3);
+        QCOMPARE(listIndentAt(editor, 3), 1);
+
+        // Whole-subtree indentation is one undo step.
+        editor.undo();
+        QCOMPARE(listIndentAt(editor, 0), 1);
+        QCOMPARE(listIndentAt(editor, 1), 1);
+        QCOMPARE(listIndentAt(editor, 2), 2);
+        QCOMPARE(listIndentAt(editor, 3), 1);
+
+        moveCursorToBlock(editor, 1);
+        QTest::keyClick(&editor, Qt::Key_Tab);
+        QCOMPARE(listIndentAt(editor, 1), 2);
+        QCOMPARE(listIndentAt(editor, 2), 3);
+        QTest::keyClick(&editor, Qt::Key_Backtab);
+        QCOMPARE(listIndentAt(editor, 0), 1);
+        QCOMPARE(listIndentAt(editor, 1), 1);
+        QCOMPARE(listIndentAt(editor, 2), 2);
+        QCOMPARE(listIndentAt(editor, 3), 1);
+    }
+
+    void listIndentStopsAtMaximumLevel()
+    {
+        NoteEditor editor;
+        editor.setPlainText(QStringLiteral("a\nb\nc"));
+        QTextListFormat format;
+        format.setStyle(QTextListFormat::ListDisc);
+        format.setIndent(8);
+        QTextCursor first(editor.document()->firstBlock());
+        QTextList *outer = first.createList(format);
+        QTextBlock second = editor.document()->findBlockByNumber(1);
+        outer->add(second);
+        QTextCursor third(editor.document()->findBlockByNumber(2));
+        QTextListFormat deep = format;
+        deep.setIndent(9);
+        third.createList(deep);
+        // The second block has a level-9 child, so indenting it exceeds the cap.
+        moveCursorToBlock(editor, 1);
+        QTest::keyClick(&editor, Qt::Key_Tab);
+        QCOMPARE(listIndentAt(editor, 1), 8);
+        QCOMPARE(listIndentAt(editor, 2), 9);
+
+        NoteEditor maxEditor;
+        maxEditor.setPlainText(QStringLiteral("x\ny"));
+        QTextCursor mx(maxEditor.document()->firstBlock());
+        QTextListFormat maxFormat;
+        maxFormat.setStyle(QTextListFormat::ListDisc);
+        maxFormat.setIndent(9);
+        QTextList *maxList = mx.createList(maxFormat);
+        QTextBlock my = maxEditor.document()->findBlockByNumber(1);
+        maxList->add(my);
+        moveCursorToBlock(maxEditor, 1);
+        QTest::keyClick(&maxEditor, Qt::Key_Tab);
+        QCOMPARE(listIndentAt(maxEditor, 1), 9);
+    }
+
+    void listIndentRespectsTableCellBoundaries()
+    {
+        NoteEditor editor;
+        editor.resize(500, 400);
+        editor.show();
+        editor.setEditing(true);
+        editor.setFocus();
+        editor.insertTable(2, 2);
+        QTextTable *table = findTable(editor);
+        QVERIFY(table);
+
+        QTextCursor cell = table->cellAt(1, 0).firstCursorPosition();
+        cell.insertText(QStringLiteral("a"));
+        cell.insertBlock();
+        cell.insertText(QStringLiteral("b"));
+        QTextListFormat listFormat;
+        listFormat.setStyle(QTextListFormat::ListDisc);
+        listFormat.setIndent(1);
+        QTextCursor first(table->cellAt(1, 0).firstCursorPosition());
+        QTextList *cellList = first.createList(listFormat);
+        QTextBlock second = table->cellAt(1, 0).firstCursorPosition().block().next();
+        cellList->add(second);
+
+        QTextCursor other(table->cellAt(1, 1).firstCursorPosition());
+        other.insertText(QStringLiteral("x"));
+        QTextList *otherList = other.createList(listFormat);
+        QTextBlock otherBlock = table->cellAt(1, 1).firstCursorPosition().block();
+        editor.setTextCursor(QTextCursor(otherBlock));
+        QTest::keyClick(&editor, Qt::Key_Tab);
+        QCOMPARE(otherBlock.textList()->format().indent(), 1);
+
+        QTextListFormat deep = otherList->format();
+        deep.setIndent(2);
+        otherList->setFormat(deep);
+        QTextBlock shifted = table->cellAt(1, 0).firstCursorPosition().block().next();
+        editor.setTextCursor(QTextCursor(shifted));
+        QTest::keyClick(&editor, Qt::Key_Tab);
+        QCOMPARE(table->cellAt(1, 0).firstCursorPosition().block().next()
+                     .textList()->format().indent(), 2);
+        QCOMPARE(table->cellAt(1, 1).firstCursorPosition().block()
+                     .textList()->format().indent(), 2);
+    }
+
+    void listTabRequiresPreviousItemAndHandlesTopLevel()
+    {
+        NoteEditor editor;
+        editor.resize(400, 300);
+        editor.show();
+        editor.setEditing(true);
+        editor.setFocus();
+        paste(editor, QStringLiteral("- a\n- b"));
+        moveCursorToBlock(editor, 0);
+        QTest::keyClick(&editor, Qt::Key_Tab);
+        QCOMPARE(listIndentAt(editor, 0), 1);
+        QCOMPARE(editor.toPlainText(), QStringLiteral("a\nb"));
+
+        moveCursorToBlock(editor, 1);
+        QTest::keyClick(&editor, Qt::Key_Tab);
+        QCOMPARE(listIndentAt(editor, 1), 2);
+        QTest::keyClick(&editor, Qt::Key_Tab);
+        QCOMPARE(listIndentAt(editor, 1), 2);
+
+        moveCursorToBlock(editor, 0);
+        QTest::keyClick(&editor, Qt::Key_Backtab);
+        QCOMPARE(listIndentAt(editor, 0), 1);
+    }
+
+    void listIndentSurvivesHtmlRoundTrip()
+    {
+        NoteEditor editor;
+        editor.resize(400, 300);
+        editor.show();
+        editor.setEditing(true);
+        editor.setFocus();
+        paste(editor, QStringLiteral("- a\n- b"));
+        moveCursorToBlock(editor, 1);
+        QTest::keyClick(&editor, Qt::Key_Tab);
+        QCOMPARE(listIndentAt(editor, 1), 2);
+
+        NoteEditor restored;
+        restored.loadHtml(editor.noteHtml());
+        QCOMPARE(listIndentAt(restored, 0), 1);
+        QCOMPARE(listIndentAt(restored, 1), 2);
     }
 
     void todoCollapseHidesDescendantsAndSurvivesReload()

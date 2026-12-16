@@ -668,6 +668,11 @@ private:
     bool isTodoBlock(const QTextBlock &block) const;
 
     /**
+     * @brief Shifts a list item and its nested children by indentation levels.
+     */
+    void shiftListLevel(const QTextBlock &block, int delta);
+
+    /**
      * @brief Shifts a block and its descendants by a number of levels.
      */
     void shiftTodoLevel(const QTextBlock &block, int delta);
