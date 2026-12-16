@@ -77,13 +77,20 @@ constexpr qreal TodoBoxRadius = 4;
 // Ordered and unordered list nesting: top-level lists use indent 1, matching
 // Yuque's ne-level 0..8 hierarchy range.
 constexpr int MaxListIndent = 9;
-// Image selection frame and resize handles. Left handles are available when
-// the image owns its paragraph and can shift that paragraph's left margin.
+// Image selection frame and resize handle. Images resize only from the
+// bottom-right handle so their top-left corner stays fixed.
 constexpr int ImageHandleSize = 10;
-constexpr int ImageHandleCount = 4;
 constexpr int MinImageWidth = 36;
 constexpr int MinImageHeight = 24;
 constexpr int ImageEdgePadding = 20;
+
+QRect bottomRightHandleRect(const QRect &frame)
+{
+    const QPoint corner = frame.bottomRight();
+    return QRect(corner.x() - ImageHandleSize / 2,
+                 corner.y() - ImageHandleSize / 2,
+                 ImageHandleSize, ImageHandleSize);
+}
 // Block property carrying the collapsed state. Qt never exports unknown
 // properties to HTML, so the state is persisted separately in the note.
 constexpr int TodoCollapsedProperty = QTextFormat::UserProperty + 1;
@@ -3201,17 +3208,7 @@ void NoteEditor::paintEvent(QPaintEvent *event)
     painter.drawRect(frame.adjusted(0, 0, -1, -1));
     painter.setPen(Qt::NoPen);
     painter.setBrush(m_palette.link);
-    const QPoint corners[ImageHandleCount] = {
-        frame.topLeft(), frame.topRight(), frame.bottomLeft(), frame.bottomRight()
-    };
-    const bool blockLevel = imageIsBlockLevel(m_selectedImage);
-    for (int i = 0; i < ImageHandleCount; ++i) {
-        if (!blockLevel && (i == 0 || i == 2))
-            continue;
-        const QPoint &corner = corners[i];
-        painter.drawRect(QRect(corner.x() - ImageHandleSize / 2, corner.y() - ImageHandleSize / 2,
-                                ImageHandleSize, ImageHandleSize));
-    }
+    painter.drawRect(bottomRightHandleRect(frame));
 }
 
 void NoteEditor::focusOutEvent(QFocusEvent *event)
@@ -3362,8 +3359,8 @@ void NoteEditor::insertImagePath(const QString &path)
     if (cursor.hasSelection())
         cursor.removeSelectedText();
     if (!cursor.block().text().isEmpty()) {
-        // Images live in their own paragraph so the left handles can move the
-        // paragraph margin without dragging surrounding text along.
+        // Images live in their own paragraph so surrounding text stays
+        // separate from the image and its resize bounds.
         cursor.movePosition(QTextCursor::EndOfBlock);
         cursor.insertBlock();
     }
@@ -4244,21 +4241,19 @@ void NoteEditor::mousePressEvent(QMouseEvent *event)
             return;
         }
         if (!isReadOnly()) {
+            // Check the already selected image's handle first: part of the
+            // handle extends past the image, where cursorForPosition() would
+            // not report an image character.
+            if (!m_selectedImage.isNull() && beginImageResize(event->pos())) {
+                viewport()->update();
+                event->accept();
+                return;
+            }
             const QTextCursor hit = imageCursorAt(event->pos());
             if (!hit.isNull()) {
                 m_selectedImage = hit;
                 m_imageCursor = hit; // the context menu acts on the same image
-                m_resizeHandle = imageHandleAt(event->pos());
-                if (m_resizeHandle >= 0) {
-                    const QRect rect = imageRectAt(hit);
-                    m_resizeStartWidth = rect.width();
-                    m_resizeStartMargin = hit.block().blockFormat().leftMargin();
-                    m_resizeAspect = rect.height() > 0 ? qreal(rect.width()) / rect.height() : 1.0;
-                    m_resizeOrigin = event->pos();
-                    m_resizeCursor = hit;
-                    m_resizeCursor.beginEditBlock(); // one undo step per drag
-                    m_imageResizing = true;
-                }
+                beginImageResize(event->pos());
                 viewport()->update();
                 event->accept();
                 return; // never start a text selection on an image
@@ -4307,50 +4302,42 @@ void NoteEditor::mouseMoveEvent(QMouseEvent *event)
 {
     if (m_imageResizing && !m_selectedImage.isNull()) {
         const int delta = event->pos().x() - m_resizeOrigin.x();
-        const qreal maxHeight = std::max(0, viewport()->height() - ImageEdgePadding);
-        const int maxWidthByHeight = qRound(maxHeight * m_resizeAspect);
         const qreal minWidth = std::max<qreal>(MinImageWidth, MinImageHeight * m_resizeAspect);
-        const bool leftHandle = m_resizeHandle == 0 || m_resizeHandle == 2;
+        const qreal maxHeight = std::max<qreal>(
+            0, viewport()->height() - ImageEdgePadding - m_resizeStartTop);
+        const int maxWidthByHeight = qRound(maxHeight * m_resizeAspect);
+        const int maxWidthByViewport = std::max(
+            0, qRound(viewport()->width() - ImageEdgePadding - m_resizeStartLeft));
+        const qreal maxWidth = std::max(
+            minWidth, std::min<qreal>(maxWidthByViewport, maxWidthByHeight));
+        const qreal width = std::clamp<qreal>(m_resizeStartWidth + delta, minWidth, maxWidth);
 
-        qreal width = m_resizeStartWidth;
-        qreal margin = m_resizeStartMargin;
-        if (leftHandle) {
-            // Keep the right edge fixed: moving the left edge right increases
-            // the paragraph margin and shrinks the image by the same amount.
-            const qreal maxMargin = std::max<qreal>(
-                0, m_resizeStartMargin + m_resizeStartWidth - minWidth);
-            margin = std::clamp(m_resizeStartMargin + delta, 0.0, maxMargin);
-            width = m_resizeStartWidth + m_resizeStartMargin - margin;
-        } else {
-            width = m_resizeStartWidth + delta;
-        }
-
-        const int maxWidthByViewport = qRound(viewport()->width() - ImageEdgePadding - margin);
-        const qreal maxWidth = std::max(minWidth, std::min<qreal>(maxWidthByViewport, maxWidthByHeight));
-        width = std::clamp(width, minWidth, maxWidth);
-        if (leftHandle) {
-            margin = std::max<qreal>(0, m_resizeStartMargin + m_resizeStartWidth - width);
-            setImageBlockMargin(m_resizeCursor, margin);
-        }
-
+        // Close the edit block after every move so Qt recomputes the image
+        // line height immediately; an open block keeps the old baseline and
+        // makes the image drift opposite to its selection frame. Joining the
+        // previous block keeps the whole drag as one undo step.
+        QTextCursor group = m_selectedImage;
+        if (m_resizeEditStarted)
+            group.joinPreviousEditBlock();
+        else
+            group.beginEditBlock();
         // The aspect ratio is locked so a drag can never distort the picture.
         applyImageSize(width, std::max<qreal>(MinImageHeight, width / std::max<qreal>(m_resizeAspect, 0.01)));
+        group.endEditBlock();
+        m_resizeEditStarted = true;
         viewport()->update();
         event->accept();
         return;
     }
     if (!isReadOnly() && !m_selectedImage.isNull()) {
-        const int handle = imageHandleAt(event->pos());
-        if (handle >= 0) {
-            viewport()->setCursor((handle == 0 || handle == 3) ? Qt::SizeFDiagCursor
-                                                               : Qt::SizeBDiagCursor);
+        if (imageResizeHandleAt(event->pos())) {
+            viewport()->setCursor(Qt::SizeFDiagCursor);
             event->accept();
             return;
         }
         // Restore the editor's own cursor, but never override it while the
-        // pointer is outside the handles.
-        const Qt::CursorShape shape = viewport()->cursor().shape();
-        if (shape == Qt::SizeFDiagCursor || shape == Qt::SizeBDiagCursor)
+        // pointer is outside the handle.
+        if (viewport()->cursor().shape() == Qt::SizeFDiagCursor)
             viewport()->unsetCursor();
     }
     QTextEdit::mouseMoveEvent(event);
@@ -4359,9 +4346,8 @@ void NoteEditor::mouseMoveEvent(QMouseEvent *event)
 void NoteEditor::mouseReleaseEvent(QMouseEvent *event)
 {
     if (m_imageResizing) {
-        m_resizeCursor.endEditBlock();
         m_imageResizing = false;
-        m_resizeHandle = -1;
+        m_resizeEditStarted = false;
         viewport()->update();
         event->accept();
         return;
@@ -4419,22 +4405,6 @@ bool NoteEditor::imageIsBlockLevel(const QTextCursor &imageCursor) const
     return text.trimmed().isEmpty();
 }
 
-void NoteEditor::setImageBlockMargin(const QTextCursor &imageCursor, qreal margin)
-{
-    if (imageCursor.isNull())
-        return;
-    QTextCursor after = imageCursor;
-    if (!after.movePosition(QTextCursor::Right))
-        return;
-    QTextCursor blockCursor(after.block());
-    QTextBlockFormat format = blockCursor.blockFormat();
-    if (qFuzzyCompare(format.leftMargin() + 1.0, margin + 1.0))
-        return;
-    format.setLeftMargin(std::max<qreal>(0, margin));
-    applyLineHeight(format);
-    blockCursor.setBlockFormat(format);
-}
-
 QRect NoteEditor::imageRectAt(const QTextCursor &imageCursor) const
 {
     if (imageCursor.isNull())
@@ -4474,29 +4444,29 @@ QRect NoteEditor::imageRectAt(const QTextCursor &imageCursor) const
     return QRect(line.left() - qRound(width), line.top(), qRound(width), qRound(height));
 }
 
-int NoteEditor::imageHandleAt(const QPoint &position) const
+bool NoteEditor::imageResizeHandleAt(const QPoint &position) const
 {
     if (m_selectedImage.isNull())
-        return -1;
+        return false;
     const QRect rect = imageRectAt(m_selectedImage);
-    if (!rect.isValid())
-        return -1;
-    // A block-level image (its own paragraph) can move its left margin, so all
-    // four corners are resize handles. An inline image keeps the right pair.
-    const QPoint corners[ImageHandleCount] = {
-        rect.topLeft(), rect.topRight(), rect.bottomLeft(), rect.bottomRight()
-    };
-    const bool blockLevel = imageIsBlockLevel(m_selectedImage);
-    for (int i = 0; i < ImageHandleCount; ++i) {
-        if (!blockLevel && (i == 0 || i == 2))
-            continue;
-        const QRect handle(corners[i].x() - ImageHandleSize / 2,
-                           corners[i].y() - ImageHandleSize / 2,
-                           ImageHandleSize, ImageHandleSize);
-        if (handle.contains(position))
-            return i;
-    }
-    return -1;
+    return rect.isValid() && bottomRightHandleRect(rect).contains(position);
+}
+
+bool NoteEditor::beginImageResize(const QPoint &position)
+{
+    if (m_selectedImage.isNull())
+        return false;
+    const QRect rect = imageRectAt(m_selectedImage);
+    if (!rect.isValid() || !bottomRightHandleRect(rect).contains(position))
+        return false;
+    m_resizeStartWidth = rect.width();
+    m_resizeStartLeft = rect.left();
+    m_resizeStartTop = rect.top();
+    m_resizeAspect = rect.height() > 0 ? qreal(rect.width()) / rect.height() : 1.0;
+    m_resizeOrigin = position;
+    m_resizeEditStarted = false;
+    m_imageResizing = true;
+    return true;
 }
 
 void NoteEditor::applyImageSize(qreal width, qreal height)
@@ -4516,11 +4486,8 @@ void NoteEditor::applyImageSize(qreal width, qreal height)
 
 void NoteEditor::clearImageSelection()
 {
-    if (m_imageResizing) {
-        m_resizeCursor.endEditBlock();
-        m_imageResizing = false;
-    }
-    m_resizeHandle = -1;
+    m_imageResizing = false;
+    m_resizeEditStarted = false;
     if (m_selectedImage.isNull())
         return;
     m_selectedImage = QTextCursor();

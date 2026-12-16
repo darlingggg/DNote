@@ -1577,7 +1577,7 @@ private slots:
         QCOMPARE(qRound(after.height()), 24);
     }
 
-    void imageLeftHandleKeepsRightEdge()
+    void onlyBottomRightImageHandleResizes()
     {
         QTemporaryDir directory;
         QVERIFY(directory.isValid());
@@ -1595,30 +1595,132 @@ private slots:
         const QTextCursor imageCursor = findImageCursor(editor);
         QVERIFY(!imageCursor.isNull());
         const QTextImageFormat before = imageFormatOf(imageCursor);
-        QTextCursor imageAfter = imageCursor;
-        QVERIFY(imageAfter.movePosition(QTextCursor::Right));
-        const QRect line = editor.cursorRect(imageAfter);
-        const int leftBefore = line.left() - qRound(before.width());
-        const int rightBefore = line.left();
-        QCOMPARE(imageAfter.block().blockFormat().leftMargin(), 0.0);
+        const QRect line = editor.cursorRect(imageCursor);
+        const QRect frame(line.left(), line.top(),
+                          qRound(before.width()), qRound(before.height()));
+        QCOMPARE(frame.width(), 200);
+        QCOMPARE(frame.height(), 100);
 
-        const QPoint topLeft(leftBefore, line.top());
-        sendMouse(editor, QEvent::MouseButtonPress, topLeft, Qt::LeftButton, Qt::LeftButton);
-        sendMouse(editor, QEvent::MouseMove, topLeft + QPoint(40, 0), Qt::NoButton, Qt::LeftButton);
-        sendMouse(editor, QEvent::MouseButtonRelease, topLeft + QPoint(40, 0), Qt::LeftButton, Qt::NoButton);
+        const auto selectImage = [&editor, frame] {
+            sendMouse(editor, QEvent::MouseButtonPress, frame.center(),
+                      Qt::LeftButton, Qt::LeftButton);
+            sendMouse(editor, QEvent::MouseButtonRelease, frame.center(),
+                      Qt::LeftButton, Qt::NoButton);
+            QApplication::processEvents();
+        };
 
-        const QTextCursor resizedCursor = findImageCursor(editor);
-        const QTextImageFormat after = imageFormatOf(resizedCursor);
-        QCOMPARE(qRound(after.width()), 160);
-        QCOMPARE(qRound(after.height()), 80);
-        QTextCursor resizedAfter = resizedCursor;
-        QVERIFY(resizedAfter.movePosition(QTextCursor::Right));
-        QCOMPARE(qRound(resizedAfter.block().blockFormat().leftMargin()), 40);
-        const QRect resizedLine = editor.cursorRect(resizedAfter);
-        const int rightAfter = resizedLine.left();
-        QVERIFY2(std::abs(rightAfter - rightBefore) <= 2,
-                 qPrintable(QStringLiteral("right edge moved from %1 to %2")
-                                .arg(rightBefore).arg(rightAfter)));
+        const QPoint unsupportedCorners[] = {
+            frame.topLeft(), frame.topRight(), frame.bottomLeft()
+        };
+        for (const QPoint &corner : unsupportedCorners) {
+            selectImage();
+            sendMouse(editor, QEvent::MouseButtonPress, corner,
+                      Qt::LeftButton, Qt::LeftButton);
+            sendMouse(editor, QEvent::MouseMove, corner + QPoint(40, 20),
+                      Qt::NoButton, Qt::LeftButton);
+            sendMouse(editor, QEvent::MouseButtonRelease, corner + QPoint(40, 20),
+                      Qt::LeftButton, Qt::NoButton);
+            QApplication::processEvents();
+
+            const QTextCursor current = findImageCursor(editor);
+            QVERIFY(!current.isNull());
+            const QTextImageFormat after = imageFormatOf(current);
+            QCOMPARE(qRound(after.width()), 200);
+            QCOMPARE(qRound(after.height()), 100);
+            QCOMPARE(current.block().blockFormat().leftMargin(), 0.0);
+        }
+    }
+
+    // While the mouse is still held down the image must grow from its fixed
+    // top-left corner; an open edit block used to leave Qt's line layout stale
+    // so the image drifted vertically opposite to its selection frame.
+    void imageResizeKeepsTopLeftFixedDuringDragAndUndo()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const QString path = directory.path() + QStringLiteral("/image.png");
+        QImage source(120, 120, QImage::Format_ARGB32);
+        source.fill(Qt::red);
+        QVERIFY(source.save(path));
+
+        NoteEditor editor;
+        editor.resize(500, 300);
+        editor.show();
+        editor.insertImagePath(path);
+        QApplication::processEvents();
+
+        const auto redBox = [&editor]() {
+            const QImage shot = editor.viewport()->grab().toImage()
+                                    .convertToFormat(QImage::Format_ARGB32);
+            int minX = shot.width();
+            int minY = shot.height();
+            int maxX = -1;
+            int maxY = -1;
+            for (int y = 0; y < shot.height(); ++y) {
+                for (int x = 0; x < shot.width(); ++x) {
+                    const QColor color = shot.pixelColor(x, y);
+                    if (color.red() > 200 && color.green() < 80 && color.blue() < 80) {
+                        minX = std::min(minX, x);
+                        minY = std::min(minY, y);
+                        maxX = std::max(maxX, x);
+                        maxY = std::max(maxY, y);
+                    }
+                }
+            }
+            return QRect(QPoint(minX, minY), QPoint(maxX, maxY));
+        };
+
+        const QRect initialImage = redBox();
+        QVERIFY(initialImage.isValid());
+        sendMouse(editor, QEvent::MouseButtonPress, initialImage.center(),
+                  Qt::LeftButton, Qt::LeftButton);
+        sendMouse(editor, QEvent::MouseButtonRelease, initialImage.center(),
+                  Qt::LeftButton, Qt::NoButton);
+        QApplication::processEvents();
+
+        const QRect selectedImage = redBox();
+        QVERIFY(selectedImage.isValid());
+        const QPoint fixedTopLeft = selectedImage.topLeft();
+
+        const QTextCursor imageCursor = findImageCursor(editor);
+        QVERIFY(!imageCursor.isNull());
+        const QTextImageFormat format = imageFormatOf(imageCursor);
+        const QRect line = editor.cursorRect(imageCursor);
+        QCOMPARE(qRound(format.width()), 120);
+        QCOMPARE(qRound(format.height()), 120);
+        // Click the outer part of the bottom-right handle, outside the image
+        // pixels, to ensure the whole handle area starts a resize.
+        const QPoint handle = QPoint(line.left() + 119, line.top() + 119)
+            + QPoint(4, 4);
+
+        sendMouse(editor, QEvent::MouseButtonPress, handle,
+                  Qt::LeftButton, Qt::LeftButton);
+        QApplication::processEvents();
+        for (int step = 1; step <= 3; ++step) {
+            sendMouse(editor, QEvent::MouseMove, handle + QPoint(step * 10, step * 10),
+                      Qt::NoButton, Qt::LeftButton);
+            QApplication::processEvents();
+            const QTextImageFormat current = imageFormatOf(findImageCursor(editor));
+            QCOMPARE(qRound(current.width()), 120 + step * 10);
+            QCOMPARE(qRound(current.height()), 120 + step * 10);
+            const QRect box = redBox();
+            QVERIFY(box.isValid());
+            QCOMPARE(box.topLeft(), fixedTopLeft);
+        }
+        sendMouse(editor, QEvent::MouseButtonRelease, handle + QPoint(30, 30),
+                  Qt::LeftButton, Qt::NoButton);
+        QApplication::processEvents();
+
+        const QTextImageFormat resized = imageFormatOf(findImageCursor(editor));
+        QCOMPARE(qRound(resized.width()), 150);
+        QCOMPARE(qRound(resized.height()), 150);
+        QCOMPARE(redBox().topLeft(), fixedTopLeft);
+
+        editor.undo();
+        QApplication::processEvents();
+        const QTextImageFormat undone = imageFormatOf(findImageCursor(editor));
+        QCOMPARE(qRound(undone.width()), 120);
+        QCOMPARE(qRound(undone.height()), 120);
     }
 
     void insertedImageOwnsItsParagraph()
@@ -1671,23 +1773,25 @@ private slots:
 
         const QTextCursor imageCursor = findImageCursor(editor);
         QVERIFY(!imageCursor.isNull());
-        QTextCursor imageAfter = imageCursor;
-        QVERIFY(imageAfter.movePosition(QTextCursor::Right));
-        const QRect line = editor.cursorRect(imageAfter);
-        const QPoint topLeft(line.left() - 200, line.top());
-        sendMouse(editor, QEvent::MouseButtonPress, topLeft, Qt::LeftButton, Qt::LeftButton);
-        sendMouse(editor, QEvent::MouseMove, topLeft + QPoint(40, 0), Qt::NoButton, Qt::LeftButton);
-        sendMouse(editor, QEvent::MouseButtonRelease, topLeft + QPoint(40, 0), Qt::LeftButton, Qt::NoButton);
+        const QTextImageFormat before = imageFormatOf(imageCursor);
+        const QRect line = editor.cursorRect(imageCursor);
+        const QPoint bottomRight(line.left() + qRound(before.width()) - 1,
+                                 line.top() + qRound(before.height()) - 1);
+        sendMouse(editor, QEvent::MouseButtonPress, bottomRight, Qt::LeftButton, Qt::LeftButton);
+        sendMouse(editor, QEvent::MouseMove, bottomRight + QPoint(40, 0), Qt::NoButton, Qt::LeftButton);
+        sendMouse(editor, QEvent::MouseButtonRelease, bottomRight + QPoint(40, 0), Qt::LeftButton, Qt::NoButton);
+        QApplication::processEvents();
 
         NoteEditor restored;
         restored.loadHtml(editor.noteHtml());
         const QTextCursor restoredCursor = findImageCursor(restored);
         QVERIFY(!restoredCursor.isNull());
         const QTextImageFormat format = imageFormatOf(restoredCursor);
-        QCOMPARE(qRound(format.width()), 160);
+        QCOMPARE(qRound(format.width()), 240);
+        QCOMPARE(qRound(format.height()), 120);
         QTextCursor restoredAfter = restoredCursor;
         QVERIFY(restoredAfter.movePosition(QTextCursor::Right));
-        QCOMPARE(qRound(restoredAfter.block().blockFormat().leftMargin()), 40);
+        QCOMPARE(restoredAfter.block().blockFormat().leftMargin(), 0.0);
     }
 
     void inlineImageWithWrappedTextKeepsResizeHandles()

@@ -613,19 +613,20 @@ private:
     QRect imageRectAt(const QTextCursor &imageCursor) const;
 
     /**
-     * @brief Returns the corner handle at a position, or -1 for none.
+     * @brief Returns whether the bottom-right resize handle is at a position.
      */
-    int imageHandleAt(const QPoint &position) const;
+    bool imageResizeHandleAt(const QPoint &position) const;
 
     /**
-     * @brief Returns whether the image owns its paragraph and can use left handles.
+     * @brief Starts a bottom-right resize drag at a position.
+     * @return true when the position hits the resize handle.
+     */
+    bool beginImageResize(const QPoint &position);
+
+    /**
+     * @brief Returns whether the image owns its paragraph.
      */
     bool imageIsBlockLevel(const QTextCursor &imageCursor) const;
-
-    /**
-     * @brief Applies a left margin to the paragraph that owns an image.
-     */
-    void setImageBlockMargin(const QTextCursor &imageCursor, qreal margin);
 
     /**
      * @brief Applies a new size to the selected image.
@@ -782,13 +783,13 @@ private:
     QList<QTextTable *> m_pendingTables;
     QTextCursor m_imageCursor;
     QTextCursor m_selectedImage;
-    QTextCursor m_resizeCursor;
     bool m_imageResizing = false;
+    bool m_resizeEditStarted = false;
     bool m_applyingTodoVisibility = false;
-    int m_resizeHandle = -1;
     QPoint m_resizeOrigin;
     qreal m_resizeStartWidth = 0;
-    qreal m_resizeStartMargin = 0;
+    qreal m_resizeStartLeft = 0;
+    qreal m_resizeStartTop = 0;
     qreal m_resizeAspect = 1;
     SlashMenu *m_slashMenu = nullptr;
     int m_slashStart = -1;
