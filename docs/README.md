@@ -13,7 +13,7 @@ DNote 是 macOS 便签工具 [DSticky](https://juejin.cn/post/768555982403431633
 - 排版与语雀笔记对齐：正文 11pt（15px）/行高 26.1px，H1–H3 为 28/24/20px（行高 38/34/30px），段后 7.83px、列表项 3.915px；引用 2px 竖条、16px 圆角待办框、圆角代码块卡片与行号、表格网格线和 1px 全宽分隔线；旧便签加载时自动迁移，保存/加载往返保持。
 - 全部工具栏、顶栏和菜单图标使用 Lucide 0.545.0 线性 SVG（ISC 许可），按当前文字颜色渲染并适配高分屏。
 - 斜杠命令：行首或空格后输入 `/` 唤起命令面板，`/1` `/2` `/3` 回车出标题，可过滤、方向键选择、Esc 取消。
-- 常用 Markdown 输入与快捷键；工具栏随窗口宽度自动收起。
+- 常用 Markdown 输入与快捷键（Ctrl+F 查找当前便签并黄色高亮，Ctrl+E 切换行内代码）；工具栏随窗口宽度自动收起。
 - 编辑/查看双模式：默认查看，点击正文进入编辑，Esc 或失焦退出；失焦后保留顶栏，只隐藏底部编辑工具栏、滚动条和提醒标签。
 - 顶部“更多”菜单可调每张便签的背景透明度和正文字号；右键图片可调整宽度、替换或删除。
 - 待办支持 Tab/Shift+Tab 缩进；拖拽靠近屏幕边缘自动吸附。
@@ -49,7 +49,7 @@ QT_QPA_PLATFORM=offscreen ./build/DNote --smoke-test
 cmake -S . -B build-deb -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build-deb -j"$(nproc)"
 cd build-deb && cpack -G DEB
-sudo apt install ./dnote_0.6.18_amd64.deb
+sudo apt install ./dnote_0.6.29_amd64.deb
 ```
 
 安装后可从应用菜单启动 DNote，或直接执行 `DNote`。
