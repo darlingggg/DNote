@@ -2519,8 +2519,57 @@ void NoteEditor::toggleTodoAtBlock(const QTextBlock &block)
 
 void NoteEditor::toggleInlineCode()
 {
-    const QTextCharFormat current = currentCharFormat();
-    const bool code = isCodeCharFormat(current);
+    QTextCursor cursor = textCursor();
+    bool code = isCodeCharFormat(currentCharFormat());
+    if (cursor.hasSelection()) {
+        // Toggle off only when the whole selection is inline code; a mixed
+        // selection first becomes code, then the next press removes it all.
+        code = true;
+        QTextCursor probe(document());
+        for (int position = cursor.selectionStart(); position < cursor.selectionEnd();
+             ++position) {
+            probe.setPosition(position + 1);
+            if (!isCodeCharFormat(probe.charFormat())) {
+                code = false;
+                break;
+            }
+        }
+    } else {
+        // With a collapsed caret, toggling inside or at the edge of an inline
+        // code span restores that whole span to ordinary text instead of only
+        // changing the typing format.
+        const QTextBlock block = cursor.block();
+        const int blockStart = block.position();
+        const int blockEnd = blockStart + block.text().size();
+        const int position = cursor.position();
+        auto charIsCode = [this, blockStart, blockEnd](int charPosition) {
+            if (charPosition < blockStart || charPosition >= blockEnd)
+                return false;
+            QTextCursor probe(document());
+            probe.setPosition(charPosition + 1);
+            return isCodeCharFormat(probe.charFormat());
+        };
+        int runStart = position;
+        int runEnd = position;
+        while (runStart > blockStart && charIsCode(runStart - 1))
+            --runStart;
+        while (runEnd < blockEnd && charIsCode(runEnd))
+            ++runEnd;
+        if (runStart < runEnd) {
+            QTextCharFormat format;
+            format.setFontFamilies(bodyFontFamilies());
+            format.setFontPointSize(m_baseFontPointSize);
+            format.setFontFixedPitch(false);
+            format.setBackground(Qt::transparent);
+            QTextCursor range(document());
+            range.setPosition(runStart);
+            range.setPosition(runEnd, QTextCursor::KeepAnchor);
+            range.mergeCharFormat(format);
+            emit formatStateChanged();
+            return;
+        }
+    }
+
     QTextCharFormat format;
     if (code) {
         format.setFontFamilies(bodyFontFamilies());
@@ -2531,6 +2580,11 @@ void NoteEditor::toggleInlineCode()
         format.setFontFamilies(Theme::codeFontFamilies());
         format.setFontPointSize(m_baseFontPointSize);
         format.setFontFixedPitch(true);
+        // Inline code is plain text inside a code pill, not a hyperlink.
+        format.setAnchor(false);
+        format.setAnchorHref(QString());
+        format.setFontUnderline(false);
+        format.setForeground(m_palette.ink);
         // Alpha 1 is a persistence marker for HTML round trips; the visible
         // pill is painted by paintEvent.
         format.setBackground(QColor(0, 0, 0, 1));
@@ -3930,6 +3984,14 @@ void NoteEditor::keyPressEvent(QKeyEvent *event)
         event->accept();
         return;
     }
+    if (event->key() == Qt::Key_E && event->modifiers().testFlag(Qt::ControlModifier)
+        && findModifiers == Qt::NoModifier) {
+        if (!isReadOnly())
+            toggleInlineCode();
+        event->accept();
+        return;
+    }
+
     if (isReadOnly()) {
         // View mode must never change the document; the base class still
         // handles scrolling and copying. Escape bubbles to the note window.

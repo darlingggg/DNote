@@ -3181,6 +3181,29 @@ private slots:
         QVERIFY(!nextProbe.charFormat().isAnchor());
     }
 
+    void inlineCodeClearsLinkFormatting()
+    {
+        NoteEditor editor;
+        editor.resize(400, 300);
+        editor.show();
+        editor.setEditing(true);
+        editor.setFocus();
+        paste(editor, QStringLiteral("https://example.com"));
+        editor.selectAll();
+        QTest::keyClick(&editor, Qt::Key_E, Qt::ControlModifier);
+        QApplication::processEvents();
+
+        QTextCursor probe(editor.document());
+        probe.setPosition(1);
+        const QTextCharFormat format = probe.charFormat();
+        QVERIFY(format.fontFixedPitch());
+        QVERIFY(!format.isAnchor());
+        QVERIFY(!format.fontUnderline());
+        QCOMPARE(format.foreground().color(),
+                 Theme::notePalette(NoteColor::Yellow).ink);
+        QCOMPARE(editor.toPlainText(), QStringLiteral("https://example.com"));
+    }
+
     void bundledFontsRegisterAndProvideCjkFallback()
     {
         QVERIFY(Theme::ensureFontsLoaded());
@@ -4167,6 +4190,52 @@ private slots:
         QVERIFY(editor.extraSelections().isEmpty());
     }
 
+    void ctrlEInsideFindBarDoesNotReachEditor()
+    {
+        NoteEditor editor;
+        editor.resize(400, 300);
+        editor.setPlainText(QStringLiteral("hello world"));
+        editor.show();
+        editor.activateWindow();
+        QVERIFY(QTest::qWaitForWindowActive(&editor));
+        editor.setEditing(true);
+        editor.setFocus();
+        QTextCursor selection(editor.document());
+        selection.setPosition(0);
+        selection.setPosition(5, QTextCursor::KeepAnchor);
+        editor.setTextCursor(selection);
+
+        QTest::keyClick(&editor, Qt::Key_F, Qt::ControlModifier);
+        QApplication::processEvents();
+        QWidget *bar = editor.viewport()->findChild<QWidget *>(QStringLiteral("findBar"));
+        QVERIFY(bar && bar->isVisible());
+        auto *query = bar->findChild<QLineEdit *>(QStringLiteral("findEdit"));
+        QVERIFY(query);
+        QVERIFY(query->hasFocus());
+
+        const QString htmlBefore = editor.noteHtml();
+        const int undoBefore = editor.document()->availableUndoSteps();
+        const bool modifiedBefore = editor.document()->isModified();
+        QTest::keyClick(query, Qt::Key_E, Qt::ControlModifier);
+        QTest::keyClick(query, Qt::Key_E, Qt::ControlModifier | Qt::ShiftModifier);
+        QApplication::processEvents();
+        QCOMPARE(editor.noteHtml(), htmlBefore);
+        QCOMPARE(editor.document()->availableUndoSteps(), undoBefore);
+        QCOMPARE(editor.document()->isModified(), modifiedBefore);
+        QTextCursor probe(editor.document());
+        probe.setPosition(1);
+        QVERIFY(!probe.charFormat().fontFixedPitch());
+
+        QTest::keyClick(query, Qt::Key_Escape);
+        QApplication::processEvents();
+        QVERIFY(!bar->isVisible());
+        // The selection survives and Ctrl+E works normally again in the editor.
+        QTest::keyClick(&editor, Qt::Key_E, Qt::ControlModifier);
+        QApplication::processEvents();
+        probe.setPosition(1);
+        QVERIFY(probe.charFormat().fontFixedPitch());
+    }
+
     void ctrlFSearchWorksInViewMode()
     {
         NoteEditor editor;
@@ -4198,6 +4267,92 @@ private slots:
         QApplication::processEvents();
         QVERIFY(!bar->isVisible());
         QCOMPARE(editor.toPlainText(), QStringLiteral("Hello world hello"));
+    }
+
+    void ctrlETogglesInlineCode()
+    {
+        NoteEditor editor;
+        editor.resize(400, 300);
+        editor.setPlainText(QStringLiteral("hello world"));
+        editor.show();
+        QApplication::processEvents();
+        editor.setEditing(true);
+        QTextCursor selection(editor.document());
+        selection.setPosition(0);
+        selection.setPosition(5, QTextCursor::KeepAnchor);
+        editor.setTextCursor(selection);
+
+        QTest::keyClick(&editor, Qt::Key_E, Qt::ControlModifier);
+        QApplication::processEvents();
+        QVERIFY(editor.currentCharFormat().fontFixedPitch());
+        QVERIFY(editor.currentCharFormat().fontFamilies().toStringList().value(0)
+                    .contains(QStringLiteral("Mono"), Qt::CaseInsensitive));
+        QVERIFY(editor.currentCharFormat().background().color().alpha() > 0);
+        QTextCursor codeProbe(editor.document());
+        codeProbe.setPosition(1);
+        QVERIFY(codeProbe.charFormat().fontFixedPitch());
+
+        QTest::keyClick(&editor, Qt::Key_E, Qt::ControlModifier);
+        QApplication::processEvents();
+        QVERIFY(!editor.currentCharFormat().fontFixedPitch());
+        QCOMPARE(editor.currentCharFormat().background().color().alpha(), 0);
+        QCOMPARE(editor.textAlignment(), Qt::AlignLeft);
+        QCOMPARE(editor.toPlainText(), QStringLiteral("hello world"));
+
+        editor.setEditing(false);
+        const QString htmlBefore = editor.noteHtml();
+        QTest::keyClick(&editor, Qt::Key_E, Qt::ControlModifier);
+        QApplication::processEvents();
+        QCOMPARE(editor.noteHtml(), htmlBefore);
+        QVERIFY(editor.isReadOnly());
+    }
+
+    void ctrlECollapsedInInlineCodeRestoresPlainText()
+    {
+        NoteEditor editor;
+        editor.resize(400, 300);
+        editor.setPlainText(QStringLiteral("hello world"));
+        editor.show();
+        QApplication::processEvents();
+        editor.setEditing(true);
+
+        const auto toggleFirstWord = [&editor] {
+            QTextCursor selection(editor.document());
+            selection.setPosition(0);
+            selection.setPosition(5, QTextCursor::KeepAnchor);
+            editor.setTextCursor(selection);
+            QTest::keyClick(&editor, Qt::Key_E, Qt::ControlModifier);
+            QApplication::processEvents();
+        };
+        const auto verifyFirstWordIsCode = [&editor](bool expected) {
+            for (int i = 0; i < 5; ++i) {
+                QTextCursor probe(editor.document());
+                probe.setPosition(i + 1);
+                const QTextCharFormat format = probe.charFormat();
+                QCOMPARE(format.fontFixedPitch(), expected);
+                QCOMPARE(format.background().color().alpha() > 0, expected);
+            }
+        };
+
+        toggleFirstWord();
+        verifyFirstWordIsCode(true);
+        QTextCursor inside(editor.document());
+        inside.setPosition(3);
+        editor.setTextCursor(inside);
+        QTest::keyClick(&editor, Qt::Key_E, Qt::ControlModifier);
+        QApplication::processEvents();
+        verifyFirstWordIsCode(false);
+        QCOMPARE(editor.toPlainText(), QStringLiteral("hello world"));
+
+        toggleFirstWord();
+        verifyFirstWordIsCode(true);
+        QTextCursor end(editor.document());
+        end.setPosition(5);
+        editor.setTextCursor(end);
+        QTest::keyClick(&editor, Qt::Key_E, Qt::ControlModifier);
+        QApplication::processEvents();
+        verifyFirstWordIsCode(false);
+        QCOMPARE(editor.toPlainText(), QStringLiteral("hello world"));
     }
 
     void lucideIconsRenderEveryTypeWithRequestedColor()
