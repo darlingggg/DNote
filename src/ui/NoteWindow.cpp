@@ -517,6 +517,15 @@ void NoteWindow::closeEvent(QCloseEvent *event)
 
 void NoteWindow::keyPressEvent(QKeyEvent *event)
 {
+    const Qt::KeyboardModifiers findModifiers =
+        event->modifiers() & (Qt::AltModifier | Qt::MetaModifier);
+    if (event->key() == Qt::Key_F && event->modifiers().testFlag(Qt::ControlModifier)
+        && findModifiers == Qt::NoModifier) {
+        if (m_editor)
+            m_editor->showFindBar();
+        event->accept();
+        return;
+    }
     if (event->key() == Qt::Key_Escape) {
         emit collapseRequested(m_note.id);
         event->accept();

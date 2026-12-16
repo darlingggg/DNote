@@ -11,7 +11,9 @@
 #include <QDesktopServices>
 #include <QFileInfo>
 #include <QFocusEvent>
+#include <QHBoxLayout>
 #include <QHideEvent>
+#include <QLabel>
 #include <QMenu>
 #include <QFontDatabase>
 #include <QFontInfo>
@@ -853,6 +855,8 @@ NoteEditor::NoteEditor(QWidget *parent)
         // Undo can revert a stored fold state without going through the fold
         // commands, so visibility is reconciled on every document change.
         applyTodoVisibility();
+        if (m_findBar && m_findBar->isVisible())
+            updateFindMatches();
         emit contentChanged();
     });
     connect(this, &QTextEdit::currentCharFormatChanged, this, &NoteEditor::formatStateChanged);
@@ -874,6 +878,8 @@ void NoteEditor::setNoteColor(NoteColor color, const QString &customColor)
         || oldPalette.muted != m_palette.muted || oldPalette.link != m_palette.link)
         applyInkColor(oldPalette, m_palette);
     refreshTablePalette();
+    if (m_findBar)
+        updateFindBarStyle();
     viewport()->update();
 }
 
@@ -1751,8 +1757,10 @@ void NoteEditor::setChromeVisible(bool visible)
 void NoteEditor::setEditing(bool editing)
 {
     setReadOnly(!editing);
-    if (!editing)
+    if (!editing) {
         closeSlashMenu();
+        closeFind(false);
+    }
     viewport()->setCursor(editing ? Qt::IBeamCursor : Qt::ArrowCursor);
     if (editing)
         setFocus();
@@ -3217,6 +3225,18 @@ void NoteEditor::focusOutEvent(QFocusEvent *event)
     m_anchorEditAutoUrl = false;
     QTextEdit::focusOutEvent(event);
     clearImageSelection();
+    if (m_findBar && m_findBar->isVisible()) {
+        QTimer::singleShot(0, this, [this] {
+            if (!m_findBar || !m_findBar->isVisible())
+                return;
+            QWidget *focus = QApplication::focusWidget();
+            if (focus == m_findEdit
+                || (focus && (focus == m_findBar || m_findBar->isAncestorOf(focus)))) {
+                return;
+            }
+            closeFind(false);
+        });
+    }
     if (!m_slashManual) {
         closeSlashMenu();
         return;
@@ -3240,6 +3260,275 @@ void NoteEditor::hideEvent(QHideEvent *event)
     QTextEdit::hideEvent(event);
     clearImageSelection();
     closeSlashMenu();
+    closeFind(false);
+}
+
+bool NoteEditor::eventFilter(QObject *watched, QEvent *event)
+{
+    if (watched == viewport() && event->type() == QEvent::Resize) {
+        positionFindBar();
+        return QTextEdit::eventFilter(watched, event);
+    }
+    if (watched == m_findEdit) {
+        if (event->type() == QEvent::KeyPress) {
+            auto *keyEvent = static_cast<QKeyEvent *>(event);
+            const Qt::KeyboardModifiers modifiers = keyEvent->modifiers();
+            if (keyEvent->key() == Qt::Key_Escape) {
+                closeFind(true);
+                return true;
+            }
+            if (keyEvent->key() == Qt::Key_Return || keyEvent->key() == Qt::Key_Enter) {
+                jumpFindMatch(modifiers.testFlag(Qt::ShiftModifier) ? -1 : 1);
+                return true;
+            }
+            if (keyEvent->key() == Qt::Key_F
+                && modifiers.testFlag(Qt::ControlModifier)
+                && !modifiers.testFlag(Qt::AltModifier)
+                && !modifiers.testFlag(Qt::MetaModifier)) {
+                m_findEdit->selectAll();
+                return true;
+            }
+            // A bare modifier press would otherwise propagate to the editor
+            // behind the find bar; consume it while the field owns focus.
+            switch (keyEvent->key()) {
+            case Qt::Key_Shift:
+            case Qt::Key_Control:
+            case Qt::Key_Alt:
+            case Qt::Key_Meta:
+            case Qt::Key_AltGr:
+                return true;
+            default:
+                break;
+            }
+            // Only let standard text-field shortcuts reach QLineEdit. Other
+            // Ctrl/Alt/Meta combinations (for example Ctrl+E) must not bubble
+            // through the viewport and trigger editor commands behind find.
+            const bool hasControl = modifiers.testFlag(Qt::ControlModifier);
+            const bool hasAlt = modifiers.testFlag(Qt::AltModifier);
+            const bool hasMeta = modifiers.testFlag(Qt::MetaModifier);
+            if (hasControl || hasAlt || hasMeta) {
+                const bool textFieldShortcut = !hasAlt && !hasMeta && hasControl
+                    && (keyEvent->key() == Qt::Key_A
+                        || keyEvent->key() == Qt::Key_C
+                        || keyEvent->key() == Qt::Key_V
+                        || keyEvent->key() == Qt::Key_X
+                        || keyEvent->key() == Qt::Key_Z
+                        || keyEvent->key() == Qt::Key_Y
+                        || keyEvent->key() == Qt::Key_Insert
+                        || keyEvent->key() == Qt::Key_Backspace
+                        || keyEvent->key() == Qt::Key_Delete
+                        || keyEvent->key() == Qt::Key_Left
+                        || keyEvent->key() == Qt::Key_Right
+                        || keyEvent->key() == Qt::Key_Home
+                        || keyEvent->key() == Qt::Key_End);
+                const bool printableAltGr = hasAlt && !hasMeta
+                    && !keyEvent->text().isEmpty()
+                    && keyEvent->text().at(0).isPrint();
+                if (!textFieldShortcut && !printableAltGr)
+                    return true;
+            }
+        } else if (event->type() == QEvent::FocusOut) {
+            QTimer::singleShot(0, this, [this] {
+                if (!m_findBar || !m_findBar->isVisible())
+                    return;
+                QWidget *focus = QApplication::focusWidget();
+                if (focus == m_findEdit
+                    || (focus && (focus == m_findBar || m_findBar->isAncestorOf(focus)))) {
+                    return;
+                }
+                closeFind(false);
+            });
+        }
+        return QObject::eventFilter(watched, event);
+    }
+    return QTextEdit::eventFilter(watched, event);
+}
+
+void NoteEditor::ensureFindBar()
+{
+    if (m_findBar)
+        return;
+    viewport()->installEventFilter(this);
+    m_findBar = new QWidget(viewport());
+    m_findBar->setObjectName(QStringLiteral("findBar"));
+    m_findBar->setAttribute(Qt::WA_StyledBackground, true);
+    m_findBar->setFocusPolicy(Qt::NoFocus);
+    m_findBar->setFixedSize(260, 36);
+
+    auto *layout = new QHBoxLayout(m_findBar);
+    layout->setContentsMargins(8, 4, 8, 4);
+    layout->setSpacing(6);
+
+    m_findEdit = new QLineEdit(m_findBar);
+    m_findEdit->setObjectName(QStringLiteral("findEdit"));
+    m_findEdit->setPlaceholderText(QStringLiteral("查找便签内容"));
+    m_findEdit->setFixedHeight(26);
+    m_findEdit->setFocusPolicy(Qt::StrongFocus);
+    m_findEdit->installEventFilter(this);
+    connect(m_findEdit, &QLineEdit::textChanged, this, [this] { updateFindMatches(); });
+    layout->addWidget(m_findEdit, 1);
+
+    m_findCount = new QLabel(m_findBar);
+    m_findCount->setObjectName(QStringLiteral("findCount"));
+    m_findCount->setFixedWidth(48);
+    m_findCount->setAlignment(Qt::AlignCenter);
+    layout->addWidget(m_findCount);
+
+    updateFindBarStyle();
+    m_findBar->hide();
+}
+
+void NoteEditor::updateFindBarStyle()
+{
+    if (!m_findBar)
+        return;
+    const QColor separator = m_palette.separator;
+    const QString border = QStringLiteral("rgba(%1, %2, %3, %4)")
+                               .arg(separator.red())
+                               .arg(separator.green())
+                               .arg(separator.blue())
+                               .arg(separator.alphaF(), 0, 'f', 3);
+    m_findBar->setStyleSheet(QStringLiteral(
+        "QWidget#findBar { background: %1; border: 1px solid %2; border-radius: 8px; }"
+        "QLineEdit#findEdit { background: transparent; border: none; padding: 0 2px;"
+        " color: %3; selection-background-color: %4; selection-color: %5; }"
+        "QLabel#findCount { color: %6; font-size: 12px; }")
+        .arg(m_palette.paper.name(QColor::HexRgb), border,
+             m_palette.ink.name(QColor::HexRgb),
+             m_palette.selection.name(QColor::HexRgb),
+             m_palette.selectionText.name(QColor::HexRgb),
+             m_palette.secondary.name(QColor::HexRgb)));
+}
+
+void NoteEditor::positionFindBar()
+{
+    if (!m_findBar)
+        return;
+    constexpr int Margin = 8;
+    const int x = std::max(Margin, viewport()->width() - m_findBar->width() - Margin);
+    m_findBar->move(x, Margin);
+}
+
+void NoteEditor::showFindBar()
+{
+    ensureFindBar();
+    updateFindBarStyle();
+    positionFindBar();
+    m_findBar->show();
+    m_findBar->raise();
+    updateFindMatches();
+    m_findEdit->setFocus(Qt::ShortcutFocusReason);
+    m_findEdit->selectAll();
+}
+
+void NoteEditor::closeFind(bool restoreFocus)
+{
+    if (m_findBar)
+        m_findBar->hide();
+    m_findMatches.clear();
+    m_findCurrent = -1;
+    setExtraSelections({});
+    if (m_findCount)
+        m_findCount->clear();
+    if (restoreFocus)
+        setFocus(Qt::OtherFocusReason);
+}
+
+void NoteEditor::updateFindMatches()
+{
+    if (!m_findEdit)
+        return;
+    const QString query = m_findEdit->text();
+    m_findMatches.clear();
+    m_findCurrent = -1;
+    if (!query.isEmpty()) {
+        const int queryLength = static_cast<int>(query.size());
+        for (QTextBlock block = document()->firstBlock(); block.isValid(); block = block.next()) {
+            if (!block.isVisible())
+                continue;
+            const QString text = block.text();
+            int from = 0;
+            while (true) {
+                const int index = static_cast<int>(
+                    text.indexOf(query, from, Qt::CaseInsensitive));
+                if (index < 0)
+                    break;
+                const int start = block.position() + index;
+                m_findMatches.append({start, start + queryLength});
+                from = index + queryLength;
+            }
+        }
+        if (!m_findMatches.isEmpty())
+            m_findCurrent = 0;
+    }
+    applyFindHighlights();
+    updateFindCount();
+    if (m_findCurrent >= 0)
+        focusFindMatch();
+}
+
+void NoteEditor::applyFindHighlights()
+{
+    QList<QTextEdit::ExtraSelection> selections;
+    if (!m_findEdit || m_findEdit->text().isEmpty() || m_findMatches.isEmpty()) {
+        setExtraSelections(selections);
+        return;
+    }
+    for (int i = 0; i < m_findMatches.size(); ++i) {
+        const FindMatch &match = m_findMatches.at(i);
+        QTextEdit::ExtraSelection selection;
+        selection.cursor = QTextCursor(document());
+        selection.cursor.setPosition(match.start);
+        selection.cursor.setPosition(match.end, QTextCursor::KeepAnchor);
+        selection.format.setBackground(
+            i == m_findCurrent ? QColor(QStringLiteral("#FFD43B"))
+                               : QColor(QStringLiteral("#FFE58A")));
+        selection.format.setForeground(QColor(QStringLiteral("#2B2B2B")));
+        selections.append(selection);
+    }
+    setExtraSelections(selections);
+}
+
+void NoteEditor::updateFindCount()
+{
+    if (!m_findCount)
+        return;
+    if (!m_findEdit || m_findEdit->text().isEmpty()) {
+        m_findCount->clear();
+        return;
+    }
+    if (m_findMatches.isEmpty()) {
+        m_findCount->setText(QStringLiteral("无匹配"));
+        return;
+    }
+    m_findCount->setText(QStringLiteral("%1/%2")
+                             .arg(m_findCurrent + 1)
+                             .arg(m_findMatches.size()));
+}
+
+void NoteEditor::jumpFindMatch(int delta)
+{
+    const int count = m_findMatches.size();
+    if (count == 0)
+        return;
+    if (m_findCurrent < 0)
+        m_findCurrent = delta >= 0 ? 0 : count - 1;
+    else
+        m_findCurrent = (m_findCurrent + delta + count) % count;
+    applyFindHighlights();
+    updateFindCount();
+    focusFindMatch();
+}
+
+void NoteEditor::focusFindMatch()
+{
+    if (m_findCurrent < 0 || m_findCurrent >= m_findMatches.size())
+        return;
+    const FindMatch &match = m_findMatches.at(m_findCurrent);
+    QTextCursor cursor(document());
+    cursor.setPosition(match.start);
+    setTextCursor(cursor);
+    ensureCursorVisible();
 }
 
 void NoteEditor::insertLink()
@@ -3633,6 +3922,14 @@ void NoteEditor::preparePlainInputAfterLink()
 
 void NoteEditor::keyPressEvent(QKeyEvent *event)
 {
+    const Qt::KeyboardModifiers findModifiers =
+        event->modifiers() & (Qt::AltModifier | Qt::MetaModifier);
+    if (event->key() == Qt::Key_F && event->modifiers().testFlag(Qt::ControlModifier)
+        && findModifiers == Qt::NoModifier) {
+        showFindBar();
+        event->accept();
+        return;
+    }
     if (isReadOnly()) {
         // View mode must never change the document; the base class still
         // handles scrolling and copying. Escape bubbles to the note window.

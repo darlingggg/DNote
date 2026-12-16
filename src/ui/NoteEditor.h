@@ -9,9 +9,12 @@
 
 #include <functional>
 
+class QEvent;
+class QLabel;
+class QLineEdit;
+class QResizeEvent;
 class SlashMenu;
 class QTextTable;
-class QResizeEvent;
 class QPainter;
 
 /**
@@ -122,6 +125,11 @@ public:
      * @brief Switches between read-only view and editable mode.
      */
     void setEditing(bool editing);
+
+    /**
+     * @brief Shows the find bar and moves keyboard focus to its query field.
+     */
+    void showFindBar();
 
     /**
      * @brief Applies a base font size to body paragraphs.
@@ -439,6 +447,11 @@ protected:
     void paintEvent(QPaintEvent *event) override;
 
     /**
+     * @brief Routes keys and focus changes for the floating find bar.
+     */
+    bool eventFilter(QObject *watched, QEvent *event) override;
+
+    /**
      * @brief Closes the command palette when the editor loses focus.
      */
     void focusOutEvent(QFocusEvent *event) override;
@@ -543,6 +556,51 @@ private:
      * @brief Refreshes table borders/cell padding and code markers after a palette change.
      */
     void refreshTablePalette();
+
+    /**
+     * @brief Creates the find bar on first use.
+     */
+    void ensureFindBar();
+
+    /**
+     * @brief Refreshes the find bar colors for the current note palette.
+     */
+    void updateFindBarStyle();
+
+    /**
+     * @brief Positions the find bar at the top-right of the viewport.
+     */
+    void positionFindBar();
+
+    /**
+     * @brief Hides the find bar and clears match highlights.
+     */
+    void closeFind(bool restoreFocus);
+
+    /**
+     * @brief Recomputes all visible-block matches for the current query.
+     */
+    void updateFindMatches();
+
+    /**
+     * @brief Paints every match yellow and the current match a deeper yellow.
+     */
+    void applyFindHighlights();
+
+    /**
+     * @brief Updates the "current/total" find count label.
+     */
+    void updateFindCount();
+
+    /**
+     * @brief Moves the current match forward or backward with wrapping.
+     */
+    void jumpFindMatch(int delta);
+
+    /**
+     * @brief Scrolls the current match into view without changing content.
+     */
+    void focusFindMatch();
 
     /**
      * @brief Creates the command palette on first use and wires its signals.
@@ -795,5 +853,14 @@ private:
     int m_slashStart = -1;
     bool m_slashManual = false;
     QList<int> m_slashMatches;
+    struct FindMatch {
+        int start = 0;
+        int end = 0;
+    };
+    QList<FindMatch> m_findMatches;
+    int m_findCurrent = -1;
+    QWidget *m_findBar = nullptr;
+    QLineEdit *m_findEdit = nullptr;
+    QLabel *m_findCount = nullptr;
     QString m_placeholder;
 };

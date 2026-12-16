@@ -18,6 +18,7 @@
 #include <QFile>
 #include <QImage>
 #include <QLayout>
+#include <QLineEdit>
 #include <QMouseEvent>
 #include <QPushButton>
 #include <QScreen>
@@ -232,6 +233,47 @@ private slots:
         QVERIFY(manager.notes().first().dockEdge == DockEdge::None);
         QVERIFY(visibleWindowFor(id));
         QCOMPARE(visibleDockRails(), 0);
+    }
+
+    void ctrlFInViewModeWindowOpensFindBar()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        NoteStore store(directory.path());
+        Settings settings(directory.path() + QStringLiteral("/DNote.conf"));
+        settings.setFirstRun(false);
+        Note note;
+        note.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        note.contentHtml = QStringLiteral("<p>alpha beta alpha</p>");
+        note.plainText = QStringLiteral("alpha beta alpha");
+        QVERIFY(store.save(note));
+
+        NoteManager manager(&store, &settings);
+        manager.load();
+        NoteWindow *window = visibleWindowFor(note.id);
+        QVERIFY(window);
+        NoteEditor *editor = window->findChild<NoteEditor *>();
+        QVERIFY(editor);
+        window->setFocus();
+        QTest::keyClick(window, Qt::Key_F, Qt::ControlModifier);
+        QApplication::processEvents();
+
+        QWidget *bar = editor->viewport()->findChild<QWidget *>(QStringLiteral("findBar"));
+        QVERIFY(bar && bar->isVisible());
+        auto *query = bar->findChild<QLineEdit *>(QStringLiteral("findEdit"));
+        QVERIFY(query);
+        query->setText(QStringLiteral("alpha"));
+        QApplication::processEvents();
+        QCOMPARE(editor->extraSelections().size(), 2);
+        QVERIFY(editor->isReadOnly());
+
+        // Escape closes the find bar instead of collapsing the whole note.
+        QTest::keyClick(query, Qt::Key_Escape);
+        QApplication::processEvents();
+        QVERIFY(!bar->isVisible());
+        QVERIFY(editor->extraSelections().isEmpty());
+        QCOMPARE(manager.notes().first().dockEdge, DockEdge::None);
+        QVERIFY(visibleWindowFor(note.id));
     }
 
     void escapeInFocusedNoteCollapsesToRail()

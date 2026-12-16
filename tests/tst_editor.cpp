@@ -12,6 +12,7 @@
 #include <QImage>
 #include <QInputMethodEvent>
 #include <QKeyEvent>
+#include <QLabel>
 #include <QLineEdit>
 #include <QMimeData>
 #include <QMouseEvent>
@@ -4042,6 +4043,161 @@ private slots:
         const QBrush cellBackground = migrated->cellAt(0, 0).format().background();
         QVERIFY(cellBackground.style() == Qt::NoBrush
                 || cellBackground.color().alpha() == 0);
+    }
+
+    void ctrlFSearchHighlightsMatchesYellow()
+    {
+        NoteEditor editor;
+        editor.resize(420, 300);
+        editor.setPlainText(QStringLiteral("Alpha beta ALPHA gamma alpha"));
+        editor.show();
+        editor.activateWindow();
+        QVERIFY(QTest::qWaitForWindowActive(&editor));
+        editor.setEditing(true);
+        editor.setFocus();
+        QApplication::processEvents();
+
+        int editFinishedCount = 0;
+        connect(&editor, &NoteEditor::editFinished, this,
+                [&editFinishedCount] { ++editFinishedCount; });
+        const QString originalHtml = editor.noteHtml();
+        const QString originalText = editor.toPlainText();
+        const int undoSteps = editor.document()->availableUndoSteps();
+        const bool modified = editor.document()->isModified();
+
+        QTest::keyClick(&editor, Qt::Key_F, Qt::ControlModifier);
+        QApplication::processEvents();
+        QWidget *bar = editor.viewport()->findChild<QWidget *>(QStringLiteral("findBar"));
+        QVERIFY(bar);
+        QVERIFY(bar->isVisible());
+        auto *query = bar->findChild<QLineEdit *>(QStringLiteral("findEdit"));
+        auto *count = bar->findChild<QLabel *>(QStringLiteral("findCount"));
+        QVERIFY(query);
+        QVERIFY(count);
+        QVERIFY(query->hasFocus());
+
+        query->setText(QStringLiteral("alpha"));
+        QApplication::processEvents();
+        QList<QTextEdit::ExtraSelection> selections = editor.extraSelections();
+        QCOMPARE(selections.size(), 3);
+        QCOMPARE(selections.at(0).cursor.selectedText(), QStringLiteral("Alpha"));
+        QCOMPARE(selections.at(1).cursor.selectedText(), QStringLiteral("ALPHA"));
+        QCOMPARE(selections.at(2).cursor.selectedText(), QStringLiteral("alpha"));
+        QCOMPARE(count->text(), QStringLiteral("1/3"));
+        QCOMPARE(selections.at(0).format.background().color(),
+                 QColor(QStringLiteral("#FFD43B")));
+        QCOMPARE(selections.at(1).format.background().color(),
+                 QColor(QStringLiteral("#FFE58A")));
+        QCOMPARE(selections.at(2).format.background().color(),
+                 QColor(QStringLiteral("#FFE58A")));
+        for (const QTextEdit::ExtraSelection &selection : selections) {
+            const QColor background = selection.format.background().color();
+            QVERIFY(background.red() > 220 && background.green() > 160
+                    && background.blue() < 160);
+            QCOMPARE(selection.format.foreground().color(),
+                     QColor(QStringLiteral("#2B2B2B")));
+        }
+
+        QTest::keyClick(query, Qt::Key_Return);
+        QApplication::processEvents();
+        QCOMPARE(count->text(), QStringLiteral("2/3"));
+        selections = editor.extraSelections();
+        QCOMPARE(selections.at(1).format.background().color(),
+                 QColor(QStringLiteral("#FFD43B")));
+        QCOMPARE(selections.at(0).format.background().color(),
+                 QColor(QStringLiteral("#FFE58A")));
+
+        QTest::keyClick(query, Qt::Key_Return, Qt::ShiftModifier);
+        QApplication::processEvents();
+        QCOMPARE(count->text(), QStringLiteral("1/3"));
+        QTest::keyClick(query, Qt::Key_Return, Qt::ShiftModifier);
+        QApplication::processEvents();
+        QCOMPARE(count->text(), QStringLiteral("3/3"));
+        QTest::keyClick(query, Qt::Key_Return);
+        QApplication::processEvents();
+        QCOMPARE(count->text(), QStringLiteral("1/3"));
+
+        query->setText(QStringLiteral("missing"));
+        QApplication::processEvents();
+        QVERIFY(editor.extraSelections().isEmpty());
+        QCOMPARE(count->text(), QStringLiteral("无匹配"));
+
+        query->setText(QStringLiteral("alpha"));
+        QApplication::processEvents();
+        QCOMPARE(editor.extraSelections().size(), 3);
+        QTest::keyClick(query, Qt::Key_Escape);
+        QApplication::processEvents();
+        QVERIFY(!bar->isVisible());
+        QVERIFY(editor.extraSelections().isEmpty());
+        QCOMPARE(editFinishedCount, 0);
+        QVERIFY(!editor.isReadOnly());
+        QVERIFY(editor.hasFocus());
+        QCOMPARE(editor.toPlainText(), originalText);
+        QCOMPARE(editor.noteHtml(), originalHtml);
+        QCOMPARE(editor.document()->availableUndoSteps(), undoSteps);
+        QCOMPARE(editor.document()->isModified(), modified);
+
+        editor.setFocus();
+        QTest::keyClick(&editor, Qt::Key_F, Qt::ControlModifier);
+        QApplication::processEvents();
+        QVERIFY(bar->isVisible());
+        QVERIFY(query->hasFocus());
+        QCOMPARE(query->text(), QStringLiteral("alpha"));
+        QCOMPARE(query->selectedText(), QStringLiteral("alpha"));
+        QCOMPARE(editor.extraSelections().size(), 3);
+
+        query->deselect();
+        query->setCursorPosition(2);
+        QTest::keyClick(query, Qt::Key_F, Qt::ControlModifier);
+        QCOMPARE(query->selectedText(), QStringLiteral("alpha"));
+
+        QTest::keyClick(query, Qt::Key_Escape);
+        QApplication::processEvents();
+        QVERIFY(!bar->isVisible());
+        QVERIFY(editor.extraSelections().isEmpty());
+
+        // Moving focus back to the editor closes the bar and clears highlights.
+        editor.setFocus();
+        QTest::keyClick(&editor, Qt::Key_F, Qt::ControlModifier);
+        QApplication::processEvents();
+        QVERIFY(bar->isVisible());
+        QCOMPARE(editor.extraSelections().size(), 3);
+        editor.setFocus();
+        QTRY_VERIFY(!bar->isVisible());
+        QVERIFY(editor.extraSelections().isEmpty());
+    }
+
+    void ctrlFSearchWorksInViewMode()
+    {
+        NoteEditor editor;
+        editor.resize(400, 300);
+        editor.setPlainText(QStringLiteral("Hello world hello"));
+        editor.setEditing(false);
+        editor.show();
+        QApplication::processEvents();
+        QTest::keyClick(&editor, Qt::Key_F, Qt::ControlModifier);
+        QApplication::processEvents();
+
+        QWidget *bar = editor.viewport()->findChild<QWidget *>(QStringLiteral("findBar"));
+        QVERIFY(bar && bar->isVisible());
+        auto *query = bar->findChild<QLineEdit *>(QStringLiteral("findEdit"));
+        QVERIFY(query);
+        query->setText(QStringLiteral("hello"));
+        QApplication::processEvents();
+        QCOMPARE(editor.extraSelections().size(), 2);
+        QVERIFY(editor.isReadOnly());
+
+        QTest::keyClick(query, Qt::Key_Escape);
+        QApplication::processEvents();
+        QVERIFY(!bar->isVisible());
+        QVERIFY(editor.extraSelections().isEmpty());
+        QVERIFY(editor.isReadOnly());
+
+        // Shift+F is no longer a find shortcut.
+        QTest::keyClick(&editor, Qt::Key_F, Qt::ShiftModifier);
+        QApplication::processEvents();
+        QVERIFY(!bar->isVisible());
+        QCOMPARE(editor.toPlainText(), QStringLiteral("Hello world hello"));
     }
 
     void lucideIconsRenderEveryTypeWithRequestedColor()
