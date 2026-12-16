@@ -402,6 +402,70 @@ private slots:
         QVERIFY(text.startsWith(QStringLiteral("☑")) || text.startsWith(QStringLiteral("☐")));
     }
 
+    void enterCreatesMultipleBlankLines()
+    {
+        NoteEditor editor;
+        editor.resize(400, 300);
+        editor.show();
+        editor.setEditing(true);
+        editor.setFocus();
+        QApplication::processEvents();
+
+        QTest::keyClicks(&editor, QStringLiteral("line1"));
+        for (int i = 0; i < 3; ++i)
+            QTest::keyClick(&editor, Qt::Key_Return);
+        QApplication::processEvents();
+        QCOMPARE(editor.document()->blockCount(), 4);
+        QCOMPARE(editor.toPlainText(), QStringLiteral("line1\n\n\n"));
+        for (QTextBlock block = editor.document()->firstBlock();
+             block.isValid(); block = block.next()) {
+            QVERIFY(block.isVisible());
+            QCOMPARE(minimumLineHeight(block), 26.1);
+        }
+        QTest::keyClicks(&editor, QStringLiteral("line2"));
+        QApplication::processEvents();
+        QCOMPARE(editor.toPlainText(), QStringLiteral("line1\n\n\nline2"));
+        QCOMPARE(editor.document()->blockCount(), 4);
+
+        NoteEditor empty;
+        empty.resize(400, 300);
+        empty.show();
+        empty.setEditing(true);
+        empty.setFocus();
+        QApplication::processEvents();
+        QTest::keyClick(&empty, Qt::Key_Return);
+        QTest::keyClick(&empty, Qt::Key_Return);
+        QApplication::processEvents();
+        QCOMPARE(empty.document()->blockCount(), 3);
+        QCOMPARE(empty.toPlainText(), QStringLiteral("\n\n"));
+        empty.undo();
+        QApplication::processEvents();
+        QCOMPARE(empty.document()->blockCount(), 2);
+    }
+
+    void shiftEnterOnEmptyParagraphInsertsSoftBreak()
+    {
+        NoteEditor editor;
+        editor.resize(400, 300);
+        editor.show();
+        editor.setEditing(true);
+        editor.setFocus();
+        QApplication::processEvents();
+        QTest::keyClicks(&editor, QStringLiteral("line1"));
+        QTest::keyClick(&editor, Qt::Key_Return);
+        QTest::keyClick(&editor, Qt::Key_Return, Qt::ShiftModifier);
+        QApplication::processEvents();
+
+        QCOMPARE(editor.document()->blockCount(), 2);
+        const QTextBlock line = editor.document()->findBlockByNumber(1);
+        QVERIFY(line.isValid());
+        QCOMPARE(line.text(), QString(QChar(0x2028)));
+
+        QTest::keyClick(&editor, Qt::Key_Return);
+        QApplication::processEvents();
+        QCOMPARE(editor.document()->blockCount(), 3);
+    }
+
     // View mode must not change the document, not even through shortcuts.
     void viewModeIgnoresEditingKeys()
     {

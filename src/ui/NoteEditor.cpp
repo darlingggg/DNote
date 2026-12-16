@@ -3809,6 +3809,25 @@ void NoteEditor::keyPressEvent(QKeyEvent *event)
         }
     }
 
+    // Qt 6.8 drops a plain Enter in an empty paragraph right after its block
+    // format was normalized, so an emptied line could never be followed by a
+    // second blank line. Split empty plain paragraphs ourselves; lists,
+    // quotes, code blocks, headings, todos and table cells keep Qt handling.
+    const Qt::KeyboardModifiers enterBlockers = event->modifiers()
+        & (Qt::ShiftModifier | Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier);
+    const bool plainEnter = (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter)
+        && enterBlockers == Qt::NoModifier && !textCursor().hasSelection();
+    bool manualPlainBlockInsert = false;
+    if (plainEnter) {
+        const QTextCursor cursor = textCursor();
+        const QTextBlock block = cursor.block();
+        manualPlainBlockInsert = cursor.currentTable() == nullptr
+            && block.text().isEmpty() && !block.textList()
+            && block.blockFormat().headingLevel() == 0
+            && !isQuoteBlock(block) && !isCodeBlockFormat(block.blockFormat())
+            && !isTodoBlock(block);
+    }
+
     const QTextBlock beforeBlock = textCursor().block();
     const bool wasTodo = isTodoBlock(beforeBlock);
     const bool beforeRule = beforeBlock.text() == horizontalRuleText();
@@ -3900,7 +3919,15 @@ void NoteEditor::keyPressEvent(QKeyEvent *event)
     keyGroup.beginEditBlock();
     if (insertsText)
         preparePlainInputAfterLink();
-    QTextEdit::keyPressEvent(event);
+    if (manualPlainBlockInsert) {
+        QTextCursor cursor = textCursor();
+        const QTextBlockFormat blockFormat = cursor.blockFormat();
+        cursor.insertBlock(blockFormat);
+        setTextCursor(cursor);
+        event->accept();
+    } else {
+        QTextEdit::keyPressEvent(event);
+    }
     if (textEditKey && !snapshots.isEmpty()) {
         synchronizeAnchorsAfterEdit(snapshots, editStart, editEnd, oldCharCount);
     }
