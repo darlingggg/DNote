@@ -3181,6 +3181,68 @@ private slots:
         QVERIFY(!nextProbe.charFormat().isAnchor());
     }
 
+    void systemdUnitNamesAreNotLinked()
+    {
+        NoteEditor editor;
+        editor.resize(500, 300);
+        editor.show();
+        editor.setEditing(true);
+        editor.setFocus();
+        QTest::keyClicks(&editor, QStringLiteral("1."));
+        QTest::keyClick(&editor, Qt::Key_Space);
+        QTest::keyClicks(&editor, QStringLiteral("systemctl --user restart dde-session@x11.service"));
+        QTest::keyClick(&editor, Qt::Key_Return);
+        QApplication::processEvents();
+
+        QVERIFY(editor.document()->findBlockByNumber(0).textList());
+        const QTextBlock nextBlock = editor.document()->findBlockByNumber(1);
+        QVERIFY(nextBlock.isValid());
+        QVERIFY(nextBlock.textList());
+
+        const QString token = QStringLiteral("dde-session@x11.service");
+        const int position = editor.toPlainText().indexOf(token);
+        QVERIFY(position >= 0);
+        const QColor linkColor = Theme::notePalette(NoteColor::Yellow).link;
+        for (int i = 0; i < token.size(); ++i) {
+            QTextCursor probe(editor.document());
+            probe.setPosition(position + i + 1);
+            const QTextCharFormat format = probe.charFormat();
+            QVERIFY(!format.isAnchor());
+            QVERIFY(!format.fontUnderline());
+            QVERIFY(format.foreground().color() != linkColor);
+        }
+
+        // The continued list item must not inherit the link format.
+        const QTextCharFormat nextFormat = nextBlock.charFormat();
+        QVERIFY(!nextFormat.isAnchor());
+        QVERIFY(!nextFormat.fontUnderline());
+        QVERIFY(nextFormat.foreground().color() != linkColor);
+        QVERIFY(!editor.currentCharFormat().isAnchor());
+        QVERIFY(!editor.currentCharFormat().fontUnderline());
+
+        QTest::keyClicks(&editor, QStringLiteral("next"));
+        QApplication::processEvents();
+        const int nextPosition = editor.toPlainText().indexOf(QStringLiteral("next"));
+        QVERIFY(nextPosition >= 0);
+        QTextCursor nextProbe(editor.document());
+        nextProbe.setPosition(nextPosition + 1);
+        QVERIFY(!nextProbe.charFormat().isAnchor());
+        QVERIFY(!nextProbe.charFormat().fontUnderline());
+        QVERIFY(nextProbe.charFormat().foreground().color() != linkColor);
+
+        // Pasting the same systemd unit command must keep it plain as well.
+        NoteEditor pasteEditor;
+        pasteEditor.resize(500, 300);
+        pasteEditor.show();
+        paste(pasteEditor, QStringLiteral("systemctl --user restart dde-session@x11.service"));
+        const int pastePosition = pasteEditor.toPlainText().indexOf(token);
+        QVERIFY(pastePosition >= 0);
+        QTextCursor pasteProbe(pasteEditor.document());
+        pasteProbe.setPosition(pastePosition + 1);
+        QVERIFY(!pasteProbe.charFormat().isAnchor());
+        QVERIFY(!pasteProbe.charFormat().fontUnderline());
+    }
+
     void inlineCodeClearsLinkFormatting()
     {
         NoteEditor editor;
@@ -3202,6 +3264,44 @@ private slots:
         QCOMPARE(format.foreground().color(),
                  Theme::notePalette(NoteColor::Yellow).ink);
         QCOMPARE(editor.toPlainText(), QStringLiteral("https://example.com"));
+    }
+
+    void emailEnterDoesNotLeakLinkFormat()
+    {
+        NoteEditor editor;
+        editor.resize(400, 300);
+        editor.show();
+        editor.setEditing(true);
+        editor.setFocus();
+        QTest::keyClicks(&editor, QStringLiteral("mail@example.com"));
+        QTest::keyClick(&editor, Qt::Key_Return);
+        QApplication::processEvents();
+
+        QTextCursor mailProbe(editor.document());
+        mailProbe.setPosition(1);
+        QVERIFY(mailProbe.charFormat().isAnchor());
+        QCOMPARE(mailProbe.charFormat().anchorHref(), QStringLiteral("mailto:mail@example.com"));
+
+        const QTextBlock secondBlock = editor.document()->findBlockByNumber(1);
+        QVERIFY(secondBlock.isValid());
+        const QTextCharFormat secondFormat = secondBlock.charFormat();
+        QVERIFY(!secondFormat.isAnchor());
+        QVERIFY(!secondFormat.fontUnderline());
+        QCOMPARE(secondFormat.foreground().color(),
+                 Theme::notePalette(NoteColor::Yellow).ink);
+        QVERIFY(!editor.currentCharFormat().isAnchor());
+        QVERIFY(!editor.currentCharFormat().fontUnderline());
+
+        QTest::keyClicks(&editor, QStringLiteral("next"));
+        QApplication::processEvents();
+        const int nextPosition = editor.toPlainText().indexOf(QStringLiteral("next"));
+        QVERIFY(nextPosition >= 0);
+        QTextCursor nextProbe(editor.document());
+        nextProbe.setPosition(nextPosition + 1);
+        QVERIFY(!nextProbe.charFormat().isAnchor());
+        QVERIFY(!nextProbe.charFormat().fontUnderline());
+        QCOMPARE(nextProbe.charFormat().foreground().color(),
+                 Theme::notePalette(NoteColor::Yellow).ink);
     }
 
     void bundledFontsRegisterAndProvideCjkFallback()

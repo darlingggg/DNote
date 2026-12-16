@@ -359,6 +359,39 @@ bool isSafeLinkUrl(const QUrl &url)
 
 // Resolves a bare http(s), www or e-mail token to a safe href. Shared by
 // typing auto-link and single-link paste so both recognize the same forms.
+bool isLikelyEmailToken(const QString &token)
+{
+    static const QRegularExpression email(
+        QStringLiteral("^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$"));
+    if (!email.match(token).hasMatch())
+        return false;
+    const int at = static_cast<int>(token.indexOf(QLatin1Char('@')));
+    const QString local = token.left(at);
+    if (local.startsWith(QLatin1Char('.')) || local.endsWith(QLatin1Char('.'))
+        || local.contains(QStringLiteral(".."))) {
+        return false;
+    }
+    const QStringList labels = token.mid(at + 1).split(QLatin1Char('.'));
+    if (labels.size() < 2)
+        return false;
+    for (const QString &label : labels) {
+        if (label.isEmpty() || label.size() > 63
+            || label.startsWith(QLatin1Char('-')) || label.endsWith(QLatin1Char('-'))) {
+            return false;
+        }
+    }
+    // Systemd unit names (dde-session@x11.service, foo@bar.timer, ...) look
+    // like e-mail addresses to the generic pattern but must stay plain text.
+    static const QStringList nonEmailTlds = {
+        QStringLiteral("service"), QStringLiteral("socket"), QStringLiteral("target"),
+        QStringLiteral("timer"), QStringLiteral("mount"), QStringLiteral("automount"),
+        QStringLiteral("swap"), QStringLiteral("path"), QStringLiteral("slice"),
+        QStringLiteral("scope"), QStringLiteral("device"), QStringLiteral("local"),
+        QStringLiteral("localhost"), QStringLiteral("localdomain"),
+    };
+    return !nonEmailTlds.contains(labels.last().toLower());
+}
+
 bool linkTargetForToken(const QString &token, QString *href)
 {
     if (token.size() < 4)
@@ -366,15 +399,12 @@ bool linkTargetForToken(const QString &token, QString *href)
     QString target;
     if (token.startsWith(QStringLiteral("http://")) || token.startsWith(QStringLiteral("https://"))) {
         target = token;
+    } else if (isLikelyEmailToken(token)) {
+        target = QStringLiteral("mailto:") + token;
+    } else if (token.startsWith(QStringLiteral("www."))) {
+        target = QStringLiteral("https://") + token;
     } else {
-        static const QRegularExpression email(
-            QStringLiteral("^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$"));
-        if (email.match(token).hasMatch())
-            target = QStringLiteral("mailto:") + token;
-        else if (token.startsWith(QStringLiteral("www.")))
-            target = QStringLiteral("https://") + token;
-        else
-            return false;
+        return false;
     }
     const QUrl url(target);
     if (!url.isValid() || !isSafeLinkUrl(url))
@@ -4497,6 +4527,35 @@ void NoteEditor::keyPressEvent(QKeyEvent *event)
         QTextBlockFormat blockFormat = cursor.blockFormat();
         if (applyLineHeight(blockFormat))
             cursor.setBlockFormat(blockFormat);
+    }
+
+    if ((event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter)) {
+        // Qt may copy the previous character's link format onto the new empty
+        // paragraph (including a continued list marker). Clear it so the next
+        // line starts as ordinary ink instead of inheriting link underline.
+        QTextCursor cursor = textCursor();
+        if (!cursor.hasSelection() && cursor.block().text().isEmpty()) {
+            auto withoutLink = [this](QTextCharFormat format) {
+                format.setAnchor(false);
+                format.setAnchorHref(QString());
+                format.setFontUnderline(false);
+                format.setForeground(m_palette.ink);
+                return format;
+            };
+            bool cleared = false;
+            QTextCharFormat blockFormat = cursor.blockCharFormat();
+            if (blockFormat.isAnchor()) {
+                cursor.setBlockCharFormat(withoutLink(blockFormat));
+                cleared = true;
+            }
+            if (cursor.charFormat().isAnchor()) {
+                const QTextCharFormat plain = withoutLink(cursor.charFormat());
+                setCurrentCharFormat(plain);
+                cleared = true;
+            }
+            if (cleared)
+                setTextCursor(cursor);
+        }
     }
 
     normalizeEmptyDocument();
