@@ -350,6 +350,57 @@ bool hasVisibleBackground(const QBrush &brush)
     return brush.style() != Qt::NoBrush && brush.color().alpha() > 0;
 }
 
+bool isHanCharacter(char32_t codePoint)
+{
+    return QChar::script(codePoint) == QChar::Script_Han;
+}
+
+bool isLatinLetter(char32_t codePoint)
+{
+    return QChar::isLetter(codePoint) && QChar::script(codePoint) == QChar::Script_Latin;
+}
+
+bool needsCjkLatinSpace(char32_t previous, char32_t next)
+{
+    return (isHanCharacter(previous) && isLatinLetter(next))
+        || (isLatinLetter(previous) && isHanCharacter(next));
+}
+
+char32_t leadingCodePoint(const QString &text)
+{
+    if (text.isEmpty())
+        return 0;
+    const QChar first = text.at(0);
+    if (first.isHighSurrogate() && text.size() > 1) {
+        const QChar second = text.at(1);
+        if (second.isLowSurrogate())
+            return QChar::surrogateToUcs4(first, second);
+    }
+    return first.unicode();
+}
+
+char32_t codePointBefore(const QString &text, int position)
+{
+    if (position <= 0 || position > text.size())
+        return 0;
+    const QChar last = text.at(position - 1);
+    if (last.isLowSurrogate() && position > 1) {
+        const QChar previous = text.at(position - 2);
+        if (previous.isHighSurrogate())
+            return QChar::surrogateToUcs4(previous, last);
+    }
+    return last.unicode();
+}
+
+bool isSinglePrintableCodePoint(const QString &text)
+{
+    if (text.size() == 1)
+        return !text.at(0).isSurrogate() && QChar::isPrint(text.at(0).unicode());
+    return text.size() == 2 && text.at(0).isHighSurrogate()
+        && text.at(1).isLowSurrogate()
+        && QChar::isPrint(QChar::surrogateToUcs4(text.at(0), text.at(1)));
+}
+
 bool isSafeLinkUrl(const QUrl &url)
 {
     const QString scheme = url.scheme();
@@ -4004,6 +4055,19 @@ void NoteEditor::preparePlainInputAfterLink()
         resetLinkCharFormat();
 }
 
+bool NoteEditor::shouldInsertCjkLatinSpace(char32_t next) const
+{
+    const QTextCursor cursor = textCursor();
+    if (isReadOnly() || isCodeBlockFormat(cursor.blockFormat()))
+        return false;
+    if (cursor.hasSelection())
+        return false;
+    const QString text = cursor.block().text();
+    const int position = cursor.positionInBlock();
+    if (position <= 0 || position > text.size())
+        return false;
+    return needsCjkLatinSpace(codePointBefore(text, position), next);
+}
 void NoteEditor::keyPressEvent(QKeyEvent *event)
 {
     const Qt::KeyboardModifiers findModifiers =
@@ -4374,7 +4438,9 @@ void NoteEditor::keyPressEvent(QKeyEvent *event)
         && !event->modifiers().testFlag(Qt::AltModifier)
         && (event->key() == Qt::Key_Space || event->key() == Qt::Key_Return
             || event->key() == Qt::Key_Enter
-            || (event->text().size() == 1 && event->text().at(0).isPrint()));
+            || isSinglePrintableCodePoint(event->text()));
+    const bool insertAutoSpace = insertsText && !event->text().isEmpty()
+        && shouldInsertCjkLatinSpace(leadingCodePoint(event->text()));
     const bool textEditKey = !pasteShortcut
         && (insertsText || event->key() == Qt::Key_Backspace || event->key() == Qt::Key_Delete
             || (event->modifiers().testFlag(Qt::ControlModifier)
@@ -4447,6 +4513,8 @@ void NoteEditor::keyPressEvent(QKeyEvent *event)
     keyGroup.beginEditBlock();
     if (insertsText)
         preparePlainInputAfterLink();
+    if (insertAutoSpace)
+        insertPlainText(QStringLiteral(" "));
     if (manualPlainBlockInsert) {
         QTextCursor cursor = textCursor();
         const QTextBlockFormat blockFormat = cursor.blockFormat();
@@ -4579,12 +4647,20 @@ void NoteEditor::keyPressEvent(QKeyEvent *event)
 
 void NoteEditor::inputMethodEvent(QInputMethodEvent *event)
 {
+    if (isReadOnly()) {
+        event->ignore();
+        return;
+    }
     const QTextBlock beforeBlock = textCursor().block();
     const bool wasTodo = isTodoBlock(beforeBlock);
     const bool beforeRule = beforeBlock.text() == horizontalRuleText();
     const bool hadSelection = textCursor().hasSelection();
     const bool imeEdits = !event->preeditString().isEmpty()
         || !event->commitString().isEmpty();
+    const QString commitString = event->commitString();
+    const bool insertAutoSpace = imeEdits && !isReadOnly() && !hadSelection
+        && !commitString.isEmpty()
+        && shouldInsertCjkLatinSpace(leadingCodePoint(commitString));
     QTextCursor group(document());
     group.beginEditBlock();
     if (imeEdits)
@@ -4627,6 +4703,10 @@ void NoteEditor::inputMethodEvent(QInputMethodEvent *event)
         }
     }
     const int oldCharCount = document()->characterCount();
+    if (insertAutoSpace) {
+        event->setCommitString(QStringLiteral(" ") + commitString,
+                               event->replacementStart(), event->replacementLength());
+    }
     QTextEdit::inputMethodEvent(event);
     if (imeEdits && !snapshots.isEmpty()) {
         synchronizeAnchorsAfterEdit(snapshots, editRangeStart, editRangeEnd, oldCharCount);

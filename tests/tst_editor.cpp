@@ -45,6 +45,14 @@ void typeText(QWidget *widget, const QString &text)
     }
 }
 
+void commitImeText(QWidget *widget, const QString &text)
+{
+    QInputMethodEvent ime;
+    ime.setCommitString(text);
+    QApplication::sendEvent(widget, &ime);
+    QApplication::processEvents();
+}
+
 bool hasVisibleBackgroundForTest(const QBrush &brush)
 {
     return brush.style() != Qt::NoBrush && brush.color().alpha() > 0;
@@ -1032,6 +1040,165 @@ private slots:
         editor.setTextCursor(cursor);
     }
 
+    void autoSpaceBetweenChineseAndLatin()
+    {
+        NoteEditor editor;
+        editor.resize(500, 300);
+        editor.show();
+        editor.setEditing(true);
+        editor.setFocus();
+
+        typeText(&editor, QStringLiteral("中文"));
+        QTest::keyClicks(&editor, QStringLiteral("abc"));
+        QCOMPARE(editor.toPlainText(), QStringLiteral("中文 abc"));
+
+        // Existing spaces and consecutive characters of the same script do
+        // not add another space.
+        QTest::keyClicks(&editor, QStringLiteral(" def"));
+        QCOMPARE(editor.toPlainText(), QStringLiteral("中文 abc def"));
+        typeText(&editor, QStringLiteral("中文"));
+        QCOMPARE(editor.toPlainText(), QStringLiteral("中文 abc def 中文"));
+
+        // The space is inserted at the caret, including in the middle of a line.
+        editor.setPlainText(QStringLiteral("中文abc"));
+        QTextCursor middle(editor.document());
+        middle.setPosition(2);
+        editor.setTextCursor(middle);
+        QTest::keyClicks(&editor, QStringLiteral("x"));
+        QCOMPARE(editor.toPlainText(), QStringLiteral("中文 xabc"));
+
+        // Key input and IME commits are each one undo step with the space.
+        editor.setPlainText(QStringLiteral("中文"));
+        QTextCursor end(editor.document());
+        end.movePosition(QTextCursor::End);
+        editor.setTextCursor(end);
+        QTest::keyClicks(&editor, QStringLiteral("a"));
+        QCOMPARE(editor.toPlainText(), QStringLiteral("中文 a"));
+        editor.undo();
+        QCOMPARE(editor.toPlainText(), QStringLiteral("中文"));
+        editor.redo();
+        QCOMPARE(editor.toPlainText(), QStringLiteral("中文 a"));
+
+        editor.setPlainText(QStringLiteral("abc"));
+        end = editor.textCursor();
+        end.movePosition(QTextCursor::End);
+        editor.setTextCursor(end);
+        commitImeText(&editor, QStringLiteral("中文"));
+        QCOMPARE(editor.toPlainText(), QStringLiteral("abc 中文"));
+        editor.undo();
+        QCOMPARE(editor.toPlainText(), QStringLiteral("abc"));
+        editor.redo();
+        QCOMPARE(editor.toPlainText(), QStringLiteral("abc 中文"));
+
+        editor.setPlainText(QStringLiteral("中文"));
+        end = editor.textCursor();
+        end.movePosition(QTextCursor::End);
+        editor.setTextCursor(end);
+        commitImeText(&editor, QStringLiteral("abc"));
+        QCOMPARE(editor.toPlainText(), QStringLiteral("中文 abc"));
+
+        // An in-progress preedit does not add a space until it is committed.
+        editor.setPlainText(QStringLiteral("abc"));
+        end = editor.textCursor();
+        end.movePosition(QTextCursor::End);
+        editor.setTextCursor(end);
+        QInputMethodEvent preedit(QStringLiteral("zhongwen"), {});
+        QApplication::sendEvent(&editor, &preedit);
+        QCOMPARE(editor.toPlainText(), QStringLiteral("abc"));
+        commitImeText(&editor, QStringLiteral("中文"));
+        QCOMPARE(editor.toPlainText(), QStringLiteral("abc 中文"));
+        editor.undo();
+        QCOMPARE(editor.toPlainText(), QStringLiteral("abc"));
+
+        // Supplementary-plane Han characters are surrogate pairs in UTF-16.
+        editor.setPlainText(QStringLiteral("abc"));
+        end = editor.textCursor();
+        end.movePosition(QTextCursor::End);
+        editor.setTextCursor(end);
+        commitImeText(&editor, QStringLiteral("𠮷"));
+        QCOMPARE(editor.toPlainText(), QStringLiteral("abc 𠮷"));
+        QTest::keyClicks(&editor, QStringLiteral("x"));
+        QCOMPARE(editor.toPlainText(), QStringLiteral("abc 𠮷 x"));
+
+        // Replacing a selection stays literal; no space is injected.
+        editor.setPlainText(QStringLiteral("中文abc"));
+        QTextCursor selection(editor.document());
+        selection.setPosition(2);
+        selection.setPosition(5, QTextCursor::KeepAnchor);
+        editor.setTextCursor(selection);
+        QTest::keyClicks(&editor, QStringLiteral("x"));
+        QCOMPARE(editor.toPlainText(), QStringLiteral("中文x"));
+    }
+
+    void autoSpaceSkipsCodeBlocks()
+    {
+        NoteEditor editor;
+        editor.resize(500, 300);
+        editor.show();
+        editor.setEditing(true);
+        editor.setFocus();
+        editor.setPlainText(QStringLiteral("中文"));
+        QTextCursor end(editor.document());
+        end.movePosition(QTextCursor::End);
+        editor.setTextCursor(end);
+        editor.toggleCodeBlock();
+        QTest::keyClicks(&editor, QStringLiteral("abc"));
+        QCOMPARE(editor.toPlainText(), QStringLiteral("中文abc"));
+
+        NoteEditor imeEditor;
+        imeEditor.resize(500, 300);
+        imeEditor.show();
+        imeEditor.setEditing(true);
+        imeEditor.setFocus();
+        imeEditor.setPlainText(QStringLiteral("abc"));
+        end = imeEditor.textCursor();
+        end.movePosition(QTextCursor::End);
+        imeEditor.setTextCursor(end);
+        imeEditor.toggleCodeBlock();
+        commitImeText(&imeEditor, QStringLiteral("中文"));
+        QCOMPARE(imeEditor.toPlainText(), QStringLiteral("abc中文"));
+
+        NoteEditor inlineEditor;
+        inlineEditor.resize(500, 300);
+        inlineEditor.show();
+        inlineEditor.setEditing(true);
+        inlineEditor.setFocus();
+        inlineEditor.setPlainText(QStringLiteral("中文"));
+        inlineEditor.selectAll();
+        inlineEditor.toggleInlineCode();
+        end = QTextCursor(inlineEditor.document());
+        end.setPosition(2);
+        inlineEditor.setTextCursor(end);
+        QTest::keyClicks(&inlineEditor, QStringLiteral("abc"));
+        QCOMPARE(inlineEditor.toPlainText(), QStringLiteral("中文 abc"));
+        QVERIFY(inlineEditor.currentCharFormat().fontFixedPitch());
+        for (int i = 0; i < inlineEditor.toPlainText().size(); ++i) {
+            QTextCursor probe(inlineEditor.document());
+            probe.setPosition(i + 1);
+            QVERIFY(probe.charFormat().fontFixedPitch());
+        }
+
+        NoteEditor inlineImeEditor;
+        inlineImeEditor.resize(500, 300);
+        inlineImeEditor.show();
+        inlineImeEditor.setEditing(true);
+        inlineImeEditor.setFocus();
+        inlineImeEditor.setPlainText(QStringLiteral("abc"));
+        inlineImeEditor.selectAll();
+        inlineImeEditor.toggleInlineCode();
+        end = QTextCursor(inlineImeEditor.document());
+        end.setPosition(3);
+        inlineImeEditor.setTextCursor(end);
+        commitImeText(&inlineImeEditor, QStringLiteral("中文"));
+        QCOMPARE(inlineImeEditor.toPlainText(), QStringLiteral("abc 中文"));
+        QVERIFY(inlineImeEditor.currentCharFormat().fontFixedPitch());
+        for (int i = 0; i < inlineImeEditor.toPlainText().size(); ++i) {
+            QTextCursor probe(inlineImeEditor.document());
+            probe.setPosition(i + 1);
+            QVERIFY(probe.charFormat().fontFixedPitch());
+        }
+    }
+
     void inlineCodePillDoesNotOverlapFollowingText()
     {
         NoteEditor editor;
@@ -1079,6 +1246,45 @@ private slots:
                      qPrintable(QStringLiteral("pill overlaps following text at x=%1, pixel=(%2,%3,%4)")
                                     .arg(x).arg(pixel.red()).arg(pixel.green()).arg(pixel.blue())));
         }
+    }
+
+    void autoSpaceRespectsReadOnly()
+    {
+        NoteEditor editor;
+        editor.resize(500, 300);
+        editor.show();
+        editor.setPlainText(QStringLiteral("中文"));
+        editor.setEditing(false);
+        commitImeText(&editor, QStringLiteral("abc"));
+        QCOMPARE(editor.toPlainText(), QStringLiteral("中文"));
+    }
+
+    void autoSpaceAfterUrlKeepsAnchor()
+    {
+        const QString url = QStringLiteral("https://example.com");
+        NoteEditor editor;
+        editor.resize(500, 300);
+        editor.show();
+        editor.setEditing(true);
+        editor.setFocus();
+        paste(editor, url);
+        QTextCursor end = editor.textCursor();
+        end.movePosition(QTextCursor::End);
+        editor.setTextCursor(end);
+        commitImeText(&editor, QStringLiteral("中文"));
+        QCOMPARE(editor.toPlainText(), url + QStringLiteral(" 中文"));
+        for (int i = 0; i < url.size(); ++i) {
+            QTextCursor probe(editor.document());
+            probe.setPosition(i + 1);
+            QVERIFY(probe.charFormat().isAnchor());
+        }
+        for (int i = url.size(); i < editor.toPlainText().size(); ++i) {
+            QTextCursor probe(editor.document());
+            probe.setPosition(i + 1);
+            QVERIFY(!probe.charFormat().isAnchor());
+        }
+        editor.undo();
+        QCOMPARE(editor.toPlainText(), url);
     }
 
     // Indenting an item must carry its whole subtree, otherwise a collapsed

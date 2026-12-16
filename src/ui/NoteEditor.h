@@ -640,6 +640,11 @@ private:
     void preparePlainInputAfterLink();
 
     /**
+     * @brief Returns whether a space is needed before the next typed code point.
+     */
+    bool shouldInsertCjkLatinSpace(char32_t next) const;
+
+    /**
      * @brief Inserts text with bare safe links converted to anchors.
      */
     void insertTextWithLinks(QTextCursor &cursor, const QString &text,
