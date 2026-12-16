@@ -645,14 +645,24 @@ private:
     bool shouldInsertCjkLatinSpace(char32_t next) const;
 
     /**
-     * @brief Returns whether the collapsed cursor sits at the end of inline code.
+     * @brief Ensures inline code runs have protected spaces before and after.
      */
-    bool atInlineCodeEndBoundary() const;
+    void normalizeInlineCodeSpaces();
 
     /**
-     * @brief Switches the insertion format from inline code to body text.
+     * @brief Returns whether a position is a forced inline-code separator space.
      */
-    void leaveInlineCodeFormat();
+    bool isProtectedInlineCodeSpaceAt(int position) const;
+
+    /**
+     * @brief Returns whether a position is an auto-inserted separator space.
+     */
+    bool isAutoInlineCodeSeparatorAt(int position) const;
+
+    /**
+     * @brief Clears the separator marker from the current typing format.
+     */
+    void clearInlineCodeSeparatorFormat();
 
     /**
      * @brief Inserts text with bare safe links converted to anchors.

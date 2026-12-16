@@ -132,6 +132,7 @@ constexpr qreal CodeBlockOuterMargin = 2.0;
 constexpr qreal CodeBlockRadius = 4.0;
 constexpr qreal InlineCodePillOverhang = 5.0;
 constexpr int CodeBlockProperty = QTextFormat::UserProperty + 2;
+constexpr int InlineCodeSeparatorProperty = QTextFormat::UserProperty + 3;
 
 const QString &horizontalRuleText()
 {
@@ -166,6 +167,28 @@ bool blocksShareContainer(const QTextBlock &left, const QTextBlock &right)
 bool isCodeBlockFormat(const QTextBlockFormat &format)
 {
     return format.boolProperty(CodeBlockProperty) || hasVisibleBackground(format.background());
+}
+
+bool isCodeBlockText(const QTextBlock &block)
+{
+    if (!block.isValid())
+        return false;
+    if (isCodeBlockFormat(block.blockFormat()))
+        return true;
+    if (block.length() <= 1)
+        return false;
+    QTextCursor probe(block);
+    const int end = block.position() + block.text().size();
+    for (int position = block.position(); position < end; ++position) {
+        probe.setPosition(position + 1);
+        const QTextCharFormat format = probe.charFormat();
+        if (format.fontFixedPitch()
+            && format.fontFamilies().toStringList() == Theme::codeFontFamilies()
+            && qAbs(format.fontPointSize() - CodeBlockPointSize) < 0.01) {
+            return true;
+        }
+    }
+    return false;
 }
 
 qreal targetLineHeightPixels(const QTextBlockFormat &format, qreal basePointSize)
@@ -1642,6 +1665,7 @@ void NoteEditor::runCleanDocumentTransaction(const std::function<void()> &edit)
         const QSignalBlocker blocker(this);
         edit();
         normalizeBlockLayout();
+        normalizeInlineCodeSpaces();
     }
     document()->setUndoRedoEnabled(previous);
     document()->clearUndoRedoStacks();
@@ -2131,6 +2155,7 @@ void NoteEditor::insertTable(int rows, int columns)
     cursor = table->cellAt(0, 0).firstCursorPosition();
     setTextCursor(cursor);
     normalizeBlockLayout();
+    normalizeInlineCodeSpaces();
     cursor.endEditBlock();
     emit formatStateChanged();
 }
@@ -2600,15 +2625,21 @@ void NoteEditor::toggleTodoAtBlock(const QTextBlock &block)
 
 void NoteEditor::toggleInlineCode()
 {
+    if (isReadOnly())
+        return;
     QTextCursor cursor = textCursor();
+    const bool hadSelection = cursor.hasSelection();
+    const int selectionStart = cursor.selectionStart();
+    const int selectionEnd = cursor.selectionEnd();
     bool code = isCodeCharFormat(currentCharFormat());
-    if (cursor.hasSelection()) {
+    int runStart = selectionStart;
+    int runEnd = selectionEnd;
+    if (hadSelection) {
         // Toggle off only when the whole selection is inline code; a mixed
         // selection first becomes code, then the next press removes it all.
         code = true;
         QTextCursor probe(document());
-        for (int position = cursor.selectionStart(); position < cursor.selectionEnd();
-             ++position) {
+        for (int position = selectionStart; position < selectionEnd; ++position) {
             probe.setPosition(position + 1);
             if (!isCodeCharFormat(probe.charFormat())) {
                 code = false;
@@ -2630,48 +2661,106 @@ void NoteEditor::toggleInlineCode()
             probe.setPosition(charPosition + 1);
             return isCodeCharFormat(probe.charFormat());
         };
-        int runStart = position;
-        int runEnd = position;
+        runStart = position;
+        runEnd = position;
         while (runStart > blockStart && charIsCode(runStart - 1))
             --runStart;
         while (runEnd < blockEnd && charIsCode(runEnd))
             ++runEnd;
-        if (runStart < runEnd) {
-            QTextCharFormat format;
-            format.setFontFamilies(bodyFontFamilies());
-            format.setFontPointSize(m_baseFontPointSize);
-            format.setFontFixedPitch(false);
-            format.setBackground(Qt::transparent);
-            QTextCursor range(document());
-            range.setPosition(runStart);
-            range.setPosition(runEnd, QTextCursor::KeepAnchor);
-            range.mergeCharFormat(format);
-            emit formatStateChanged();
-            return;
-        }
+        if (runStart < runEnd)
+            code = true;
     }
 
-    QTextCharFormat format;
-    if (code) {
-        format.setFontFamilies(bodyFontFamilies());
-        format.setFontPointSize(m_baseFontPointSize);
-        format.setFontFixedPitch(false);
-        format.setBackground(Qt::transparent);
+    QTextCharFormat plain;
+    plain.setFontFamilies(bodyFontFamilies());
+    plain.setFontPointSize(m_baseFontPointSize);
+    plain.setFontFixedPitch(false);
+    plain.setBackground(Qt::transparent);
+    plain.setAnchor(false);
+    plain.setAnchorHref(QString());
+    plain.setFontUnderline(false);
+    plain.setForeground(m_palette.ink);
+
+    QTextCharFormat codeFormat;
+    codeFormat.setFontFamilies(Theme::codeFontFamilies());
+    codeFormat.setFontPointSize(m_baseFontPointSize);
+    codeFormat.setFontFixedPitch(true);
+    // Inline code is plain text inside a code pill, not a hyperlink.
+    codeFormat.setAnchor(false);
+    codeFormat.setAnchorHref(QString());
+    codeFormat.setFontUnderline(false);
+    codeFormat.setForeground(m_palette.ink);
+    // Alpha 1 is a persistence marker for HTML round trips; the visible
+    // pill is painted by paintEvent.
+    codeFormat.setBackground(QColor(0, 0, 0, 1));
+
+    QTextCursor edit(document());
+    edit.beginEditBlock();
+
+    auto removeAutoSeparators = [this](QList<int> positions, int &start, int &end) {
+        std::sort(positions.begin(), positions.end(), std::greater<int>());
+        positions.erase(std::unique(positions.begin(), positions.end()), positions.end());
+        for (int position : positions) {
+            QTextCursor remove(document());
+            remove.setPosition(position);
+            remove.movePosition(QTextCursor::Right, QTextCursor::KeepAnchor);
+            remove.removeSelectedText();
+            if (position < start)
+                --start;
+            if (position < end)
+                --end;
+        }
+    };
+
+    if (hadSelection && code) {
+        int start = selectionStart;
+        int end = selectionEnd;
+        QList<int> separators;
+        if (isAutoInlineCodeSeparatorAt(start - 1))
+            separators.append(start - 1);
+        if (isAutoInlineCodeSeparatorAt(end))
+            separators.append(end);
+        removeAutoSeparators(separators, start, end);
+        QTextCursor range(document());
+        range.setPosition(start);
+        range.setPosition(end, QTextCursor::KeepAnchor);
+        range.mergeCharFormat(plain);
+        setTextCursor(range);
+        normalizeInlineCodeSpaces();
+    } else if (hadSelection) {
+        QTextCursor range(document());
+        range.setPosition(selectionStart);
+        range.setPosition(selectionEnd, QTextCursor::KeepAnchor);
+        range.mergeCharFormat(codeFormat);
+        setTextCursor(range);
+        normalizeInlineCodeSpaces();
+    } else if (runStart < runEnd) {
+        int start = runStart;
+        int end = runEnd;
+        int newCursor = cursor.position();
+        QList<int> separators;
+        if (isAutoInlineCodeSeparatorAt(start - 1))
+            separators.append(start - 1);
+        if (isAutoInlineCodeSeparatorAt(end))
+            separators.append(end);
+        removeAutoSeparators(separators, start, end);
+        for (int position : separators) {
+            if (position < newCursor)
+                --newCursor;
+        }
+        QTextCursor range(document());
+        range.setPosition(start);
+        range.setPosition(end, QTextCursor::KeepAnchor);
+        range.mergeCharFormat(plain);
+        QTextCursor restored(document());
+        restored.setPosition(std::clamp(newCursor, 0, document()->characterCount() - 1));
+        setTextCursor(restored);
+        normalizeInlineCodeSpaces();
     } else {
-        format.setFontFamilies(Theme::codeFontFamilies());
-        format.setFontPointSize(m_baseFontPointSize);
-        format.setFontFixedPitch(true);
-        // Inline code is plain text inside a code pill, not a hyperlink.
-        format.setAnchor(false);
-        format.setAnchorHref(QString());
-        format.setFontUnderline(false);
-        format.setForeground(m_palette.ink);
-        // Alpha 1 is a persistence marker for HTML round trips; the visible
-        // pill is painted by paintEvent.
-        format.setBackground(QColor(0, 0, 0, 1));
+        mergeCurrentCharFormat(code ? plain : codeFormat);
     }
-    mergeCurrentCharFormat(format);
     emit formatStateChanged();
+    edit.endEditBlock();
 }
 
 void NoteEditor::toggleCodeBlock()
@@ -3678,14 +3767,17 @@ void NoteEditor::insertLink()
     QUrl url(text);
     if (url.scheme().isEmpty())
         url = QUrl(QStringLiteral("https://") + text);
+    QTextCursor edit(document());
+    edit.beginEditBlock();
+    QTextCursor cursor = textCursor();
     if (url.scheme() != QLatin1String("http") && url.scheme() != QLatin1String("https")
         && url.scheme() != QLatin1String("mailto")) {
-        QTextCursor cursor = textCursor();
         cursor.insertText(text);
+        normalizeInlineCodeSpaces();
+        edit.endEditBlock();
         return;
     }
     QString label = url.scheme() == QLatin1String("mailto") ? url.path() : url.toString();
-    QTextCursor cursor = textCursor();
     if (!cursor.hasSelection()) {
         cursor.insertText(label);
         // mergeCharFormat without a selection only changes the format of the
@@ -3696,6 +3788,8 @@ void NoteEditor::insertLink()
     cursor.clearSelection();
     setTextCursor(cursor);
     resetLinkCharFormat();
+    normalizeInlineCodeSpaces();
+    edit.endEditBlock();
 }
 
 void NoteEditor::setImageWidth(int percent)
@@ -3804,6 +3898,7 @@ void NoteEditor::insertImagePath(const QString &path)
     applyLineHeight(afterBlock);
     cursor.setBlockFormat(afterBlock);
     normalizeBlockLayout();
+    normalizeInlineCodeSpaces();
     cursor.endEditBlock();
     setTextCursor(cursor); // keep typing after the image paragraph
 }
@@ -3826,6 +3921,7 @@ void NoteEditor::insertHorizontalRule()
     applyLineHeight(afterBlock);
     cursor.setBlockFormat(afterBlock);
     normalizeBlockLayout();
+    normalizeInlineCodeSpaces();
     cursor.endEditBlock();
     setTextCursor(cursor);
 }
@@ -3862,6 +3958,7 @@ void NoteEditor::clearFormatting()
         list->remove(textCursor().block());
     setHeadingLevel(0);
     normalizeBlockLayout();
+    normalizeInlineCodeSpaces();
     edit.endEditBlock();
     emit formatStateChanged();
 }
@@ -3942,27 +4039,31 @@ bool NoteEditor::tryInlineMarkdownAfterTyping(const QString &marker, const std::
     if (content.isEmpty())
         return false;
 
-    QTextCursor contentCursor(block);
-    contentCursor.beginEditBlock(); // one undo step for marker removal plus formatting
-    contentCursor.setPosition(block.position() + openStart + marker.size());
-    contentCursor.setPosition(block.position() + closeStart, QTextCursor::KeepAnchor);
-    setTextCursor(contentCursor);
-    apply();
-
+    QTextCursor edit(document());
+    edit.beginEditBlock(); // one undo step for marker removal plus formatting
     QTextCursor removeClose(block);
     removeClose.setPosition(block.position() + closeStart);
     removeClose.setPosition(block.position() + closeStart + marker.size(), QTextCursor::KeepAnchor);
     removeClose.removeSelectedText();
-
-    QTextCursor removeOpen(block);
+    QTextCursor removeOpen(document());
     removeOpen.setPosition(block.position() + openStart);
     removeOpen.setPosition(block.position() + openStart + marker.size(), QTextCursor::KeepAnchor);
     removeOpen.removeSelectedText();
 
-    QTextCursor after(block);
-    after.setPosition(block.position() + openStart + content.size());
+    const int contentStart = block.position() + openStart;
+    QTextCursor contentCursor(document());
+    contentCursor.setPosition(contentStart);
+    contentCursor.setPosition(contentStart + content.size(), QTextCursor::KeepAnchor);
+    setTextCursor(contentCursor);
+    apply();
+
+    QTextCursor after = textCursor();
+    if (after.hasSelection())
+        after.setPosition(after.selectionEnd());
+    else
+        after.setPosition(contentStart + content.size());
     setTextCursor(after);
-    contentCursor.endEditBlock();
+    edit.endEditBlock();
     return true;
 }
 
@@ -4058,7 +4159,7 @@ void NoteEditor::preparePlainInputAfterLink()
 bool NoteEditor::shouldInsertCjkLatinSpace(char32_t next) const
 {
     const QTextCursor cursor = textCursor();
-    if (isReadOnly() || isCodeBlockFormat(cursor.blockFormat()))
+    if (isReadOnly() || isCodeBlockText(cursor.block()))
         return false;
     if (cursor.hasSelection())
         return false;
@@ -4069,42 +4170,211 @@ bool NoteEditor::shouldInsertCjkLatinSpace(char32_t next) const
     return needsCjkLatinSpace(codePointBefore(text, position), next);
 }
 
-bool NoteEditor::atInlineCodeEndBoundary() const
+bool NoteEditor::isAutoInlineCodeSeparatorAt(int position) const
 {
-    const QTextCursor cursor = textCursor();
-    if (cursor.hasSelection())
+    if (!document() || position < 0 || position >= document()->characterCount() - 1)
         return false;
-    const QTextBlock block = cursor.block();
-    if (isCodeBlockFormat(block.blockFormat()))
+    if (document()->characterAt(position) != QLatin1Char(' '))
         return false;
-    const int position = cursor.position();
-    if (position <= block.position())
-        return false;
-    QTextCursor previous(document());
-    previous.setPosition(position);
-    if (!isCodeCharFormat(previous.charFormat()))
-        return false;
-    const int blockTextEnd = block.position() + block.text().size();
-    if (position < blockTextEnd) {
-        QTextCursor next(document());
-        next.setPosition(position + 1);
-        if (isCodeCharFormat(next.charFormat()))
-            return false;
-    }
-    return true;
+    QTextCursor probe(document());
+    probe.setPosition(position + 1);
+    return probe.charFormat().property(InlineCodeSeparatorProperty).toBool();
 }
 
-void NoteEditor::leaveInlineCodeFormat()
+bool NoteEditor::isProtectedInlineCodeSpaceAt(int position) const
 {
-    if (isReadOnly())
+    if (!document() || position < 0 || position >= document()->characterCount() - 1)
+        return false;
+    if (document()->characterAt(position) != QLatin1Char(' '))
+        return false;
+    const QTextBlock block = document()->findBlock(position);
+    if (!block.isValid() || isCodeBlockText(block))
+        return false;
+    QTextCursor spaceProbe(document());
+    spaceProbe.setPosition(position + 1);
+    // A space inside an inline code run is code content, not a separator.
+    if (isCodeCharFormat(spaceProbe.charFormat()))
+        return false;
+    const int blockStart = block.position();
+    const int blockEnd = blockStart + block.text().size();
+    auto charIsCode = [this, blockStart, blockEnd](int charPosition) {
+        if (charPosition < blockStart || charPosition >= blockEnd)
+            return false;
+        QTextCursor probe(document());
+        probe.setPosition(charPosition + 1);
+        return isCodeCharFormat(probe.charFormat());
+    };
+    return charIsCode(position - 1) || charIsCode(position + 1);
+}
+
+void NoteEditor::normalizeInlineCodeSpaces()
+{
+    if (!document())
         return;
-    QTextCharFormat format;
-    format.setFontFamilies(bodyFontFamilies());
-    format.setFontPointSize(m_baseFontPointSize);
-    format.setFontFixedPitch(false);
-    format.setBackground(Qt::transparent);
-    mergeCurrentCharFormat(format);
-    emit formatStateChanged();
+    QTextCursor edit(document());
+    edit.beginEditBlock();
+
+    // Remove auto-inserted separators whose adjacent inline code has vanished.
+    QList<int> orphans;
+    for (QTextBlock block = document()->firstBlock(); block.isValid(); block = block.next()) {
+        if (isCodeBlockText(block))
+            continue;
+        const QString text = block.text();
+        const int blockStart = block.position();
+        auto charIsCode = [this, blockStart, &text](int local) {
+            if (local < 0 || local >= static_cast<int>(text.size()))
+                return false;
+            QTextCursor probe(document());
+            probe.setPosition(blockStart + local + 1);
+            return isCodeCharFormat(probe.charFormat());
+        };
+        for (int index = 0; index < static_cast<int>(text.size()); ++index) {
+            if (text.at(index) != QLatin1Char(' '))
+                continue;
+            QTextCursor probe(document());
+            probe.setPosition(blockStart + index + 1);
+            if (!probe.charFormat().property(InlineCodeSeparatorProperty).toBool())
+                continue;
+            if (!charIsCode(index - 1) && !charIsCode(index + 1))
+                orphans.append(blockStart + index);
+        }
+    }
+    if (!orphans.isEmpty()) {
+        const QTextCursor before = textCursor();
+        const int oldAnchor = before.anchor();
+        const int oldPosition = before.position();
+        std::sort(orphans.begin(), orphans.end(), std::greater<int>());
+        for (int position : orphans) {
+            QTextCursor remove(document());
+            remove.setPosition(position);
+            remove.movePosition(QTextCursor::Right, QTextCursor::KeepAnchor);
+            remove.removeSelectedText();
+        }
+        auto mapRemoved = [&orphans](int position) {
+            int mapped = position;
+            for (int removed : orphans) {
+                if (removed < position)
+                    --mapped;
+            }
+            return mapped;
+        };
+        QTextCursor restored(document());
+        const int newAnchor = mapRemoved(oldAnchor);
+        const int newPosition = mapRemoved(oldPosition);
+        restored.setPosition(newAnchor);
+        if (newAnchor != newPosition)
+            restored.setPosition(newPosition, QTextCursor::KeepAnchor);
+        setTextCursor(restored);
+    }
+
+    struct Insertion
+    {
+        int position = 0;
+        bool leading = false;
+    };
+    QList<Insertion> insertions;
+    for (QTextBlock block = document()->firstBlock(); block.isValid(); block = block.next()) {
+        if (isCodeBlockText(block))
+            continue;
+        const QString text = block.text();
+        int index = 0;
+        while (index < static_cast<int>(text.size())) {
+            QTextCursor probe(document());
+            probe.setPosition(block.position() + index + 1);
+            if (!isCodeCharFormat(probe.charFormat())) {
+                ++index;
+                continue;
+            }
+            const int runStart = index;
+            while (index < static_cast<int>(text.size())) {
+                probe.setPosition(block.position() + index + 1);
+                if (!isCodeCharFormat(probe.charFormat()))
+                    break;
+                ++index;
+            }
+            const int runEnd = index;
+            const bool needsLeading = runStart == 0 || !text.at(runStart - 1).isSpace();
+            const bool needsTrailing = runEnd == static_cast<int>(text.size())
+                || !text.at(runEnd).isSpace();
+            if (needsLeading)
+                insertions.append({block.position() + runStart, true});
+            if (needsTrailing)
+                insertions.append({block.position() + runEnd, false});
+        }
+    }
+    if (!insertions.isEmpty()) {
+        const QTextCursor before = textCursor();
+        const int oldAnchor = before.anchor();
+        const int oldPosition = before.position();
+        std::sort(insertions.begin(), insertions.end(),
+                  [](const Insertion &left, const Insertion &right) {
+                      if (left.position != right.position)
+                          return left.position > right.position;
+                      return left.leading > right.leading;
+                  });
+
+        QTextCharFormat separator;
+        separator.setFontFamilies(bodyFontFamilies());
+        separator.setFontPointSize(m_baseFontPointSize);
+        separator.setFontFixedPitch(false);
+        separator.setBackground(Qt::transparent);
+        separator.setForeground(m_palette.ink);
+        separator.setAnchor(false);
+        separator.setAnchorHref(QString());
+        separator.setFontUnderline(false);
+        separator.setProperty(InlineCodeSeparatorProperty, true);
+
+        for (const Insertion &insertion : insertions) {
+            edit.setPosition(insertion.position);
+            edit.insertText(QStringLiteral(" "), separator);
+        }
+
+        auto mapPosition = [&insertions](int position) {
+            int mapped = position;
+            for (const Insertion &insertion : insertions) {
+                if (insertion.leading) {
+                    if (insertion.position <= position)
+                        ++mapped;
+                } else if (insertion.position < position) {
+                    ++mapped;
+                }
+            }
+            return mapped;
+        };
+        QTextCursor restored(document());
+        const int newAnchor = mapPosition(oldAnchor);
+        const int newPosition = mapPosition(oldPosition);
+        restored.setPosition(newAnchor);
+        if (newAnchor != newPosition)
+            restored.setPosition(newPosition, QTextCursor::KeepAnchor);
+        setTextCursor(restored);
+    }
+    edit.endEditBlock();
+    clearInlineCodeSeparatorFormat();
+}
+
+void NoteEditor::clearInlineCodeSeparatorFormat()
+{
+    const QTextCharFormat current = currentCharFormat();
+    if (!current.hasProperty(InlineCodeSeparatorProperty))
+        return;
+    QTextCharFormat plain = current;
+    plain.clearProperty(InlineCodeSeparatorProperty);
+    const QTextCursor cursor = textCursor();
+    if (!cursor.hasSelection()) {
+        setCurrentCharFormat(plain);
+        return;
+    }
+    const int anchor = cursor.anchor();
+    const int position = cursor.position();
+    QTextCursor collapsed(document());
+    collapsed.setPosition(position);
+    setTextCursor(collapsed);
+    setCurrentCharFormat(plain);
+    QTextCursor restored(document());
+    restored.setPosition(anchor);
+    restored.setPosition(position, QTextCursor::KeepAnchor);
+    setTextCursor(restored);
 }
 
 void NoteEditor::keyPressEvent(QKeyEvent *event)
@@ -4134,6 +4404,31 @@ void NoteEditor::keyPressEvent(QKeyEvent *event)
         }
         QTextEdit::keyPressEvent(event);
         return;
+    }
+
+    clearInlineCodeSeparatorFormat();
+
+    if (event->key() == Qt::Key_Backspace || event->key() == Qt::Key_Delete) {
+        const QTextCursor cursor = textCursor();
+        bool protectedOnly = true;
+        if (!cursor.hasSelection()) {
+            const int position = cursor.position();
+            protectedOnly = event->key() == Qt::Key_Backspace
+                ? isProtectedInlineCodeSpaceAt(position - 1)
+                : isProtectedInlineCodeSpaceAt(position);
+        } else {
+            for (int position = cursor.selectionStart(); position < cursor.selectionEnd();
+                 ++position) {
+                if (!isProtectedInlineCodeSpaceAt(position)) {
+                    protectedOnly = false;
+                    break;
+                }
+            }
+        }
+        if (protectedOnly) {
+            event->accept();
+            return;
+        }
     }
 
     if (handleSlashKey(event))
@@ -4480,12 +4775,6 @@ void NoteEditor::keyPressEvent(QKeyEvent *event)
             || isSinglePrintableCodePoint(event->text()));
     const bool insertAutoSpace = insertsText && !event->text().isEmpty()
         && shouldInsertCjkLatinSpace(leadingCodePoint(event->text()));
-    const bool leaveInlineCodeOnRight = event->key() == Qt::Key_Right
-        && (event->modifiers()
-            & (Qt::ControlModifier | Qt::ShiftModifier | Qt::AltModifier | Qt::MetaModifier))
-            == Qt::NoModifier
-        && !beforeEditCursor.hasSelection()
-        && atInlineCodeEndBoundary();
     const bool textEditKey = !pasteShortcut
         && (insertsText || event->key() == Qt::Key_Backspace || event->key() == Qt::Key_Delete
             || (event->modifiers().testFlag(Qt::ControlModifier)
@@ -4572,10 +4861,6 @@ void NoteEditor::keyPressEvent(QKeyEvent *event)
     if (textEditKey && !snapshots.isEmpty()) {
         synchronizeAnchorsAfterEdit(snapshots, editStart, editEnd, oldCharCount);
     }
-    if (leaveInlineCodeOnRight && !textCursor().hasSelection()
-        && atInlineCodeEndBoundary()) {
-        leaveInlineCodeFormat();
-    }
 
     if (event->text() == QLatin1String("*")) {
         if (!tryInlineMarkdownAfterTyping(QStringLiteral("**"), [this] { toggleBold(); }))
@@ -4647,9 +4932,10 @@ void NoteEditor::keyPressEvent(QKeyEvent *event)
     }
 
     if ((event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter)) {
-        // Qt may copy the previous character's link format onto the new empty
-        // paragraph (including a continued list marker). Clear it so the next
-        // line starts as ordinary ink instead of inheriting link underline.
+        // Qt may copy the previous character's link or inline-code format onto
+        // the new paragraph. Normalize separators first, then clear both block
+        // and typing formats so the next line starts as ordinary ink.
+        normalizeInlineCodeSpaces();
         QTextCursor cursor = textCursor();
         if (!cursor.hasSelection() && cursor.block().text().isEmpty()) {
             auto withoutLink = [this](QTextCharFormat format) {
@@ -4657,15 +4943,24 @@ void NoteEditor::keyPressEvent(QKeyEvent *event)
                 format.setAnchorHref(QString());
                 format.setFontUnderline(false);
                 format.setForeground(m_palette.ink);
+                format.clearProperty(InlineCodeSeparatorProperty);
+                if (isCodeCharFormat(format)) {
+                    format.setFontFamilies(bodyFontFamilies());
+                    format.setFontPointSize(m_baseFontPointSize);
+                    format.setFontFixedPitch(false);
+                    format.setBackground(Qt::transparent);
+                }
                 return format;
             };
             bool cleared = false;
             QTextCharFormat blockFormat = cursor.blockCharFormat();
-            if (blockFormat.isAnchor()) {
+            if (blockFormat.isAnchor() || isCodeCharFormat(blockFormat)
+                || blockFormat.hasProperty(InlineCodeSeparatorProperty)) {
                 cursor.setBlockCharFormat(withoutLink(blockFormat));
                 cleared = true;
             }
-            if (cursor.charFormat().isAnchor()) {
+            if (cursor.charFormat().isAnchor() || isCodeCharFormat(cursor.charFormat())
+                || cursor.charFormat().hasProperty(InlineCodeSeparatorProperty)) {
                 const QTextCharFormat plain = withoutLink(cursor.charFormat());
                 setCurrentCharFormat(plain);
                 cleared = true;
@@ -4691,6 +4986,7 @@ void NoteEditor::keyPressEvent(QKeyEvent *event)
         normalizeBlockLayout();
     applyTodoVisibility();
     updateSlashFilter();
+    normalizeInlineCodeSpaces();
     keyGroup.endEditBlock();
 }
 
@@ -4700,6 +4996,7 @@ void NoteEditor::inputMethodEvent(QInputMethodEvent *event)
         event->ignore();
         return;
     }
+    clearInlineCodeSeparatorFormat();
     const QTextBlock beforeBlock = textCursor().block();
     const bool wasTodo = isTodoBlock(beforeBlock);
     const bool beforeRule = beforeBlock.text() == horizontalRuleText();
@@ -4766,6 +5063,8 @@ void NoteEditor::inputMethodEvent(QInputMethodEvent *event)
     if (hadSelection || roleChanged)
         normalizeBlockLayout();
     applyTodoVisibility();
+    if (!commitString.isEmpty())
+        normalizeInlineCodeSpaces();
     group.endEditBlock();
 }
 
@@ -4827,10 +5126,7 @@ void NoteEditor::mousePressEvent(QMouseEvent *event)
                 // to that line's end and blank space below content to the end.
                 setTextCursor(clicked);
                 ensureCursorVisible();
-                if (atInlineCodeEndBoundary()
-                    && event->pos().x() >= cursorRect(textCursor()).left()) {
-                    leaveInlineCodeFormat();
-                }
+                clearInlineCodeSeparatorFormat();
             }
             event->accept();
             return;
@@ -4847,11 +5143,7 @@ void NoteEditor::mousePressEvent(QMouseEvent *event)
             return;
     }
     QTextEdit::mousePressEvent(event);
-    if (event->button() == Qt::LeftButton && !isReadOnly()
-        && !textCursor().hasSelection() && atInlineCodeEndBoundary()
-        && event->pos().x() >= cursorRect(textCursor()).left()) {
-        leaveInlineCodeFormat();
-    }
+    clearInlineCodeSeparatorFormat();
 }
 
 void NoteEditor::mouseMoveEvent(QMouseEvent *event)
@@ -5055,6 +5347,7 @@ void NoteEditor::contextMenuEvent(QContextMenuEvent *event)
     m_imageCursor = imageCursorAt(event->pos());
     if (m_imageCursor.isNull()) {
         QTextEdit::contextMenuEvent(event);
+        normalizeInlineCodeSpaces();
         return;
     }
     QMenu menu(this);
@@ -5117,6 +5410,7 @@ void NoteEditor::insertFromMimeData(const QMimeData *source)
         preparePlainInputAfterLink();
         QTextEdit::insertFromMimeData(mime);
         normalizeBlockLayout();
+        normalizeInlineCodeSpaces();
         edit.endEditBlock();
     };
     const auto insertPlainTextWithLinks = [this](const QMimeData *mime) {
@@ -5143,6 +5437,7 @@ void NoteEditor::insertFromMimeData(const QMimeData *source)
         }
         normalizeBlockLayout();
         applyTodoVisibility();
+        normalizeInlineCodeSpaces();
         edit.endEditBlock();
     };
     if (source->hasHtml()) {
@@ -5185,6 +5480,7 @@ void NoteEditor::insertPastedLink(const QString &label, const QString &href)
 
     normalizeBlockLayout();
     applyTodoVisibility();
+    normalizeInlineCodeSpaces();
     cursor.endEditBlock();
 }
 
@@ -5315,6 +5611,7 @@ void NoteEditor::insertMarkdownText(const QString &text)
     }
 
     normalizeBlockLayout();
+    normalizeInlineCodeSpaces();
     cursor.endEditBlock();
     setTextCursor(cursor);
     normalizeEmptyDocument();

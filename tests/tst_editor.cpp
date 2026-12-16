@@ -58,6 +58,13 @@ bool hasVisibleBackgroundForTest(const QBrush &brush)
     return brush.style() != Qt::NoBrush && brush.color().alpha() > 0;
 }
 
+bool charIsInlineCode(const NoteEditor &editor, int index)
+{
+    QTextCursor probe(editor.document());
+    probe.setPosition(index + 1);
+    return probe.charFormat().fontFixedPitch();
+}
+
 qreal minimumLineHeight(const QTextBlock &block)
 {
     const QTextBlockFormat format = block.blockFormat();
@@ -532,7 +539,7 @@ private slots:
         QVERIFY(block.layout()->lineCount() >= 2);
         QTextFragment fragment;
         for (QTextBlock::iterator it = block.begin(); !it.atEnd(); ++it) {
-            if (it.fragment().isValid()) {
+            if (it.fragment().isValid() && it.fragment().charFormat().fontFixedPitch()) {
                 fragment = it.fragment();
                 break;
             }
@@ -540,18 +547,26 @@ private slots:
         QVERIFY(fragment.isValid());
         const QFontMetricsF metrics(fragment.charFormat().font());
         const qreal pillHeight = QFontInfo(Theme::editorFont(11)).pixelSize() + 4.0;
+        const int fragmentStart = fragment.position() - block.position();
+        const int fragmentEnd = fragmentStart + fragment.length();
 
         for (int lineIndex = 0;
              lineIndex < std::min(2, block.layout()->lineCount()); ++lineIndex) {
             const QTextLine line = block.layout()->lineAt(lineIndex);
+            const int lineStart = line.textStart();
+            const int lineEnd = lineStart + line.textLength();
+            const int segStart = std::max(fragmentStart, lineStart);
+            const int segEnd = std::min(fragmentEnd, lineEnd);
+            if (segStart >= segEnd)
+                continue;
             QTextCursor startCursor(block);
-            startCursor.setPosition(block.position() + line.textStart());
+            startCursor.setPosition(block.position() + lineStart);
             const QRect lineRect = editor.cursorRect(startCursor);
-            QTextCursor endCursor(block);
-            endCursor.setPosition(block.position() + line.textStart() + line.textLength());
+            const qreal baseX = lineRect.x() - line.cursorToX(lineStart);
+            const qreal x2 = baseX + line.cursorToX(segEnd);
             // The pill extends 5px past the code text; +2px lands in its right
             // padding where the column contains only the pill background.
-            const int x = editor.cursorRect(endCursor).x() + 2;
+            const int x = qRound(x2 + 2.0);
             QVERIFY(x >= 0 && x < image.width());
 
             int top = -1;
@@ -1166,17 +1181,17 @@ private slots:
         inlineEditor.setPlainText(QStringLiteral("中文"));
         inlineEditor.selectAll();
         inlineEditor.toggleInlineCode();
+        QCOMPARE(inlineEditor.toPlainText(), QStringLiteral(" 中文 "));
         end = QTextCursor(inlineEditor.document());
-        end.setPosition(2);
+        end.setPosition(3);
         inlineEditor.setTextCursor(end);
         QTest::keyClicks(&inlineEditor, QStringLiteral("abc"));
-        QCOMPARE(inlineEditor.toPlainText(), QStringLiteral("中文 abc"));
+        QCOMPARE(inlineEditor.toPlainText(), QStringLiteral(" 中文 abc "));
         QVERIFY(inlineEditor.currentCharFormat().fontFixedPitch());
-        for (int i = 0; i < inlineEditor.toPlainText().size(); ++i) {
-            QTextCursor probe(inlineEditor.document());
-            probe.setPosition(i + 1);
-            QVERIFY(probe.charFormat().fontFixedPitch());
-        }
+        QVERIFY(!charIsInlineCode(inlineEditor, 0));
+        for (int i = 1; i < inlineEditor.toPlainText().size() - 1; ++i)
+            QVERIFY(charIsInlineCode(inlineEditor, i));
+        QVERIFY(!charIsInlineCode(inlineEditor, inlineEditor.toPlainText().size() - 1));
 
         NoteEditor inlineImeEditor;
         inlineImeEditor.resize(500, 300);
@@ -1186,17 +1201,17 @@ private slots:
         inlineImeEditor.setPlainText(QStringLiteral("abc"));
         inlineImeEditor.selectAll();
         inlineImeEditor.toggleInlineCode();
+        QCOMPARE(inlineImeEditor.toPlainText(), QStringLiteral(" abc "));
         end = QTextCursor(inlineImeEditor.document());
-        end.setPosition(3);
+        end.setPosition(4);
         inlineImeEditor.setTextCursor(end);
         commitImeText(&inlineImeEditor, QStringLiteral("中文"));
-        QCOMPARE(inlineImeEditor.toPlainText(), QStringLiteral("abc 中文"));
+        QCOMPARE(inlineImeEditor.toPlainText(), QStringLiteral(" abc 中文 "));
         QVERIFY(inlineImeEditor.currentCharFormat().fontFixedPitch());
-        for (int i = 0; i < inlineImeEditor.toPlainText().size(); ++i) {
-            QTextCursor probe(inlineImeEditor.document());
-            probe.setPosition(i + 1);
-            QVERIFY(probe.charFormat().fontFixedPitch());
-        }
+        QVERIFY(!charIsInlineCode(inlineImeEditor, 0));
+        for (int i = 1; i < inlineImeEditor.toPlainText().size() - 1; ++i)
+            QVERIFY(charIsInlineCode(inlineImeEditor, i));
+        QVERIFY(!charIsInlineCode(inlineImeEditor, inlineImeEditor.toPlainText().size() - 1));
     }
 
     void inlineCodeExitBoundaryResetsTypingFormat()
@@ -1213,26 +1228,50 @@ private slots:
         selection.setPosition(4, QTextCursor::KeepAnchor);
         editor.setTextCursor(selection);
         editor.toggleInlineCode();
-        QTextCursor end(editor.document());
-        end.setPosition(4);
-        editor.setTextCursor(end);
+        QCOMPARE(editor.toPlainText(), QStringLiteral(" code "));
+        QCOMPARE(editor.textCursor().selectedText(), QStringLiteral("code"));
         QVERIFY(editor.currentCharFormat().fontFixedPitch());
+        QVERIFY(!charIsInlineCode(editor, 0));
+        for (int i = 1; i <= 4; ++i)
+            QVERIFY(charIsInlineCode(editor, i));
+        QVERIFY(!charIsInlineCode(editor, 5));
 
+        // Protected spaces cannot be deleted from either side or by selection.
+        QTextCursor cursor(editor.document());
+        cursor.setPosition(1);
+        editor.setTextCursor(cursor);
+        QTest::keyClick(&editor, Qt::Key_Backspace);
+        QCOMPARE(editor.toPlainText(), QStringLiteral(" code "));
+        cursor.setPosition(0);
+        editor.setTextCursor(cursor);
+        QTest::keyClick(&editor, Qt::Key_Delete);
+        QCOMPARE(editor.toPlainText(), QStringLiteral(" code "));
+        cursor.setPosition(5);
+        editor.setTextCursor(cursor);
+        QTest::keyClick(&editor, Qt::Key_Delete);
+        QCOMPARE(editor.toPlainText(), QStringLiteral(" code "));
+        cursor.setPosition(6);
+        editor.setTextCursor(cursor);
+        QTest::keyClick(&editor, Qt::Key_Backspace);
+        QCOMPARE(editor.toPlainText(), QStringLiteral(" code "));
+        cursor.setPosition(0);
+        cursor.setPosition(1, QTextCursor::KeepAnchor);
+        editor.setTextCursor(cursor);
+        QTest::keyClick(&editor, Qt::Key_Delete);
+        QCOMPARE(editor.toPlainText(), QStringLiteral(" code "));
+
+        // Right at the end of inline code moves past the trailing space.
+        cursor = QTextCursor(editor.document());
+        cursor.setPosition(5);
+        editor.setTextCursor(cursor);
         QTest::keyClick(&editor, Qt::Key_Right);
-        QApplication::processEvents();
+        QCOMPARE(editor.textCursor().position(), 6);
         QVERIFY(!editor.currentCharFormat().fontFixedPitch());
-        QCOMPARE(editor.currentCharFormat().background().color().alpha(), 0);
-        QCOMPARE(editor.toPlainText(), QStringLiteral("code"));
-        for (int i = 0; i < 4; ++i) {
-            QTextCursor probe(editor.document());
-            probe.setPosition(i + 1);
-            QVERIFY(probe.charFormat().fontFixedPitch());
-        }
         QTest::keyClicks(&editor, QStringLiteral("x"));
-        QCOMPARE(editor.toPlainText(), QStringLiteral("codex"));
-        QTextCursor plainProbe(editor.document());
-        plainProbe.setPosition(5);
-        QVERIFY(!plainProbe.charFormat().fontFixedPitch());
+        QCOMPARE(editor.toPlainText(), QStringLiteral(" code x"));
+        QVERIFY(!charIsInlineCode(editor, 6));
+        for (int i = 1; i <= 4; ++i)
+            QVERIFY(charIsInlineCode(editor, i));
 
         // Clicking blank space to the right of the inline code also exits.
         NoteEditor clickEditor;
@@ -1247,73 +1286,272 @@ private slots:
         selection.setPosition(4, QTextCursor::KeepAnchor);
         clickEditor.setTextCursor(selection);
         clickEditor.toggleInlineCode();
-        end = QTextCursor(clickEditor.document());
-        end.setPosition(4);
-        clickEditor.setTextCursor(end);
-        const QRect caret = clickEditor.cursorRect(end);
+        QTextCursor clickEnd(clickEditor.document());
+        clickEnd.setPosition(6);
+        const QRect caret = clickEditor.cursorRect(clickEnd);
         QTest::mouseClick(clickEditor.viewport(), Qt::LeftButton, Qt::NoModifier,
                           QPoint(caret.left() + 20, caret.center().y()));
         QApplication::processEvents();
+        QCOMPARE(clickEditor.toPlainText(), QStringLiteral(" code "));
         QVERIFY(!clickEditor.currentCharFormat().fontFixedPitch());
-        QCOMPARE(clickEditor.toPlainText(), QStringLiteral("code"));
         QTest::keyClicks(&clickEditor, QStringLiteral("y"));
-        QCOMPARE(clickEditor.toPlainText(), QStringLiteral("codey"));
-        for (int i = 0; i < 4; ++i) {
-            QTextCursor probe(clickEditor.document());
-            probe.setPosition(i + 1);
-            QVERIFY(probe.charFormat().fontFixedPitch());
-        }
-        plainProbe = QTextCursor(clickEditor.document());
-        plainProbe.setPosition(5);
-        QVERIFY(!plainProbe.charFormat().fontFixedPitch());
+        QCOMPARE(clickEditor.toPlainText(), QStringLiteral(" code y"));
+        QVERIFY(!charIsInlineCode(clickEditor, 6));
+        for (int i = 1; i <= 4; ++i)
+            QVERIFY(charIsInlineCode(clickEditor, i));
 
-        // Moving inside the inline code keeps its format.
-        NoteEditor insideEditor;
-        insideEditor.resize(500, 300);
-        insideEditor.show();
+        // Toggling inline code off removes the auto-inserted separators.
+        NoteEditor toggleEditor;
+        toggleEditor.resize(500, 300);
+        toggleEditor.show();
         QApplication::processEvents();
-        insideEditor.setEditing(true);
-        insideEditor.setFocus();
-        insideEditor.setPlainText(QStringLiteral("code"));
-        selection = QTextCursor(insideEditor.document());
+        toggleEditor.setEditing(true);
+        toggleEditor.setFocus();
+        toggleEditor.setPlainText(QStringLiteral("code"));
+        selection = QTextCursor(toggleEditor.document());
         selection.setPosition(0);
         selection.setPosition(4, QTextCursor::KeepAnchor);
-        insideEditor.setTextCursor(selection);
-        insideEditor.toggleInlineCode();
-        QTextCursor inside(insideEditor.document());
-        inside.setPosition(1);
-        insideEditor.setTextCursor(inside);
-        QTest::keyClick(&insideEditor, Qt::Key_Right);
-        QApplication::processEvents();
-        QCOMPARE(insideEditor.textCursor().position(), 2);
-        QVERIFY(insideEditor.currentCharFormat().fontFixedPitch());
+        toggleEditor.setTextCursor(selection);
+        toggleEditor.toggleInlineCode();
+        QCOMPARE(toggleEditor.toPlainText(), QStringLiteral(" code "));
+        toggleEditor.toggleInlineCode();
+        QCOMPARE(toggleEditor.toPlainText(), QStringLiteral("code"));
+        for (int i = 0; i < 4; ++i)
+            QVERIFY(!charIsInlineCode(toggleEditor, i));
 
-        // After exiting, Chinese-to-Latin spacing is inserted as plain text.
-        NoteEditor boundaryEditor;
-        boundaryEditor.resize(500, 300);
-        boundaryEditor.show();
+        // Toggling and its separator edits undo and redo as one step.
+        NoteEditor undoEditor;
+        undoEditor.resize(500, 300);
+        undoEditor.show();
         QApplication::processEvents();
-        boundaryEditor.setEditing(true);
-        boundaryEditor.setFocus();
-        boundaryEditor.setPlainText(QStringLiteral("中文"));
-        boundaryEditor.selectAll();
-        boundaryEditor.toggleInlineCode();
-        end = QTextCursor(boundaryEditor.document());
-        end.setPosition(2);
-        boundaryEditor.setTextCursor(end);
-        QTest::keyClick(&boundaryEditor, Qt::Key_Right);
-        QTest::keyClicks(&boundaryEditor, QStringLiteral("abc"));
-        QCOMPARE(boundaryEditor.toPlainText(), QStringLiteral("中文 abc"));
-        for (int i = 0; i < 2; ++i) {
-            QTextCursor probe(boundaryEditor.document());
-            probe.setPosition(i + 1);
-            QVERIFY(probe.charFormat().fontFixedPitch());
-        }
-        for (int i = 2; i < boundaryEditor.toPlainText().size(); ++i) {
-            QTextCursor probe(boundaryEditor.document());
-            probe.setPosition(i + 1);
-            QVERIFY(!probe.charFormat().fontFixedPitch());
-        }
+        undoEditor.setEditing(true);
+        undoEditor.setFocus();
+        undoEditor.setPlainText(QStringLiteral("code"));
+        selection = QTextCursor(undoEditor.document());
+        selection.setPosition(0);
+        selection.setPosition(4, QTextCursor::KeepAnchor);
+        undoEditor.setTextCursor(selection);
+        undoEditor.toggleInlineCode();
+        QCOMPARE(undoEditor.toPlainText(), QStringLiteral(" code "));
+        undoEditor.undo();
+        QCOMPARE(undoEditor.toPlainText(), QStringLiteral("code"));
+        undoEditor.redo();
+        QCOMPARE(undoEditor.toPlainText(), QStringLiteral(" code "));
+
+        // Typing with inline-code typing format inserts separators and keeps
+        // the caret inside the code span.
+        NoteEditor typingEditor;
+        typingEditor.resize(500, 300);
+        typingEditor.show();
+        QApplication::processEvents();
+        typingEditor.setEditing(true);
+        typingEditor.setFocus();
+        typingEditor.setPlainText(QString());
+        typingEditor.toggleInlineCode();
+        QTest::keyClicks(&typingEditor, QStringLiteral("abc"));
+        QCOMPARE(typingEditor.toPlainText(), QStringLiteral(" abc "));
+        QVERIFY(typingEditor.currentCharFormat().fontFixedPitch());
+        QVERIFY(!charIsInlineCode(typingEditor, 0));
+        for (int i = 1; i <= 3; ++i)
+            QVERIFY(charIsInlineCode(typingEditor, i));
+        QVERIFY(!charIsInlineCode(typingEditor, 4));
+
+        // Loading HTML with inline code restores the forced separators.
+        NoteEditor legacy;
+        legacy.resize(500, 300);
+        QTextDocument source;
+        QTextCharFormat codeFormat;
+        codeFormat.setFontFamilies(Theme::codeFontFamilies());
+        codeFormat.setFontFixedPitch(true);
+        codeFormat.setBackground(QColor(0, 0, 0, 1));
+        QTextCursor sourceCursor(&source);
+        sourceCursor.insertText(QStringLiteral("code"), codeFormat);
+        legacy.loadHtml(source.toHtml());
+        QCOMPARE(legacy.toPlainText(), QStringLiteral(" code "));
+    }
+
+    void inlineCodeForcedSpacesEditing()
+    {
+        // Typing Markdown inline code converts the markers without corrupting
+        // the code text or leaving a closing backtick behind.
+        NoteEditor markdownEditor;
+        markdownEditor.resize(500, 300);
+        markdownEditor.show();
+        QApplication::processEvents();
+        markdownEditor.setEditing(true);
+        markdownEditor.setFocus();
+        QTest::keyClicks(&markdownEditor, QStringLiteral("`code`"));
+        QCOMPARE(markdownEditor.toPlainText(), QStringLiteral(" code "));
+        QVERIFY(!charIsInlineCode(markdownEditor, 0));
+        for (int i = 1; i <= 4; ++i)
+            QVERIFY(charIsInlineCode(markdownEditor, i));
+        QVERIFY(!charIsInlineCode(markdownEditor, 5));
+
+        // Spaces inside inline code are content and remain deletable.
+        NoteEditor innerEditor;
+        innerEditor.resize(500, 300);
+        innerEditor.show();
+        QApplication::processEvents();
+        innerEditor.setEditing(true);
+        innerEditor.setFocus();
+        innerEditor.setPlainText(QStringLiteral("a b"));
+        innerEditor.selectAll();
+        innerEditor.toggleInlineCode();
+        QCOMPARE(innerEditor.toPlainText(), QStringLiteral(" a b "));
+        QTextCursor inner(innerEditor.document());
+        inner.setPosition(3);
+        innerEditor.setTextCursor(inner);
+        QTest::keyClick(&innerEditor, Qt::Key_Backspace);
+        QCOMPARE(innerEditor.toPlainText(), QStringLiteral(" ab "));
+        QVERIFY(charIsInlineCode(innerEditor, 1));
+        QVERIFY(charIsInlineCode(innerEditor, 2));
+        QVERIFY(!charIsInlineCode(innerEditor, 0));
+        QVERIFY(!charIsInlineCode(innerEditor, 3));
+
+        // Deleting the whole inline code run removes auto separators too.
+        NoteEditor deleteEditor;
+        deleteEditor.resize(500, 300);
+        deleteEditor.show();
+        QApplication::processEvents();
+        deleteEditor.setEditing(true);
+        deleteEditor.setFocus();
+        deleteEditor.setPlainText(QStringLiteral("a"));
+        deleteEditor.selectAll();
+        deleteEditor.toggleInlineCode();
+        QCOMPARE(deleteEditor.toPlainText(), QStringLiteral(" a "));
+        QTest::keyClick(&deleteEditor, Qt::Key_Delete);
+        QVERIFY(deleteEditor.toPlainText().isEmpty());
+
+        // Enter at the end of inline code leaves no orphan separator space in
+        // the new paragraph.
+        NoteEditor enterEditor;
+        enterEditor.resize(500, 300);
+        enterEditor.show();
+        QApplication::processEvents();
+        enterEditor.setEditing(true);
+        enterEditor.setFocus();
+        enterEditor.setPlainText(QString());
+        enterEditor.toggleInlineCode();
+        QTest::keyClicks(&enterEditor, QStringLiteral("abc"));
+        QCOMPARE(enterEditor.toPlainText(), QStringLiteral(" abc "));
+        QTest::keyClick(&enterEditor, Qt::Key_Return);
+        QTest::keyClicks(&enterEditor, QStringLiteral("x"));
+        QCOMPARE(enterEditor.toPlainText(), QStringLiteral(" abc \nx"));
+
+        // Pasting Markdown inline code and its separators undo as one step.
+        NoteEditor pasteEditor;
+        pasteEditor.resize(500, 300);
+        pasteEditor.show();
+        paste(pasteEditor, QStringLiteral("`code`"));
+        QCOMPARE(pasteEditor.toPlainText(), QStringLiteral(" code "));
+        pasteEditor.undo();
+        QVERIFY(pasteEditor.toPlainText().isEmpty());
+        pasteEditor.redo();
+        QCOMPARE(pasteEditor.toPlainText(), QStringLiteral(" code "));
+
+        // Cutting a protected separator leaves the document unchanged.
+        QTextCursor cutSelection(pasteEditor.document());
+        cutSelection.setPosition(0);
+        cutSelection.setPosition(1, QTextCursor::KeepAnchor);
+        pasteEditor.setTextCursor(cutSelection);
+        QTest::keyClick(&pasteEditor, Qt::Key_X, Qt::ControlModifier);
+        QCOMPARE(pasteEditor.toPlainText(), QStringLiteral(" code "));
+
+        // The separator marker must not leak into ordinary typing after the
+        // trailing space when moving with Right or clicking past it.
+        NoteEditor rightEditor;
+        rightEditor.resize(500, 300);
+        rightEditor.show();
+        QApplication::processEvents();
+        rightEditor.setEditing(true);
+        rightEditor.setFocus();
+        rightEditor.setPlainText(QStringLiteral("code"));
+        rightEditor.selectAll();
+        rightEditor.toggleInlineCode();
+        QTextCursor rightEnd(rightEditor.document());
+        rightEnd.setPosition(5);
+        rightEditor.setTextCursor(rightEnd);
+        QTest::keyClick(&rightEditor, Qt::Key_Right);
+        QCOMPARE(rightEditor.textCursor().position(), 6);
+        QTest::keyClicks(&rightEditor, QStringLiteral("x y"));
+        QCOMPARE(rightEditor.toPlainText(), QStringLiteral(" code x y"));
+
+        NoteEditor clickSpaceEditor;
+        clickSpaceEditor.resize(500, 300);
+        clickSpaceEditor.show();
+        QApplication::processEvents();
+        clickSpaceEditor.setEditing(true);
+        clickSpaceEditor.setFocus();
+        clickSpaceEditor.setPlainText(QStringLiteral("code"));
+        clickSpaceEditor.selectAll();
+        clickSpaceEditor.toggleInlineCode();
+        QTextCursor blankEnd(clickSpaceEditor.document());
+        blankEnd.setPosition(6);
+        const QRect blankCaret = clickSpaceEditor.cursorRect(blankEnd);
+        QTest::mouseClick(clickSpaceEditor.viewport(), Qt::LeftButton, Qt::NoModifier,
+                          QPoint(blankCaret.left() + 20, blankCaret.center().y()));
+        QApplication::processEvents();
+        QTest::keyClicks(&clickSpaceEditor, QStringLiteral("x y"));
+        QCOMPARE(clickSpaceEditor.toPlainText(), QStringLiteral(" code x y"));
+
+        NoteEditor enterSpaceEditor;
+        enterSpaceEditor.resize(500, 300);
+        enterSpaceEditor.show();
+        QApplication::processEvents();
+        enterSpaceEditor.setEditing(true);
+        enterSpaceEditor.setFocus();
+        enterSpaceEditor.setPlainText(QString());
+        enterSpaceEditor.toggleInlineCode();
+        QTest::keyClicks(&enterSpaceEditor, QStringLiteral("abc"));
+        QTest::keyClick(&enterSpaceEditor, Qt::Key_Return);
+        QTest::keyClicks(&enterSpaceEditor, QStringLiteral(" x"));
+        QCOMPARE(enterSpaceEditor.toPlainText(), QStringLiteral(" abc \n x"));
+
+        // Selecting code plus the trailing separator and using non-edit keys
+        // must not modify document text or inline code formatting.
+        NoteEditor selectionEditor;
+        selectionEditor.resize(500, 300);
+        selectionEditor.show();
+        QApplication::processEvents();
+        selectionEditor.setEditing(true);
+        selectionEditor.setFocus();
+        selectionEditor.setPlainText(QStringLiteral("code"));
+        selectionEditor.selectAll();
+        selectionEditor.toggleInlineCode();
+        QTextCursor selectionWithSpace(selectionEditor.document());
+        selectionWithSpace.setPosition(1);
+        selectionWithSpace.setPosition(6, QTextCursor::KeepAnchor);
+        selectionEditor.setTextCursor(selectionWithSpace);
+        const QString selectionHtml = selectionEditor.noteHtml();
+        QTest::keyClick(&selectionEditor, Qt::Key_C, Qt::ControlModifier);
+        QCOMPARE(selectionEditor.noteHtml(), selectionHtml);
+        QCOMPARE(selectionEditor.toPlainText(), QStringLiteral(" code "));
+        for (int i = 1; i <= 4; ++i)
+            QVERIFY(charIsInlineCode(selectionEditor, i));
+        QTest::keyClick(&selectionEditor, Qt::Key_B, Qt::ControlModifier);
+        QCOMPARE(selectionEditor.toPlainText(), QStringLiteral(" code "));
+        for (int i = 1; i <= 4; ++i)
+            QVERIFY(charIsInlineCode(selectionEditor, i));
+        QTest::keyClick(&selectionEditor, Qt::Key_Backspace);
+        QVERIFY(selectionEditor.toPlainText().isEmpty());
+
+        // Inserting a horizontal rule while a protected separator is selected
+        // restores the separator around the remaining inline code.
+        NoteEditor ruleEditor;
+        ruleEditor.resize(500, 300);
+        ruleEditor.show();
+        QApplication::processEvents();
+        ruleEditor.setEditing(true);
+        ruleEditor.setFocus();
+        ruleEditor.setPlainText(QStringLiteral("code"));
+        ruleEditor.selectAll();
+        ruleEditor.toggleInlineCode();
+        QTextCursor ruleSelection(ruleEditor.document());
+        ruleSelection.setPosition(0);
+        ruleSelection.setPosition(1, QTextCursor::KeepAnchor);
+        ruleEditor.setTextCursor(ruleSelection);
+        ruleEditor.insertHorizontalRule();
+        QVERIFY(ruleEditor.toPlainText().contains(QStringLiteral(" code ")));
     }
 
     void inlineCodePillDoesNotOverlapFollowingText()
@@ -1329,9 +1567,7 @@ private slots:
         selection.setPosition(4, QTextCursor::KeepAnchor);
         editor.setTextCursor(selection);
         editor.toggleInlineCode();
-        QTextCursor end(editor.document());
-        end.setPosition(4);
-        editor.setTextCursor(end);
+        QCOMPARE(editor.toPlainText(), QStringLiteral(" code 。"));
         QApplication::processEvents();
         editor.viewport()->update();
         QApplication::processEvents();
@@ -1344,17 +1580,30 @@ private slots:
         const QTextBlock block = editor.document()->firstBlock();
         QVERIFY(block.layout());
         const QTextLine line = block.layout()->lineAt(0);
-        const QTextFragment fragment = block.begin().fragment();
+        QTextFragment fragment;
+        for (QTextBlock::iterator it = block.begin(); !it.atEnd(); ++it) {
+            if (it.fragment().isValid() && it.fragment().charFormat().fontFixedPitch()) {
+                fragment = it.fragment();
+                break;
+            }
+        }
         QVERIFY(fragment.isValid());
         const QFontMetricsF codeMetrics(fragment.charFormat().font());
         const QRect lineRect = editor.cursorRect(QTextCursor(block));
-        const QRect endRect = editor.cursorRect(end);
+        QTextCursor codeEnd(block);
+        codeEnd.setPosition(fragment.position() + fragment.length());
+        QTextCursor periodStart(block);
+        periodStart.setPosition(fragment.position() + fragment.length() + 1);
+        const qreal pillRight = editor.cursorRect(codeEnd).x() + 5.0;
+        QVERIFY2(pillRight <= editor.cursorRect(periodStart).x(),
+                 "pill padding must stay inside the forced separator space");
         const qreal pillHeight = QFontInfo(Theme::editorFont(11)).pixelSize() + 4.0;
         const qreal codeCenter = lineRect.top() + line.ascent()
             + (codeMetrics.descent() - codeMetrics.ascent()) / 2.0;
         const int sampleY = qRound(codeCenter - pillHeight / 2.0 + 3.0);
+        const int periodX = editor.cursorRect(periodStart).x();
         for (int dx = 1; dx <= 4; ++dx) {
-            const int x = endRect.left() + dx;
+            const int x = periodX + dx;
             QVERIFY(x >= 0 && x < image.width());
             const QColor pixel = image.pixelColor(x, sampleY);
             QVERIFY2(qAbs(pixel.red() - paper.red()) <= 4
@@ -3578,15 +3827,17 @@ private slots:
         QTest::keyClick(&editor, Qt::Key_E, Qt::ControlModifier);
         QApplication::processEvents();
 
+        QCOMPARE(editor.toPlainText(), QStringLiteral(" https://example.com "));
+        QVERIFY(!charIsInlineCode(editor, 0));
         QTextCursor probe(editor.document());
-        probe.setPosition(1);
+        probe.setPosition(2);
         const QTextCharFormat format = probe.charFormat();
         QVERIFY(format.fontFixedPitch());
         QVERIFY(!format.isAnchor());
         QVERIFY(!format.fontUnderline());
         QCOMPARE(format.foreground().color(),
                  Theme::notePalette(NoteColor::Yellow).ink);
-        QCOMPARE(editor.toPlainText(), QStringLiteral("https://example.com"));
+        QVERIFY(!charIsInlineCode(editor, editor.toPlainText().size() - 1));
     }
 
     void emailEnterDoesNotLeakLinkFormat()
@@ -4655,8 +4906,10 @@ private slots:
         // The selection survives and Ctrl+E works normally again in the editor.
         QTest::keyClick(&editor, Qt::Key_E, Qt::ControlModifier);
         QApplication::processEvents();
-        probe.setPosition(1);
+        QCOMPARE(editor.toPlainText(), QStringLiteral(" hello world"));
+        probe.setPosition(2);
         QVERIFY(probe.charFormat().fontFixedPitch());
+        QVERIFY(!charIsInlineCode(editor, 0));
     }
 
     void ctrlFSearchWorksInViewMode()
@@ -4711,9 +4964,9 @@ private slots:
         QVERIFY(editor.currentCharFormat().fontFamilies().toStringList().value(0)
                     .contains(QStringLiteral("Mono"), Qt::CaseInsensitive));
         QVERIFY(editor.currentCharFormat().background().color().alpha() > 0);
-        QTextCursor codeProbe(editor.document());
-        codeProbe.setPosition(1);
-        QVERIFY(codeProbe.charFormat().fontFixedPitch());
+        QCOMPARE(editor.toPlainText(), QStringLiteral(" hello world"));
+        QVERIFY(charIsInlineCode(editor, 1));
+        QVERIFY(!charIsInlineCode(editor, 0));
 
         QTest::keyClick(&editor, Qt::Key_E, Qt::ControlModifier);
         QApplication::processEvents();
@@ -4748,9 +5001,11 @@ private slots:
             QApplication::processEvents();
         };
         const auto verifyFirstWordIsCode = [&editor](bool expected) {
+            const int codeStart = editor.toPlainText().indexOf(QStringLiteral("hello"));
+            QVERIFY(codeStart >= 0);
             for (int i = 0; i < 5; ++i) {
                 QTextCursor probe(editor.document());
-                probe.setPosition(i + 1);
+                probe.setPosition(codeStart + i + 1);
                 const QTextCharFormat format = probe.charFormat();
                 QCOMPARE(format.fontFixedPitch(), expected);
                 QCOMPARE(format.background().color().alpha() > 0, expected);
@@ -4759,6 +5014,8 @@ private slots:
 
         toggleFirstWord();
         verifyFirstWordIsCode(true);
+        QCOMPARE(editor.toPlainText(), QStringLiteral(" hello world"));
+        QVERIFY(!charIsInlineCode(editor, 0));
         QTextCursor inside(editor.document());
         inside.setPosition(3);
         editor.setTextCursor(inside);
@@ -4770,7 +5027,7 @@ private slots:
         toggleFirstWord();
         verifyFirstWordIsCode(true);
         QTextCursor end(editor.document());
-        end.setPosition(5);
+        end.setPosition(6);
         editor.setTextCursor(end);
         QTest::keyClick(&editor, Qt::Key_E, Qt::ControlModifier);
         QApplication::processEvents();
