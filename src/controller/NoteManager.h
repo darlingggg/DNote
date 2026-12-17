@@ -96,10 +96,10 @@ public:
     bool deleteNotePermanently(const QString &id);
 
     /**
-     * @brief Docks a visible note to a screen edge.
+     * @brief Docks a visible note to a screen edge in memory and closes its window.
      * @param edge Edge to dock to; None is rejected.
      * @param screenName Screen that owns the edge.
-     * @return true when the note was saved and its window closed.
+     * @return true when the note was docked and its window closed.
      */
     bool dockNote(const QString &id, DockEdge edge, const QString &screenName);
 
@@ -109,7 +109,7 @@ public:
     void expandDockedNote(const QString &id);
 
     /**
-     * @brief Collapses a note into the nearest edge rail.
+     * @brief Collapses a note into the nearest edge rail without saving to disk.
      */
     void collapseNote(const QString &id);
 

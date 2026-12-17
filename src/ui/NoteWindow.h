@@ -64,6 +64,16 @@ public:
     void setAllowClose(bool allow);
 
     /**
+     * @brief Returns the current editor contents and window geometry without saving.
+     */
+    Note snapshot() const;
+
+    /**
+     * @brief Stops pending debounced saves and ignores further save requests.
+     */
+    void suspendSaving();
+
+    /**
      * @brief Saves the current editor contents immediately.
      */
     void flushSave();
@@ -196,6 +206,11 @@ protected:
 
 private:
     /**
+     * @brief Applies edit mode and optionally persists when leaving editing.
+     */
+    void updateEditing(bool editing, bool persist);
+
+    /**
      * @brief Builds the card layout and child controls.
      */
     void buildUi();
@@ -296,6 +311,7 @@ private:
     QRect m_resizeGeometry;
 
     bool m_allowClose = false;
+    bool m_saveSuspended = false;
     bool m_active = false;
     bool m_chromeVisible = true;
     bool m_editing = false;

@@ -115,9 +115,10 @@ private slots:
         QVERIFY(manager.dockNote(id, DockEdge::Left, screen->name()));
         QCOMPARE(manager.notes().first().dockEdge, DockEdge::Left);
         QCOMPARE(manager.notes().first().dockScreen, screen->name());
+        // Docking is an in-memory UI state and must not write the note file.
         const Note stored = store.loadAll().first();
-        QCOMPARE(stored.dockEdge, DockEdge::Left);
-        QCOMPARE(stored.dockScreen, screen->name());
+        QCOMPARE(stored.dockEdge, DockEdge::None);
+        QVERIFY(stored.dockScreen.isEmpty());
         QCOMPARE(visibleDockRails(), 1);
         QVERIFY(!visibleWindowFor(id));
 
@@ -407,7 +408,126 @@ private slots:
         QCOMPARE(visibleDockRails(), 1);
     }
 
-    void failedDockKeepsWindowOpen()
+    void collapseSkipsDiskSaveAndPreservesUnsavedContent()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        NoteStore store(directory.path());
+        Settings settings(directory.path() + QStringLiteral("/DNote.conf"));
+        settings.setFirstRun(false);
+        Note note;
+        note.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        note.color = NoteColor::Blue;
+        note.fontPointSize = 16;
+        note.opacity = 0.8;
+        note.pinned = false;
+        note.geometry = QRect(100, 60, 420, 520);
+        note.reminderAt = QDateTime::currentDateTime().addDays(1);
+        note.contentHtml = QStringLiteral("<p>saved content</p>");
+        note.plainText = QStringLiteral("saved content");
+        QVERIFY(store.save(note));
+        const QString noteFile = store.noteFilePath(note.id);
+        QFile file(noteFile);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const QByteArray savedBytes = file.readAll();
+        file.close();
+
+        NoteManager manager(&store, &settings);
+        manager.load();
+        NoteWindow *window = visibleWindowFor(note.id);
+        QVERIFY(window);
+        const QRect windowGeometry = window->geometry();
+        NoteEditor *editor = window->findChild<NoteEditor *>();
+        QVERIFY(editor);
+        window->setEditing(true);
+        editor->moveCursor(QTextCursor::End);
+        QTest::keyClicks(editor, QStringLiteral(" unsaved"));
+        QApplication::processEvents();
+        QVERIFY(editor->toPlainText().contains(QStringLiteral("unsaved")));
+
+        manager.collapseNote(note.id);
+
+        const Note collapsed = manager.notes().first();
+        QVERIFY(collapsed.dockEdge != DockEdge::None);
+        QCOMPARE(collapsed.geometry, windowGeometry);
+        QCOMPARE(collapsed.color, NoteColor::Blue);
+        QCOMPARE(collapsed.fontPointSize, 16);
+        QCOMPARE(collapsed.opacity, 0.8);
+        QVERIFY(!collapsed.pinned);
+        QCOMPARE(collapsed.reminderAt, note.reminderAt);
+        QVERIFY(collapsed.plainText.contains(QStringLiteral("unsaved")));
+        QVERIFY(!visibleWindowFor(note.id));
+        QCOMPARE(visibleDockRails(), 1);
+        // The debounced save must not land after the window hides either.
+        QTest::qWait(600);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QCOMPARE(file.readAll(), savedBytes);
+        file.close();
+        QCOMPARE(store.loadAll().first().dockEdge, DockEdge::None);
+
+        manager.expandDockedNote(note.id);
+        NoteWindow *expanded = visibleWindowFor(note.id);
+        QVERIFY(expanded);
+        NoteEditor *expandedEditor = expanded->findChild<NoteEditor *>();
+        QVERIFY(expandedEditor);
+        QVERIFY(expandedEditor->toPlainText().contains(QStringLiteral("unsaved")));
+        QCOMPARE(manager.notes().first().color, NoteColor::Blue);
+        QCOMPARE(manager.notes().first().fontPointSize, 16);
+        QCOMPARE(manager.notes().first().opacity, 0.8);
+        QVERIFY(!manager.notes().first().pinned);
+    }
+
+    void escapeInEditModeSkipsDiskSave()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        NoteStore store(directory.path());
+        Settings settings(directory.path() + QStringLiteral("/DNote.conf"));
+        settings.setFirstRun(false);
+        Note note;
+        note.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        note.contentHtml = QStringLiteral("<p>saved content</p>");
+        note.plainText = QStringLiteral("saved content");
+        QVERIFY(store.save(note));
+        const QString noteFile = store.noteFilePath(note.id);
+        QFile file(noteFile);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const QByteArray savedBytes = file.readAll();
+        file.close();
+
+        NoteManager manager(&store, &settings);
+        manager.load();
+        NoteWindow *window = visibleWindowFor(note.id);
+        QVERIFY(window);
+        NoteEditor *editor = window->findChild<NoteEditor *>();
+        QVERIFY(editor);
+        window->setEditing(true);
+        editor->moveCursor(QTextCursor::End);
+        QTest::keyClicks(editor, QStringLiteral(" typed"));
+        QApplication::processEvents();
+        QVERIFY(editor->toPlainText().contains(QStringLiteral("typed")));
+
+        QTest::keyClick(editor, Qt::Key_Escape);
+        QApplication::processEvents();
+
+        QVERIFY(manager.notes().first().dockEdge != DockEdge::None);
+        QVERIFY(!visibleWindowFor(note.id));
+        QCOMPARE(visibleDockRails(), 1);
+        QTest::qWait(600);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QCOMPARE(file.readAll(), savedBytes);
+        file.close();
+        QCOMPARE(store.loadAll().first().dockEdge, DockEdge::None);
+
+        manager.expandDockedNote(note.id);
+        NoteWindow *expanded = visibleWindowFor(note.id);
+        QVERIFY(expanded);
+        NoteEditor *expandedEditor = expanded->findChild<NoteEditor *>();
+        QVERIFY(expandedEditor);
+        QVERIFY(expandedEditor->toPlainText().contains(QStringLiteral("typed")));
+    }
+
+    void failedSaveDoesNotBlockDock()
     {
         QTemporaryDir directory;
         QVERIFY(directory.isValid());
@@ -427,9 +547,10 @@ private slots:
         QVERIFY(screen);
         QVERIFY(visibleWindowFor(id));
 
-        QVERIFY(!manager.dockNote(id, DockEdge::Left, screen->name()));
-        QVERIFY(visibleWindowFor(id));
-        QCOMPARE(visibleDockRails(), 0);
+        QVERIFY(manager.dockNote(id, DockEdge::Left, screen->name()));
+        QVERIFY(!visibleWindowFor(id));
+        QCOMPARE(visibleDockRails(), 1);
+        QVERIFY(manager.notes().first().dockEdge != DockEdge::None);
     }
 
     void railDragMovesDockedNoteToNewEdge()

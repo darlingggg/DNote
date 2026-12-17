@@ -17,7 +17,7 @@ DNote 是 macOS 便签工具 [DSticky](https://juejin.cn/post/768555982403431633
 - 编辑/查看双模式：默认查看，点击正文进入编辑，Esc 或失焦退出；失焦后保留顶栏，只隐藏底部编辑工具栏、滚动条和提醒标签。
 - 顶部“更多”菜单可调每张便签的背景透明度和正文字号；右键图片可调整宽度、替换或删除。
 - 待办支持 Tab/Shift+Tab 缩进；拖拽靠近屏幕边缘自动吸附。
-- 自动保存（500ms 防抖，失焦/关闭前 flush），底部显示保存状态。
+- 自动保存（500ms 防抖，失焦/关闭前 flush），底部显示保存状态；收起便签只更新内存状态，不写磁盘。
 - 提醒：15 分钟后、1 小时后、明天 9 点、自定义时间；到点重新显示便签并发送系统通知。
 - 生命周期：暂时隐藏、收纳到边缘条、完成归档（4 秒撤销）、永久删除；归档窗口支持恢复/删除。
 - 边缘条：点击顶栏收纳按钮或把便签拖到屏幕边缘都会收纳；边缘条本身可拖动，松手吸附最近屏幕边缘；悬停收纳标签会显示与 Win 分支一致的预览卡片（纸色竖条 + 两行正文摘要），随标签位置展开并限制在屏幕工作区内，离开、拖动或点击时隐藏。
@@ -49,7 +49,7 @@ QT_QPA_PLATFORM=offscreen ./build/DNote --smoke-test
 cmake -S . -B build-deb -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build-deb -j"$(nproc)"
 cd build-deb && cpack -G DEB
-sudo apt install ./dnote_0.6.31_amd64.deb
+sudo apt install ./dnote_0.6.32_amd64.deb
 ```
 
 安装后可从应用菜单启动 DNote，或直接执行 `DNote`。

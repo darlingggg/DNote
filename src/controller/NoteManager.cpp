@@ -29,6 +29,31 @@
 
 #include <algorithm>
 
+namespace {
+
+// Copies editor/window-owned fields into the stored note. Dock, hidden and
+// archive state stay owned by NoteManager so a stale window snapshot can never
+// bring back a previous lifecycle state.
+void applyNoteSnapshot(Note &stored, const Note &snapshot)
+{
+    stored.color = snapshot.color;
+    stored.customColor = snapshot.customColor;
+    stored.fontFamily = snapshot.fontFamily;
+    stored.pinned = snapshot.pinned;
+    stored.geometry = snapshot.geometry;
+    stored.reminderAt = snapshot.reminderAt;
+    stored.reminderFired = snapshot.reminderFired;
+    stored.contentHtml = snapshot.contentHtml;
+    stored.plainText = snapshot.plainText;
+    stored.collapsedTodos = snapshot.collapsedTodos;
+    stored.opacity = snapshot.opacity;
+    stored.fontPointSize = snapshot.fontPointSize;
+    stored.layoutVersion = snapshot.layoutVersion;
+    stored.updatedAt = snapshot.updatedAt;
+}
+
+} // namespace
+
 NoteManager::NoteManager(NoteStore *store, Settings *settings, QObject *parent)
     : QObject(parent)
     , m_store(store)
@@ -300,23 +325,7 @@ void NoteManager::onSaveRequested(const Note &note)
     Note *stored = findNote(note.id);
     if (!stored)
         return;
-    stored->color = note.color;
-    stored->customColor = note.customColor;
-    stored->fontFamily = note.fontFamily;
-    stored->pinned = note.pinned;
-    // NoteManager owns the hidden/archived lifecycle state. A window may hold a
-    // stale copy after "show all" or a reminder reopens it, so never write the
-    // window's hidden flag back into the stored note here.
-    stored->geometry = note.geometry;
-    stored->reminderAt = note.reminderAt;
-    stored->reminderFired = note.reminderFired;
-    stored->contentHtml = note.contentHtml;
-    stored->plainText = note.plainText;
-    stored->collapsedTodos = note.collapsedTodos;
-    stored->opacity = note.opacity;
-    stored->fontPointSize = note.fontPointSize;
-    stored->layoutVersion = note.layoutVersion;
-    stored->updatedAt = QDateTime::currentDateTime();
+    applyNoteSnapshot(*stored, note);
     QString error;
     const bool saved = m_store->save(*stored, &error);
     if (!saved)
@@ -396,11 +405,6 @@ void NoteManager::collapseNote(const QString &id)
     if (!note || note->archived || note->dockEdge != DockEdge::None)
         return;
     NoteWindow *window = m_windows.value(id);
-    if (window)
-        window->flushSave();
-    note = findNote(id);
-    if (!note)
-        return;
 
     QRect visual;
     QScreen *screen = nullptr;
@@ -498,6 +502,9 @@ void NoteManager::closeWindow(const QString &id, bool allowClose)
         if (Note *note = findNote(id))
             reconcileAttachments(*note);
     }
+    // Hiding an active window deactivates it, which can ask the editor to
+    // flush; suspend saves first so closing without allowClose never writes.
+    window->suspendSaving();
     window->hide();
     window->deleteLater();
 }
@@ -785,22 +792,12 @@ bool NoteManager::dockNote(const QString &id, DockEdge edge, const QString &scre
     }
     NoteWindow *window = m_windows.value(id);
     if (window)
-        window->flushSave();
-    note = findNote(id);
-    if (!note)
-        return false;
-    const QRect geometry = window ? window->geometry() : note->geometry;
-    note->geometry = geometry;
+        applyNoteSnapshot(*note, window->snapshot());
     note->dockEdge = targetEdge;
     note->dockScreen = targetScreen;
     note->hidden = false;
-    if (!saveNote(*note)) {
-        note->dockEdge = DockEdge::None;
-        note->dockScreen.clear();
-        return false;
-    }
     if (window)
-        closeWindow(id);
+        closeWindow(id, false);
     rebuildDockRails();
     return true;
 }

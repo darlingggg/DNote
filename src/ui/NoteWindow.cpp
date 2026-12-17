@@ -194,7 +194,11 @@ void NoteWindow::connectSignals()
 
     connect(m_editor, &NoteEditor::contentChanged, this, &NoteWindow::scheduleSave);
     connect(m_editor, &NoteEditor::editRequested, this, [this] { setEditing(true); });
-    connect(m_editor, &NoteEditor::editFinished, this, [this] { setEditing(false); });
+    connect(m_editor, &NoteEditor::editFinished, this, [this] {
+        // Escape leaves edit mode and then bubbles to NoteWindow::keyPressEvent
+        // to collapse the note; collapse snapshots memory without saving.
+        updateEditing(false, false);
+    });
     connect(m_editor, &NoteEditor::formatStateChanged, this, &NoteWindow::updateFormatState);
     connect(m_editor, &NoteEditor::imageFileRequested, this, [this](const QString &path) {
         if (!m_fileSaver)
@@ -347,6 +351,24 @@ void NoteWindow::setAllowClose(bool allow)
     m_allowClose = allow;
 }
 
+Note NoteWindow::snapshot() const
+{
+    Note note = m_note;
+    note.geometry = geometry();
+    note.contentHtml = m_editor->noteHtml();
+    note.plainText = m_editor->toPlainText();
+    note.collapsedTodos = m_editor->collapsedTodoIndexes();
+    note.updatedAt = QDateTime::currentDateTime();
+    return note;
+}
+
+void NoteWindow::suspendSaving()
+{
+    m_saveTimer.stop();
+    m_geometryTimer.stop();
+    m_saveSuspended = true;
+}
+
 void NoteWindow::flushSave()
 {
     if (m_saveTimer.isActive())
@@ -435,14 +457,9 @@ void NoteWindow::scheduleSave()
 
 void NoteWindow::saveNow()
 {
-    if (m_note.id.isEmpty())
+    if (m_saveSuspended || m_note.id.isEmpty())
         return;
-    // Sync only the position here; size changes are recorded in resizeEvent.
-    m_note.geometry.moveTopLeft(geometry().topLeft());
-    m_note.contentHtml = m_editor->noteHtml();
-    m_note.plainText = m_editor->toPlainText();
-    m_note.collapsedTodos = m_editor->collapsedTodoIndexes();
-    m_note.updatedAt = QDateTime::currentDateTime();
+    m_note = snapshot();
     m_toolBar->setSaveState(QStringLiteral("保存中"));
     emit saveRequested(m_note);
 }
@@ -676,6 +693,11 @@ void NoteWindow::setChromeVisible(bool visible)
 
 void NoteWindow::setEditing(bool editing)
 {
+    updateEditing(editing, true);
+}
+
+void NoteWindow::updateEditing(bool editing, bool persist)
+{
     m_editing = editing;
     if (m_editor) {
         m_editor->setEditing(editing);
@@ -683,7 +705,7 @@ void NoteWindow::setEditing(bool editing)
             m_editor->setFocus();
     }
     setChromeVisible(m_chromeVisible || editing);
-    if (!editing)
+    if (!editing && persist)
         saveNow();
     update();
 }
