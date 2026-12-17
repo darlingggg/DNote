@@ -3,14 +3,11 @@
 #include "IconButton.h"
 #include "Theme.h"
 
-#include <QComboBox>
-#include <QFrame>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QMenu>
 #include <QPainter>
 #include <QResizeEvent>
-#include <QSignalBlocker>
 #include <QToolButton>
 
 namespace {
@@ -61,21 +58,6 @@ void EditorToolBar::buildUi()
     m_layout->setContentsMargins(14, 9, 14, 9);
     m_layout->setSpacing(1);
 
-    m_styleCombo = new QComboBox(this);
-    m_styleCombo->addItems({QStringLiteral("正文"), QStringLiteral("标题 1"),
-                            QStringLiteral("标题 2"), QStringLiteral("标题 3")});
-    m_styleCombo->setFixedWidth(72);
-    m_styleCombo->setCursor(Qt::PointingHandCursor);
-    m_styleCombo->setStyleSheet(QStringLiteral(
-        "QComboBox { border: none; background: transparent; padding: 2px 4px; color: #2B2B2B; }"
-        "QComboBox:hover { background: rgba(0,0,0,0.05); border-radius: 6px; }"
-        "QComboBox::drop-down { border: none; width: 14px; }"
-        "QComboBox QAbstractItemView { background: #FFFDF7; border: 1px solid rgba(0,0,0,0.10); }"));
-    connect(m_styleCombo, QOverload<int>::of(&QComboBox::currentIndexChanged),
-            this, &EditorToolBar::headingLevelChanged);
-    m_layout->addWidget(m_styleCombo);
-    addSeparator();
-
     auto *insert = addButton(IconType::Plus, QStringLiteral("插入内容  Ctrl+/"),
                              Action::InsertMenu, false);
 
@@ -87,19 +69,6 @@ void EditorToolBar::buildUi()
     add(IconType::Italic, QStringLiteral("斜体  Ctrl+I"), Action::Italic, true);
     add(IconType::BulletList, QStringLiteral("无序列表"), Action::BulletList, true);
     add(IconType::Todo, QStringLiteral("待办清单  Ctrl+Shift+9"), Action::Todo, true);
-
-    m_fontCombo = new QComboBox(this);
-    m_fontCombo->addItem(QStringLiteral("正文"), 0);
-    for (int size : {12, 14, 16, 18, 20, 24, 30, 36})
-        m_fontCombo->addItem(QStringLiteral("%1").arg(size), size);
-    m_fontCombo->setFixedWidth(58);
-    m_fontCombo->setCursor(Qt::PointingHandCursor);
-    m_fontCombo->setToolTip(QStringLiteral("选中文字字号"));
-    m_fontCombo->setStyleSheet(m_styleCombo->styleSheet());
-    connect(m_fontCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int index) {
-        emit selectionFontSizeChanged(m_fontCombo->itemData(index).toInt());
-    });
-    m_layout->addWidget(m_fontCombo);
 
     auto *undo = add(IconType::Undo, QStringLiteral("撤销  Ctrl+Z"), Action::Undo, false);
     auto *redo = add(IconType::Redo, QStringLiteral("重做  Ctrl+Y"), Action::Redo, false);
@@ -150,7 +119,7 @@ void EditorToolBar::buildUi()
     m_alignment->setMenu(alignmentMenu);
     m_layout->addWidget(m_alignment);
 
-    m_primaryWidgets = {link, image, undo, redo, m_fontCombo};
+    m_primaryWidgets = {link, image, undo, redo};
     m_compactWidgets = {insert, underline, strike, code, codeBlock, rule, m_highlight,
                         m_textColor, m_table, m_alignment};
 
@@ -187,17 +156,6 @@ IconButton *EditorToolBar::addButton(IconType type, const QString &tooltip, Acti
     m_layout->addWidget(button);
     m_buttons.insert(action, button);
     return button;
-}
-
-void EditorToolBar::addSeparator()
-{
-    auto *separator = new QFrame(this);
-    separator->setFrameShape(QFrame::VLine);
-    separator->setFixedHeight(18);
-    separator->setStyleSheet(QStringLiteral("QFrame { color: rgba(0,0,0,0.10); }"));
-    m_layout->addSpacing(3);
-    m_layout->addWidget(separator);
-    m_layout->addSpacing(3);
 }
 
 QMenu *EditorToolBar::buildHighlightMenu()
@@ -339,16 +297,6 @@ void EditorToolBar::setNoteColor(NoteColor color, const QString &customColor)
     m_color = color;
     m_palette = Theme::notePalette(color, customColor);
 
-    const QString comboStyle = QStringLiteral(
-        "QComboBox { border: none; background: transparent; padding: 2px 4px; color: %1; }"
-        "QComboBox:hover { background: rgba(127,127,127,0.12); border-radius: 6px; }"
-        "QComboBox::drop-down { border: none; width: 14px; }"
-        "QComboBox QAbstractItemView { background: %2; color: %1; border: 1px solid rgba(127,127,127,0.25); }")
-        .arg(m_palette.ink.name(QColor::HexRgb), m_palette.paper.name(QColor::HexRgb));
-    if (m_styleCombo)
-        m_styleCombo->setStyleSheet(comboStyle);
-    if (m_fontCombo)
-        m_fontCombo->setStyleSheet(comboStyle);
     for (IconButton *button : m_buttons)
         button->setIconColor(m_palette.ink);
     if (m_highlight)
@@ -399,12 +347,6 @@ void EditorToolBar::setFormatState(bool bold, bool italic, bool underline, bool 
         m_more->setChecked(code);
 }
 
-void EditorToolBar::setHeadingLevel(int level)
-{
-    QSignalBlocker blocker(m_styleCombo);
-    m_styleCombo->setCurrentIndex(qBound(0, level, 3));
-}
-
 void EditorToolBar::setTableState(bool inTable)
 {
     for (QAction *action : m_tableEditActions)
@@ -430,25 +372,6 @@ void EditorToolBar::setTextAlignment(Qt::Alignment alignment)
         else
             m_alignment->setIconType(IconType::AlignLeft);
     }
-}
-
-void EditorToolBar::setFontSize(int pointSize)
-{
-    m_notePointSize = pointSize;
-}
-
-void EditorToolBar::setTextPointSize(int pointSize)
-{
-    if (!m_fontCombo)
-        return;
-    int index = 0;
-    if (pointSize > 0 && pointSize != m_notePointSize) {
-        const int found = m_fontCombo->findData(pointSize);
-        if (found >= 0)
-            index = found;
-    }
-    QSignalBlocker blocker(m_fontCombo);
-    m_fontCombo->setCurrentIndex(index);
 }
 
 void EditorToolBar::paintEvent(QPaintEvent *)

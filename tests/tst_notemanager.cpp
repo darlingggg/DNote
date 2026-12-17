@@ -14,6 +14,7 @@
 #include "Theme.h"
 
 #include <QApplication>
+#include <QComboBox>
 #include <QEvent>
 #include <QFile>
 #include <QImage>
@@ -57,6 +58,12 @@ private slots:
                  qPrintable(QStringLiteral("toolbar needs %1 px but only %2 px are available")
                                 .arg(toolbar.layout()->minimumSize().width())
                                 .arg(toolbar.width())));
+    }
+
+    void toolbarHasNoStyleOrFontSizeCombos()
+    {
+        EditorToolBar toolbar;
+        QVERIFY(toolbar.findChildren<QComboBox *>().isEmpty());
     }
 
     static int visibleDockRails()

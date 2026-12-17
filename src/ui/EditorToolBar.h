@@ -8,7 +8,6 @@
 #include <QWidget>
 
 class IconButton;
-class QComboBox;
 class QLabel;
 class QMenu;
 class QHBoxLayout;
@@ -73,25 +72,10 @@ public:
     void setSaveState(const QString &state);
 
     /**
-     * @brief Selects a font size in the combo without emitting a change.
-     */
-    void setFontSize(int pointSize);
-
-    /**
-     * @brief Updates the selection-size combo from the editor cursor.
-     */
-    void setTextPointSize(int pointSize);
-
-    /**
      * @brief Synchronizes checked states with the editor cursor.
      */
     void setFormatState(bool bold, bool italic, bool underline, bool strike,
                         bool bullet, bool number, bool todo, bool code);
-
-    /**
-     * @brief Synchronizes the paragraph style combo.
-     */
-    void setHeadingLevel(int level);
 
     /**
      * @brief Enables or disables table editing commands.
@@ -125,19 +109,9 @@ signals:
     void alignmentRequested(Qt::Alignment alignment);
 
     /**
-     * @brief Emitted when the paragraph style combo changes.
-     */
-    void headingLevelChanged(int level);
-
-    /**
      * @brief Emitted when a highlight color is chosen.
      */
     void highlightRequested(const QColor &color);
-
-    /**
-     * @brief Emitted when the font-size combo changes.
-     */
-    void selectionFontSizeChanged(int pointSize);
 
     /**
      * @brief Emitted when a text color is chosen; invalid means the default ink.
@@ -165,11 +139,6 @@ private:
      * @brief Adds one icon button.
      */
     IconButton *addButton(IconType type, const QString &tooltip, Action action, bool checkable = false);
-
-    /**
-     * @brief Adds a vertical separator.
-     */
-    void addSeparator();
 
     /**
      * @brief Shows/hides buttons based on available width.
@@ -202,8 +171,6 @@ private:
     void populateAlignmentMenu(QMenu *menu);
 
     QHBoxLayout *m_layout = nullptr;
-    QComboBox *m_styleCombo = nullptr;
-    QComboBox *m_fontCombo = nullptr;
     QLabel *m_status = nullptr;
     IconButton *m_more = nullptr;
     IconButton *m_highlight = nullptr;
@@ -217,5 +184,4 @@ private:
     QList<QAction *> m_alignmentActions;
     NoteColor m_color = NoteColor::Yellow;
     Theme::NotePalette m_palette = Theme::notePalette(NoteColor::Yellow);
-    int m_notePointSize = 13;
 };

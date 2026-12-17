@@ -227,7 +227,6 @@ void NoteWindow::connectSignals()
     });
     connect(m_editor, &NoteEditor::imageInsertRequested, this, &NoteWindow::insertImageFromDialog);
 
-    connect(m_toolBar, &EditorToolBar::headingLevelChanged, m_editor, &NoteEditor::setHeadingLevel);
     connect(m_toolBar, &EditorToolBar::insertMenuRequested, m_editor, &NoteEditor::openInsertMenu);
     connect(m_toolBar, &EditorToolBar::alignmentRequested, this, [this](Qt::Alignment alignment) {
         m_editor->setTextAlignment(alignment);
@@ -251,10 +250,6 @@ void NoteWindow::connectSignals()
     connect(m_toolBar, &EditorToolBar::highlightRequested, m_editor, &NoteEditor::setHighlight);
     connect(m_toolBar, &EditorToolBar::textColorRequested, this, [this](const QColor &color) {
         m_editor->setTextColor(color);
-        scheduleSave();
-    });
-    connect(m_toolBar, &EditorToolBar::selectionFontSizeChanged, this, [this](int pointSize) {
-        m_editor->setSelectionFontPointSize(pointSize);
         scheduleSave();
     });
     connect(m_toolBar, &EditorToolBar::actionTriggered, this, [this](EditorToolBar::Action action) {
@@ -428,8 +423,6 @@ void NoteWindow::updateFormatState()
     m_toolBar->setFormatState(m_editor->bold(), m_editor->italic(), m_editor->underline(),
                               m_editor->strike(), bullet, number, m_editor->inTodo(),
                               m_editor->inCodeBlock());
-    m_toolBar->setHeadingLevel(m_editor->headingLevel());
-    m_toolBar->setTextPointSize(qRound(m_editor->currentTextPointSize()));
     m_toolBar->setTableState(m_editor->inTable());
     m_toolBar->setTextAlignment(m_editor->textAlignment());
 }
@@ -709,8 +702,6 @@ void NoteWindow::applyFontSize()
         m_editor->setBaseFontPointSize(m_note.fontPointSize);
         m_editor->setNoteFontFamily(m_note.fontFamily);
     }
-    if (m_toolBar)
-        m_toolBar->setFontSize(m_note.fontPointSize);
     updateFormatState();
 }
 
