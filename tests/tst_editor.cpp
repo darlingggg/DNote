@@ -2048,6 +2048,122 @@ private slots:
         QCOMPARE(editor.textCursor().block().blockNumber(), 0);
     }
 
+    void todoCollapseArrowKeysCrossHiddenSubtree()
+    {
+        NoteEditor editor;
+        editor.resize(400, 300);
+        editor.show();
+        editor.setPlainText(QStringLiteral("☐ a\n☐ b\nbelow"));
+        setLevel(editor, 1, 1);
+        moveCursorToBlock(editor, 0);
+        editor.setEditing(true);
+        editor.setFocus();
+        QApplication::processEvents();
+
+        QTest::keyClick(&editor, Qt::Key_Period, Qt::ControlModifier);
+        QVERIFY(!editor.document()->findBlockByNumber(1).isVisible());
+
+        const QTextBlock parent = editor.document()->findBlockByNumber(0);
+        const QTextBlock below = editor.document()->findBlockByNumber(2);
+        const int parentEnd = parent.position() + parent.length() - 1;
+        QTextCursor cursor(parent);
+        cursor.movePosition(QTextCursor::EndOfBlock);
+        editor.setTextCursor(cursor);
+
+        // Right at the end of a folded parent must reach the next visible block.
+        QTest::keyClick(&editor, Qt::Key_Right);
+        QCOMPARE(editor.textCursor().block(), below);
+        QCOMPARE(editor.textCursor().position(), below.position());
+
+        // Left at the start of that block returns to the end of the parent.
+        QTest::keyClick(&editor, Qt::Key_Left);
+        QCOMPARE(editor.textCursor().block(), parent);
+        QCOMPARE(editor.textCursor().position(), parentEnd);
+
+        // Vertical movement still lands on visible blocks only.
+        QTest::keyClick(&editor, Qt::Key_Down);
+        QCOMPARE(editor.textCursor().block(), below);
+        QTest::keyClick(&editor, Qt::Key_Up);
+        QCOMPARE(editor.textCursor().block(), parent);
+
+        // Shift+Right keeps selecting across the folded subtree.
+        cursor = QTextCursor(parent);
+        cursor.movePosition(QTextCursor::EndOfBlock);
+        editor.setTextCursor(cursor);
+        QTest::keyClick(&editor, Qt::Key_Right, Qt::ShiftModifier);
+        QVERIFY(editor.textCursor().hasSelection());
+        QCOMPARE(editor.textCursor().anchor(), parentEnd);
+        QCOMPARE(editor.textCursor().position(), below.position());
+
+        // Without a following visible block Right stays on the folded line.
+        NoteEditor tail;
+        tail.setPlainText(QStringLiteral("☐ a\n☐ b"));
+        setLevel(tail, 1, 1);
+        moveCursorToBlock(tail, 0);
+        QTest::keyClick(&tail, Qt::Key_Period, Qt::ControlModifier);
+        QVERIFY(!tail.document()->findBlockByNumber(1).isVisible());
+        QTextCursor tailEnd = tail.textCursor();
+        tailEnd.movePosition(QTextCursor::EndOfBlock);
+        tail.setTextCursor(tailEnd);
+        QTest::keyClick(&tail, Qt::Key_Right);
+        QCOMPARE(tail.textCursor().block().blockNumber(), 0);
+        QCOMPARE(tail.textCursor().position(), 3);
+    }
+
+    void arrowKeysMoveAcrossSoftWrappedLines()
+    {
+        NoteEditor editor;
+        editor.resize(300, 300);
+        editor.show();
+        editor.setEditing(true);
+        editor.setFocus();
+        editor.setPlainText(QString(240, QLatin1Char('a')));
+        QApplication::processEvents();
+
+        const QTextLayout *layout = editor.document()->firstBlock().layout();
+        QVERIFY(layout);
+        QVERIFY(layout->lineCount() >= 3);
+        const int secondLinePosition = layout->lineAt(1).textStart() + 4;
+        const int thirdLinePosition = layout->lineAt(2).textStart() + 4;
+        QTextCursor cursor(editor.document());
+        cursor.setPosition(secondLinePosition);
+        editor.setTextCursor(cursor);
+        const int startTop = editor.cursorRect().top();
+
+        QTest::keyClick(&editor, Qt::Key_Down);
+        const QTextCursor afterDown = editor.textCursor();
+        const int downTop = editor.cursorRect().top();
+        QCOMPARE(afterDown.position(), thirdLinePosition);
+        QVERIFY(downTop > startTop);
+
+        QTest::keyClick(&editor, Qt::Key_Up);
+        QCOMPARE(editor.textCursor().position(), secondLinePosition);
+        QVERIFY(editor.cursorRect().top() < downTop);
+    }
+
+    void modifiedEnterUndoStaysOneStep()
+    {
+        NoteEditor editor;
+        editor.resize(400, 300);
+        editor.show();
+        editor.setEditing(true);
+        editor.setFocus();
+        editor.setPlainText(QStringLiteral("☐ a"));
+        QTextCursor cursor = editor.textCursor();
+        cursor.movePosition(QTextCursor::End);
+        editor.setTextCursor(cursor);
+        QApplication::processEvents();
+
+        const int before = editor.document()->availableUndoSteps();
+        QTest::keyClick(&editor, Qt::Key_Return, Qt::ControlModifier);
+        const QString edited = editor.toPlainText();
+        QVERIFY(edited != QStringLiteral("☐ a"));
+        QVERIFY(editor.document()->availableUndoSteps() > before);
+
+        editor.undo();
+        QCOMPARE(editor.toPlainText(), QStringLiteral("☐ a"));
+    }
+
     static QTextCursor findImageCursor(NoteEditor &editor)
     {
         for (QTextBlock block = editor.document()->firstBlock(); block.isValid(); block = block.next()) {

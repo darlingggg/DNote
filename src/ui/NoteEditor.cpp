@@ -2511,6 +2511,40 @@ void NoteEditor::applyTodoVisibility()
     m_applyingTodoVisibility = false;
 }
 
+void NoteEditor::moveAcrossHiddenBlocks(bool forward)
+{
+    QTextCursor cursor = textCursor();
+    const QTextBlock hiddenBlock = cursor.block();
+    if (!hiddenBlock.isValid() || hiddenBlock.isVisible())
+        return;
+
+    int position = -1;
+    if (forward) {
+        QTextBlock target = hiddenBlock;
+        while (target.isValid() && !target.isVisible())
+            target = target.next();
+        if (!target.isValid())
+            return;
+        position = target.position();
+    } else {
+        QTextBlock target = hiddenBlock.previous();
+        while (target.isValid() && !target.isVisible())
+            target = target.previous();
+        if (!target.isValid())
+            return;
+        position = target.position() + target.length() - 1;
+    }
+
+    if (cursor.hasSelection()) {
+        const int anchor = cursor.anchor();
+        cursor.setPosition(anchor);
+        cursor.setPosition(position, QTextCursor::KeepAnchor);
+    } else {
+        cursor.setPosition(position);
+    }
+    setTextCursor(cursor);
+}
+
 QRect NoteEditor::todoToggleRect(const QTextBlock &block) const
 {
     const QRect rect = cursorRect(QTextCursor(block));
@@ -4843,8 +4877,16 @@ void NoteEditor::keyPressEvent(QKeyEvent *event)
         }
     }
     const int oldCharCount = document()->characterCount();
+    // Opening an undo block while the base class moves the cursor makes
+    // QTextEdit's Up/Down miss wrapped line positions, so only keys that edit
+    // text are grouped. Modified Enter/Return still runs the block-continuation
+    // edits below; Tab/Backtab can reach the base editor outside todo/list items.
+    const bool groupsEdits = textEditKey || pasteShortcut
+        || event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter
+        || event->key() == Qt::Key_Tab || event->key() == Qt::Key_Backtab;
     QTextCursor keyGroup(document());
-    keyGroup.beginEditBlock();
+    if (groupsEdits)
+        keyGroup.beginEditBlock();
     if (insertsText)
         preparePlainInputAfterLink();
     if (insertAutoSpace)
@@ -4857,6 +4899,13 @@ void NoteEditor::keyPressEvent(QKeyEvent *event)
         event->accept();
     } else {
         QTextEdit::keyPressEvent(event);
+    }
+    if (event->key() == Qt::Key_Right || event->key() == Qt::Key_Down
+        || event->key() == Qt::Key_PageDown || event->key() == Qt::Key_End) {
+        moveAcrossHiddenBlocks(true);
+    } else if (event->key() == Qt::Key_Left || event->key() == Qt::Key_Up
+               || event->key() == Qt::Key_PageUp || event->key() == Qt::Key_Home) {
+        moveAcrossHiddenBlocks(false);
     }
     if (textEditKey && !snapshots.isEmpty()) {
         synchronizeAnchorsAfterEdit(snapshots, editStart, editEnd, oldCharCount);
@@ -4987,7 +5036,8 @@ void NoteEditor::keyPressEvent(QKeyEvent *event)
     applyTodoVisibility();
     updateSlashFilter();
     normalizeInlineCodeSpaces();
-    keyGroup.endEditBlock();
+    if (groupsEdits)
+        keyGroup.endEditBlock();
 }
 
 void NoteEditor::inputMethodEvent(QInputMethodEvent *event)

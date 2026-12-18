@@ -772,6 +772,13 @@ private:
     void applyTodoVisibility();
 
     /**
+     * @brief Moves the cursor to a visible block after navigation enters folded text.
+     * @param forward True for forward navigation (Right/Down/PageDown/End),
+     *        false for backward navigation (Left/Up/PageUp/Home).
+     */
+    void moveAcrossHiddenBlocks(bool forward);
+
+    /**
      * @brief Returns the clickable area of a todo item's fold triangle.
      */
     QRect todoToggleRect(const QTextBlock &block) const;
