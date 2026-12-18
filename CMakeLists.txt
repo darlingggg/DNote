@@ -1,11 +1,20 @@
 cmake_minimum_required(VERSION 3.21)
-project(DNote VERSION 0.6.36 LANGUAGES CXX)
+project(DNote VERSION 0.6.39 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTORCC ON)
 set(CMAKE_INCLUDE_CURRENT_DIR ON)
+
+# Keep the version in a generated header included only by the few translation
+# units that display it, so version bumps do not recompile the whole target.
+file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/generated")
+configure_file(
+    "${CMAKE_CURRENT_SOURCE_DIR}/cmake/DNoteVersion.h.in"
+    "${CMAKE_CURRENT_BINARY_DIR}/generated/DNoteVersion.h"
+    @ONLY
+)
 
 find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets Gui Core DBus Network Svg Test)
 find_package(X11 REQUIRED)
@@ -69,9 +78,10 @@ target_link_libraries(DNote PRIVATE
     Qt6::Svg
     X11::X11
 )
-target_include_directories(DNote PRIVATE ${DNOTE_INCLUDE_DIRS})
-# Single source of truth for the version shown by --version and the About box.
-target_compile_definitions(DNote PRIVATE DNOTE_VERSION=\"${PROJECT_VERSION}\")
+target_include_directories(DNote PRIVATE
+    ${DNOTE_INCLUDE_DIRS}
+    ${CMAKE_CURRENT_BINARY_DIR}/generated
+)
 
 enable_testing()
 

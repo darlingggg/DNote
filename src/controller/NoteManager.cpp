@@ -306,6 +306,14 @@ NoteWindow *NoteManager::createWindow(Note &note)
     connect(window, &NoteWindow::archiveRequested, this, &NoteManager::onArchiveRequested);
     connect(window, &NoteWindow::collapseRequested, this, &NoteManager::collapseNote);
     connect(window, &NoteWindow::dragFinished, this, &NoteManager::onDragFinished);
+    connect(window, &NoteWindow::markdownCopied, this, [this, window] {
+        if (!m_toast)
+            return;
+        const QRect anchor = window->geometry().adjusted(
+            Theme::ShadowMargin, Theme::ShadowMargin,
+            -Theme::ShadowMargin, -Theme::ShadowMargin);
+        m_toast->showMessage(QStringLiteral("已复制markdown格式到粘贴板"), QString(), anchor);
+    });
     connect(window, &NoteWindow::newNoteRequested, this, [this] { createNote(); });
     connect(window, &NoteWindow::reminderChanged, this, [this](const QString &id, const QDateTime &dateTime) {
         if (Note *stored = findNote(id)) {

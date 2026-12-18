@@ -12,12 +12,16 @@
 #include "PreferencesWindow.h"
 #include "Settings.h"
 #include "Theme.h"
+#include "Toast.h"
 
 #include <QApplication>
+#include <QClipboard>
 #include <QComboBox>
 #include <QEvent>
 #include <QFile>
+#include <QHBoxLayout>
 #include <QImage>
+#include <QLabel>
 #include <QLayout>
 #include <QLineEdit>
 #include <QMouseEvent>
@@ -835,6 +839,94 @@ private slots:
         }
         QVERIFY(reloadedTodo.isValid());
         QCOMPARE(reloadedTodo.blockFormat().leftMargin(), 72.0);
+    }
+
+    void topBarFitsMinimumNoteWidth()
+    {
+        NoteTopBar topBar;
+        topBar.resize(Theme::NoteMinWidth, Theme::TopBarHeight);
+        topBar.layout()->activate();
+        QVERIFY2(topBar.layout()->minimumSize().width() <= topBar.width(),
+                 qPrintable(QStringLiteral("top bar needs %1 px but only %2 px are available")
+                                .arg(topBar.layout()->minimumSize().width())
+                                .arg(topBar.width())));
+    }
+
+    void topBarCopiesMarkdownToClipboard()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        NoteStore store(directory.path());
+        Settings settings(directory.path() + QStringLiteral("/DNote.conf"));
+        settings.setFirstRun(false);
+        Note note;
+        note.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        note.contentHtml = QStringLiteral("<h1>标题</h1><p>正文</p>");
+        note.plainText = QStringLiteral("标题\n正文");
+        QVERIFY(store.save(note));
+
+        NoteManager manager(&store, &settings);
+        manager.load();
+        NoteWindow *window = visibleWindowFor(note.id);
+        QVERIFY(window);
+        NoteTopBar *topBar = window->findChild<NoteTopBar *>();
+        QVERIFY(topBar);
+        IconButton *copyButton = nullptr;
+        for (IconButton *button : window->findChildren<IconButton *>()) {
+            if (button->iconType() == IconType::Markdown) {
+                copyButton = button;
+                break;
+            }
+        }
+        QVERIFY(copyButton);
+        QCOMPARE(copyButton->toolTip(), QStringLiteral("复制为 Markdown"));
+        QHBoxLayout *layout = qobject_cast<QHBoxLayout *>(topBar->layout());
+        QVERIFY(layout);
+        int appearanceIndex = -1;
+        int copyIndex = -1;
+        int newIndex = -1;
+        for (int i = 0; i < layout->count(); ++i) {
+            auto *button = qobject_cast<IconButton *>(layout->itemAt(i)->widget());
+            if (!button)
+                continue;
+            if (button->iconType() == IconType::Palette)
+                appearanceIndex = i;
+            else if (button->iconType() == IconType::Markdown)
+                copyIndex = i;
+            else if (button->iconType() == IconType::Plus)
+                newIndex = i;
+        }
+        QVERIFY(appearanceIndex >= 0 && appearanceIndex < copyIndex && copyIndex < newIndex);
+        QSignalSpy copiedSpy(window, &NoteWindow::markdownCopied);
+        QApplication::clipboard()->clear();
+        QTest::mouseClick(copyButton, Qt::LeftButton);
+        QApplication::processEvents();
+        QCOMPARE(copiedSpy.count(), 1);
+        QCOMPARE(QApplication::clipboard()->text(), QStringLiteral("# 标题\n\n正文"));
+        const QString toastText = QStringLiteral("已复制markdown格式到粘贴板");
+        Toast *toast = nullptr;
+        for (QWidget *widget : QApplication::topLevelWidgets()) {
+            auto *candidate = qobject_cast<Toast *>(widget);
+            if (!candidate || !candidate->isVisible())
+                continue;
+            QLabel *label = candidate->findChild<QLabel *>();
+            if (label && label->text() == toastText) {
+                toast = candidate;
+                break;
+            }
+        }
+        QVERIFY(toast);
+        QLabel *toastLabel = toast->findChild<QLabel *>();
+        QVERIFY(toastLabel);
+        QCOMPARE(toastLabel->text(), toastText);
+        QPushButton *undoButton = toast->findChild<QPushButton *>();
+        QVERIFY(undoButton);
+        QVERIFY(undoButton->isHidden());
+        const QRect noteCard = window->geometry().adjusted(
+            Theme::ShadowMargin, Theme::ShadowMargin,
+            -Theme::ShadowMargin, -Theme::ShadowMargin);
+        QCOMPARE(toast->geometry().bottom(), noteCard.bottom() - 20);
+        QVERIFY(qAbs(toast->geometry().center().x() - noteCard.center().x()) <= 1);
     }
 
     void preferencesShowsBuiltinFontAndResetsToIt()

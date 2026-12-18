@@ -143,6 +143,11 @@ signals:
      */
     void dragFinished(const QString &id, const QPoint &globalPosition);
 
+    /**
+     * @brief Reports that the note was copied to the clipboard as Markdown.
+     */
+    void markdownCopied();
+
 protected:
     /**
      * @brief Paints the shadow, card background and active border.

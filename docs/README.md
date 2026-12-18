@@ -45,12 +45,27 @@ QT_QPA_PLATFORM=offscreen ./build/DNote --smoke-test
 
 ## 打包 deb
 
+固定使用 `build-deb` 作为 Release 打包目录，复用增量编译，不再为每个版本新建构建目录。修改版本号后只需重新执行：
+
+```bash
+./scripts/package.sh
+```
+
+脚本需要 `cmake`、`ninja`、`ctest`、`dpkg-deb` 和 `desktop-file-utils`（`desktop-file-validate`）。
+
+也可以手动执行最小打包流程：
+
 ```bash
 cmake -S . -B build-deb -G Ninja -DCMAKE_BUILD_TYPE=Release
-cmake --build build-deb -j"$(nproc)"
-cd build-deb && cpack -G DEB
-sudo apt install ./dnote_0.6.36_amd64.deb
+cmake --build build-deb --parallel 6
+ctest --test-dir build-deb --output-on-failure
+QT_QPA_PLATFORM=offscreen ./build-deb/DNote --smoke-test
+desktop-file-validate ./data/dnote.desktop
+cmake --build build-deb --target package
+sudo apt install ./build-deb/dnote_<版本>_<架构>.deb
 ```
+
+生成的 deb 固定输出到 `build-deb/dnote_<版本>_<架构>.deb`（当前 amd64 为 `build-deb/dnote_0.6.39_amd64.deb`）。
 
 安装后可从应用菜单启动 DNote，或直接执行 `DNote`。
 

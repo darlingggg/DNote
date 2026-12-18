@@ -8,6 +8,7 @@
 #include "platform/X11Window.h"
 
 #include <QApplication>
+#include <QClipboard>
 #include <QCloseEvent>
 #include <QColorDialog>
 #include <QCursor>
@@ -171,6 +172,10 @@ void NoteWindow::connectSignals()
         emit collapseRequested(m_note.id);
     });
     connect(m_topBar, &NoteTopBar::appearanceRequested, this, &NoteWindow::showMoreMenu);
+    connect(m_topBar, &NoteTopBar::copyMarkdownRequested, this, [this] {
+        QApplication::clipboard()->setText(m_editor->noteMarkdown());
+        emit markdownCopied();
+    });
     connect(m_topBar, &NoteTopBar::dragStarted, this, [this](const QPoint &globalPosition) {
         m_dragging = true;
         m_dragMoved = false;

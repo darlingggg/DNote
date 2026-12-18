@@ -1,5 +1,6 @@
 #include "AppController.h"
 
+#include "DNoteVersion.h"
 #include "NoteManager.h"
 #include "NoteStore.h"
 #include "Settings.h"

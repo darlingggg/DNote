@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QRect>
 #include <QWidget>
 
 class QLabel;
@@ -22,8 +23,11 @@ public:
      * @brief Shows a message with an optional undo action.
      * @param message Text to display.
      * @param undoText Undo button text; empty hides the button.
+     * @param anchorRect Optional note card rectangle to anchor the toast near;
+     *        empty uses the primary screen bottom center.
      */
-    void showMessage(const QString &message, const QString &undoText = QStringLiteral("撤销"));
+    void showMessage(const QString &message, const QString &undoText = QStringLiteral("撤销"),
+                     const QRect &anchorRect = QRect());
 
 signals:
     /**

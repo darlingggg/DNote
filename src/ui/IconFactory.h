@@ -44,6 +44,7 @@ enum class IconType {
     Close,          ///< Close popup.
     Settings,       ///< Settings.
     Archive,        ///< Archive.
+    Markdown,       ///< Copy note content as Markdown.
     Check,          ///< Confirmation mark.
 };
 

@@ -3,6 +3,7 @@
 #include <QCommandLineParser>
 #include <QDebug>
 
+#include "DNoteVersion.h"
 #include "app/AppController.h"
 #include "app/SingleInstance.h"
 #include "app/SmokeTest.h"
