@@ -773,6 +773,55 @@ private slots:
         QVERIFY(!numbered.showsPlaceholder());
     }
 
+    void numberedHeadingCoexistsWithOrderedLists()
+    {
+        // Markdown heading followed by a manual number must keep the number as
+        // heading text instead of converting it into an ordered list.
+        NoteEditor editor;
+        editor.resize(400, 300);
+        editor.show();
+        editor.setEditing(true);
+        editor.setFocus();
+        QTest::keyClicks(&editor, QStringLiteral("#"));
+        QTest::keyClick(&editor, Qt::Key_Space);
+        QCOMPARE(editor.headingLevel(), 1);
+        QTest::keyClicks(&editor, QStringLiteral("1. "));
+        typeText(&editor, QStringLiteral("项目概述"));
+        QCOMPARE(editor.headingLevel(), 1);
+        QVERIFY(!editor.inList());
+        QCOMPARE(editor.toPlainText(), QStringLiteral("1. 项目概述"));
+
+        // The slash-command heading path also preserves manual numbering.
+        NoteEditor slashEditor;
+        slashEditor.resize(400, 300);
+        slashEditor.show();
+        slashEditor.setEditing(true);
+        slashEditor.setFocus();
+        QTest::keyClick(&slashEditor, Qt::Key_Slash);
+        QTest::keyClick(&slashEditor, Qt::Key_2);
+        QTest::keyClick(&slashEditor, Qt::Key_Return);
+        QCOMPARE(slashEditor.headingLevel(), 2);
+        QTest::keyClicks(&slashEditor, QStringLiteral("1. "));
+        typeText(&slashEditor, QStringLiteral("标题"));
+        QCOMPARE(slashEditor.headingLevel(), 2);
+        QVERIFY(!slashEditor.inList());
+        QCOMPARE(slashEditor.toPlainText(), QStringLiteral("1. 标题"));
+
+        // Ordinary body paragraphs still convert "1. " into an ordered list.
+        NoteEditor listEditor;
+        listEditor.resize(400, 300);
+        listEditor.show();
+        listEditor.setEditing(true);
+        listEditor.setFocus();
+        QTest::keyClicks(&listEditor, QStringLiteral("1."));
+        QTest::keyClick(&listEditor, Qt::Key_Space);
+        QVERIFY(listEditor.inList());
+        QCOMPARE(listEditor.textCursor().currentList()->format().style(),
+                 QTextListFormat::ListDecimal);
+        typeText(&listEditor, QStringLiteral("第一项"));
+        QCOMPARE(listEditor.toPlainText(), QStringLiteral("第一项"));
+    }
+
     // An empty quote or code block must not show the placeholder either.
     void placeholderHiddenOnEmptyStyledBlock()
     {

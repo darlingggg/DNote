@@ -4691,7 +4691,8 @@ void NoteEditor::keyPressEvent(QKeyEvent *event)
                 kind = Kind::H3;
             else if (prefix == QLatin1String("-") || prefix == QLatin1String("*"))
                 kind = Kind::Bullet;
-            else if (prefix == QLatin1String("1."))
+            else if (prefix == QLatin1String("1.")
+                     && block.blockFormat().headingLevel() == 0)
                 kind = Kind::Number;
             else if (prefix == QLatin1String("[ ]") || prefix == QLatin1String("[]"))
                 kind = Kind::Todo;
