@@ -5490,6 +5490,13 @@ void NoteEditor::insertFromMimeData(const QMimeData *source)
         normalizeInlineCodeSpaces();
         edit.endEditBlock();
     };
+    // External Markdown source may arrive together with styled HTML/RTF.
+    // Strip those formats by converting the plain-text Markdown directly so
+    // the editor does not take the rich-text paste path first.
+    if (source->hasText() && !inCodeBlock() && looksLikeMarkdown(source->text())) {
+        insertMarkdownText(source->text());
+        return;
+    }
     if (source->hasHtml()) {
         // Rich-text paste: drop scripts, embedded objects and unsafe protocols.
         QMimeData sanitized;
@@ -5506,10 +5513,6 @@ void NoteEditor::insertFromMimeData(const QMimeData *source)
             insertPastedLink(label, href);
             return;
         }
-    }
-    if (source->hasText() && !inCodeBlock() && looksLikeMarkdown(source->text())) {
-        insertMarkdownText(source->text());
-        return;
     }
     insertPlainTextWithLinks(source);
 }

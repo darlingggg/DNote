@@ -843,6 +843,66 @@ private slots:
         QCOMPARE(second.textList(), third.textList()); // one list, not two
     }
 
+    // External Markdown often arrives with styled HTML on the clipboard. The
+    // plain Markdown source must win and external formatting must be dropped.
+    void pasteRichClipboardPrefersMarkdownText()
+    {
+        NoteEditor editor;
+        editor.resize(500, 400);
+        editor.show();
+        auto *mime = new QMimeData;
+        mime->setHtml(QStringLiteral(
+            "<h2 style=\"color:#ff0000\">HTML 标题</h2>"
+            "<p><span style=\"color:#ff0000\">HTML 文本</span></p>"));
+        mime->setText(QStringLiteral(
+            "# Markdown 标题\n\n- 甲\n- 乙\n\n**粗体**\n\n"
+            "| A | B |\n| --- | --- |\n| 1 | 2 |\n\n"
+            "```cpp\nint x = 1;\n```"));
+        QApplication::clipboard()->setMimeData(mime);
+        QTest::keyClick(&editor, Qt::Key_V, Qt::ControlModifier);
+        QApplication::processEvents();
+
+        const QTextDocument *document = editor.document();
+        QCOMPARE(document->firstBlock().text(), QStringLiteral("Markdown 标题"));
+        QCOMPARE(document->firstBlock().blockFormat().headingLevel(), 1);
+        QVERIFY(!editor.toPlainText().contains(QStringLiteral("HTML 标题")));
+        QVERIFY(!editor.toPlainText().contains(QStringLiteral("```")));
+        QVERIFY(!editor.toPlainText().contains(QStringLiteral("| ---")));
+
+        bool foundList = false;
+        bool foundBold = false;
+        bool foundCode = false;
+        for (QTextBlock block = document->firstBlock(); block.isValid(); block = block.next()) {
+            if (block.text() == QStringLiteral("甲") && block.textList())
+                foundList = true;
+            if (block.text() == QStringLiteral("粗体")) {
+                QTextCursor probe(block);
+                probe.movePosition(QTextCursor::Right, QTextCursor::KeepAnchor);
+                foundBold = probe.charFormat().fontWeight() >= QFont::Bold;
+                QCOMPARE(probe.charFormat().foreground().color(),
+                         Theme::notePalette(NoteColor::Yellow).ink);
+            }
+            if (block.text() == QStringLiteral("int x = 1;")) {
+                QTextCursor probe(block);
+                probe.movePosition(QTextCursor::Right, QTextCursor::KeepAnchor);
+                foundCode = probe.charFormat().fontFixedPitch();
+            }
+        }
+        QVERIFY(foundList);
+        QVERIFY(foundBold);
+        QVERIFY(foundCode);
+
+        QTextTable *table = findTable(editor);
+        QVERIFY(table);
+        QCOMPARE(table->rows(), 2);
+        QCOMPARE(table->columns(), 2);
+        QCOMPARE(table->cellAt(1, 0).firstCursorPosition().block().text(), QStringLiteral("1"));
+        QCOMPARE(table->cellAt(1, 1).firstCursorPosition().block().text(), QStringLiteral("2"));
+
+        editor.undo();
+        QVERIFY(editor.toPlainText().isEmpty());
+    }
+
     void pasteMarkdownConvertsQuoteTodoAndCode()
     {
         NoteEditor editor;
