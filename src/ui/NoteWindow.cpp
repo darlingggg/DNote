@@ -1,10 +1,12 @@
 #include "NoteWindow.h"
 
+#include "AiResultPopup.h"
 #include "NoteEditor.h"
 #include "NoteTopBar.h"
 #include "EditorToolBar.h"
 #include "ReminderPopup.h"
 #include "Theme.h"
+#include "controller/AiController.h"
 #include "platform/X11Window.h"
 
 #include <QApplication>
@@ -27,6 +29,7 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QScreen>
+#include <QShortcut>
 #include <QSlider>
 #include <QTextList>
 #include <QVBoxLayout>
@@ -35,6 +38,18 @@
 
 #include <cstdlib>
 #include <utility>
+
+namespace {
+
+QString normalizedSelectionText(const QTextCursor &cursor)
+{
+    QString text = cursor.selectedText();
+    text.replace(QChar::ParagraphSeparator, QLatin1Char('\n'));
+    text.replace(QChar::LineSeparator, QLatin1Char('\n'));
+    return text;
+}
+
+} // namespace
 
 NoteWindow::NoteWindow(const Note &note, QWidget *parent)
     : QWidget(parent)
@@ -64,6 +79,8 @@ NoteWindow::NoteWindow(const Note &note, QWidget *parent)
     ensureOnScreen();
 
     buildUi();
+    m_editor->installEventFilter(this);
+    m_editor->viewport()->installEventFilter(this);
     setChromeVisible(true);
     m_editor->setLegacyLayout(m_note.layoutVersion < 2);
     // The legacy migration compares quote colors against the note palette, so
@@ -305,6 +322,179 @@ void NoteWindow::connectSignals()
     connect(m_reminderPopup, &ReminderPopup::dismissed, this, [this] {
         m_topBar->setReminderActive(m_note.reminderAt.isValid());
     });
+
+    m_aiTranslateShortcut = new QShortcut(QKeySequence(QStringLiteral("Alt+4")), this);
+    m_aiTranslateShortcut->setContext(Qt::WindowShortcut);
+    connect(m_aiTranslateShortcut, &QShortcut::activated, this,
+            [this] { triggerAiAction(AiAction::Translate); });
+    m_aiSummarizeShortcut = new QShortcut(QKeySequence(QStringLiteral("Alt+5")), this);
+    m_aiSummarizeShortcut->setContext(Qt::WindowShortcut);
+    connect(m_aiSummarizeShortcut, &QShortcut::activated, this,
+            [this] { triggerAiAction(AiAction::Summarize); });
+
+    m_aiPopup = new AiResultPopup(this);
+    connect(m_aiPopup, &AiResultPopup::copyRequested, this, [this] {
+        if (m_aiResultMarkdown.trimmed().isEmpty())
+            return;
+        QApplication::clipboard()->setText(m_aiResultMarkdown);
+        closeAiPopup();
+    });
+    connect(m_aiPopup, &AiResultPopup::replaceRequested, this, &NoteWindow::applyAiResult);
+    connect(m_aiPopup, &AiResultPopup::cancelRequested, this, [this] {
+        if (m_aiRequestId != 0 || (m_aiPopup && m_aiPopup->isLoading()))
+            cancelAiRequest();
+        else
+            closeAiPopup();
+    });
+}
+
+void NoteWindow::setAiController(AiController *controller)
+{
+    if (m_aiController)
+        disconnect(m_aiController, nullptr, this, nullptr);
+    m_aiController = controller;
+    if (!m_aiController)
+        return;
+    connect(m_aiController, &AiController::finished, this, &NoteWindow::onAiFinished);
+    connect(m_aiController, &AiController::failed, this, &NoteWindow::onAiFailed);
+}
+
+void NoteWindow::setAiShortcuts(const QKeySequence &translateShortcut,
+                                const QKeySequence &summarizeShortcut)
+{
+    if (m_aiTranslateShortcut)
+        m_aiTranslateShortcut->setKey(translateShortcut);
+    if (m_aiSummarizeShortcut)
+        m_aiSummarizeShortcut->setKey(summarizeShortcut);
+}
+
+void NoteWindow::showAiPopupAtSelection()
+{
+    if (!m_aiPopup || !m_editor)
+        return;
+    const QTextCursor anchorCursor =
+        m_aiSelection.isNull() ? m_editor->textCursor() : m_aiSelection;
+    const QRect cursorRect = m_editor->cursorRect(anchorCursor);
+    const QPoint globalAnchor =
+        m_editor->viewport()->mapToGlobal(cursorRect.bottomLeft());
+    const QPoint localAnchor = mapFromGlobal(globalAnchor);
+    const QRect bounds = rect().adjusted(Theme::ShadowMargin, Theme::ShadowMargin,
+                                         -Theme::ShadowMargin, -Theme::ShadowMargin);
+    m_aiPopup->placeNear(localAnchor, bounds);
+    m_aiPopup->show();
+    m_aiPopup->raise();
+}
+
+void NoteWindow::closeAiPopup()
+{
+    if (m_aiPopup)
+        m_aiPopup->hide();
+    m_aiResultMarkdown.clear();
+    m_aiSelectedText.clear();
+    m_aiSelection = QTextCursor();
+}
+
+void NoteWindow::cancelAiRequest()
+{
+    if (m_aiRequestId != 0 && m_aiController) {
+        const quint64 requestId = m_aiRequestId;
+        m_aiRequestId = 0;
+        m_aiController->cancel(requestId);
+    }
+    closeAiPopup();
+}
+
+void NoteWindow::triggerAiAction(AiAction action)
+{
+    if (!m_editor || !m_aiPopup)
+        return;
+    if (m_aiRequestId != 0 || (m_aiPopup->isVisible() && m_aiPopup->isLoading()))
+        cancelAiRequest();
+    else if (m_aiPopup->isVisible())
+        closeAiPopup();
+
+    auto showHint = [this, action](const QString &message) {
+        m_aiAction = action;
+        m_aiSelection = QTextCursor();
+        m_aiSelectedText.clear();
+        m_aiResultMarkdown.clear();
+        m_aiPopup->showHint(message);
+        showAiPopupAtSelection();
+    };
+
+    const QTextCursor selection = m_editor->textCursor();
+    if (!selection.hasSelection()) {
+        showHint(action == AiAction::Translate
+                     ? QStringLiteral("请先选中要翻译的文本")
+                     : QStringLiteral("请先选中要总结的文本"));
+        return;
+    }
+    const QString selectedText = normalizedSelectionText(selection);
+    if (selectedText.trimmed().isEmpty()) {
+        showHint(QStringLiteral("请先选中非空文本"));
+        return;
+    }
+    if (!m_aiController) {
+        showHint(QStringLiteral("AI 助手未初始化"));
+        return;
+    }
+
+    m_aiAction = action;
+    m_aiSelection = selection;
+    m_aiSelectedText = selectedText;
+    m_aiResultMarkdown.clear();
+    m_aiPopup->showLoading(action);
+    showAiPopupAtSelection();
+    m_aiRequestId = m_aiController->request(action, selectedText);
+}
+
+void NoteWindow::onAiFinished(quint64 requestId, AiAction action, const QString &markdown)
+{
+    if (requestId == 0 || requestId != m_aiRequestId)
+        return;
+    m_aiRequestId = 0;
+    m_aiResultMarkdown = markdown;
+    if (!m_aiPopup)
+        return;
+    m_aiPopup->showResult(action, markdown);
+    showAiPopupAtSelection();
+}
+
+void NoteWindow::onAiFailed(quint64 requestId, AiAction action, AiError error,
+                            const QString &message)
+{
+    if (requestId == 0 || requestId != m_aiRequestId)
+        return;
+    m_aiRequestId = 0;
+    if (error == AiError::Cancelled)
+        return;
+    m_aiResultMarkdown.clear();
+    if (!m_aiPopup)
+        return;
+    m_aiPopup->showError(action, message);
+    showAiPopupAtSelection();
+}
+
+void NoteWindow::applyAiResult()
+{
+    if (!m_editor || !m_aiPopup)
+        return;
+    if (m_aiResultMarkdown.trimmed().isEmpty())
+        return;
+    if (m_aiSelection.isNull() || m_aiSelectedText.isEmpty()) {
+        m_aiPopup->showError(m_aiAction, QStringLiteral("选区已不可用，请重新选择"));
+        return;
+    }
+    if (normalizedSelectionText(m_aiSelection) != m_aiSelectedText) {
+        m_aiPopup->showError(m_aiAction, QStringLiteral("选区内容已变化，请重新选择后再试"));
+        return;
+    }
+    if (!m_editing)
+        setEditing(true);
+    m_editor->setTextCursor(m_aiSelection);
+    m_editor->replaceSelectionWithMarkdown(m_aiResultMarkdown);
+    closeAiPopup();
+    scheduleSave();
 }
 
 void NoteWindow::setNote(const Note &note)
@@ -518,6 +708,8 @@ void NoteWindow::paintEvent(QPaintEvent *)
 
 void NoteWindow::closeEvent(QCloseEvent *event)
 {
+    if (m_aiRequestId != 0 || (m_aiPopup && m_aiPopup->isVisible()))
+        cancelAiRequest();
     if (!m_allowClose) {
         m_note.hidden = true;
         hide();
@@ -530,6 +722,26 @@ void NoteWindow::closeEvent(QCloseEvent *event)
     event->accept();
 }
 
+void NoteWindow::hideEvent(QHideEvent *event)
+{
+    cancelAiRequest();
+    QWidget::hideEvent(event);
+}
+
+bool NoteWindow::eventFilter(QObject *watched, QEvent *event)
+{
+    if ((watched == m_editor || watched == (m_editor ? m_editor->viewport() : nullptr))
+        && event->type() == QEvent::KeyPress && m_aiPopup && m_aiPopup->isVisible()) {
+        auto *keyEvent = static_cast<QKeyEvent *>(event);
+        if (keyEvent->key() == Qt::Key_Escape) {
+            cancelAiRequest();
+            keyEvent->accept();
+            return true;
+        }
+    }
+    return QWidget::eventFilter(watched, event);
+}
+
 void NoteWindow::keyPressEvent(QKeyEvent *event)
 {
     const Qt::KeyboardModifiers findModifiers =
@@ -538,6 +750,12 @@ void NoteWindow::keyPressEvent(QKeyEvent *event)
         && findModifiers == Qt::NoModifier) {
         if (m_editor)
             m_editor->showFindBar();
+        event->accept();
+        return;
+    }
+    if (event->key() == Qt::Key_Escape
+        && m_aiPopup && m_aiPopup->isVisible()) {
+        cancelAiRequest();
         event->accept();
         return;
     }

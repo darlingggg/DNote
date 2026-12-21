@@ -56,6 +56,28 @@ void Settings::setHideAllShortcut(const QKeySequence &sequence)
     writeShortcut(QStringLiteral("shortcuts/hideAll"), sequence);
 }
 
+QKeySequence Settings::aiTranslateShortcut() const
+{
+    return readShortcut(QStringLiteral("shortcuts/aiTranslate"),
+                        QKeySequence(QStringLiteral("Alt+4")));
+}
+
+QKeySequence Settings::aiSummarizeShortcut() const
+{
+    return readShortcut(QStringLiteral("shortcuts/aiSummarize"),
+                        QKeySequence(QStringLiteral("Alt+5")));
+}
+
+void Settings::setAiTranslateShortcut(const QKeySequence &sequence)
+{
+    writeShortcut(QStringLiteral("shortcuts/aiTranslate"), sequence);
+}
+
+void Settings::setAiSummarizeShortcut(const QKeySequence &sequence)
+{
+    writeShortcut(QStringLiteral("shortcuts/aiSummarize"), sequence);
+}
+
 void Settings::restoreShortcutDefaults()
 {
     m_settings.remove(QStringLiteral("shortcuts"));

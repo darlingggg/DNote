@@ -122,6 +122,11 @@ public:
     QString noteMarkdown() const;
 
     /**
+     * @brief Replaces the current selection with Markdown converted to rich text.
+     */
+    void replaceSelectionWithMarkdown(const QString &markdown);
+
+    /**
      * @brief Shows/hides scrollbars for focus mode.
      */
     void setChromeVisible(bool visible);

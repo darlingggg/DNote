@@ -1,13 +1,18 @@
 #pragma once
 
+#include "ai/AiTypes.h"
 #include "model/Note.h"
 
 #include <QImage>
+#include <QKeySequence>
+#include <QTextCursor>
 #include <QTimer>
 #include <QWidget>
 
 #include <functional>
 
+class AiController;
+class AiResultPopup;
 class EditorToolBar;
 class NoteEditor;
 class NoteTopBar;
@@ -15,6 +20,8 @@ class ReminderPopup;
 class QLabel;
 class QKeyEvent;
 class QEnterEvent;
+class QHideEvent;
+class QShortcut;
 
 /**
  * @brief Frameless note window containing the top bar, editor and toolbar.
@@ -59,6 +66,17 @@ public:
     void setImageSaver(std::function<QString(const QImage &)> saver);
 
     /**
+     * @brief Connects AI requests to a controller shared by note windows.
+     */
+    void setAiController(AiController *controller);
+
+    /**
+     * @brief Updates the two window-scoped AI action shortcuts.
+     */
+    void setAiShortcuts(const QKeySequence &translateShortcut,
+                        const QKeySequence &summarizeShortcut);
+
+    /**
      * @brief Allows the next close to destroy the window during app shutdown.
      */
     void setAllowClose(bool allow);
@@ -99,6 +117,11 @@ public:
      * @brief Returns true while the note is editable.
      */
     bool isEditing() const { return m_editing; }
+
+    /**
+     * @brief Returns the floating AI result card, creating it on demand.
+     */
+    AiResultPopup *aiPopup() const { return m_aiPopup; }
 
 signals:
     /**
@@ -160,6 +183,16 @@ protected:
     void closeEvent(QCloseEvent *event) override;
 
     /**
+     * @brief Cancels AI requests and dismisses the popup when the window hides.
+     */
+    void hideEvent(QHideEvent *event) override;
+
+    /**
+     * @brief Consumes Escape to dismiss the AI popup before editor handling.
+     */
+    bool eventFilter(QObject *watched, QEvent *event) override;
+
+    /**
      * @brief Collapses the note when Escape is pressed inside the window.
      */
     void keyPressEvent(QKeyEvent *event) override;
@@ -214,6 +247,34 @@ private:
      * @brief Applies edit mode and optionally persists when leaving editing.
      */
     void updateEditing(bool editing, bool persist);
+
+    /**
+     * @brief Starts a translation or summarization for the current selection.
+     */
+    void triggerAiAction(AiAction action);
+
+    /**
+     * @brief Shows/positions the AI result popup for the current selection.
+     */
+    void showAiPopupAtSelection();
+
+    /**
+     * @brief Closes the AI popup and cancels any in-flight request.
+     */
+    void cancelAiRequest();
+
+    /**
+     * @brief Hides the AI popup without cancelling a completed result state.
+     */
+    void closeAiPopup();
+
+    /**
+     * @brief Applies the current AI result to the captured selection.
+     */
+    void applyAiResult();
+
+    void onAiFinished(quint64 requestId, AiAction action, const QString &markdown);
+    void onAiFailed(quint64 requestId, AiAction action, AiError error, const QString &message);
 
     /**
      * @brief Builds the card layout and child controls.
@@ -322,4 +383,14 @@ private:
     bool m_editing = false;
     std::function<QString(const QString &)> m_fileSaver;
     std::function<QString(const QImage &)> m_imageSaver;
+
+    AiController *m_aiController = nullptr;
+    AiResultPopup *m_aiPopup = nullptr;
+    QShortcut *m_aiTranslateShortcut = nullptr;
+    QShortcut *m_aiSummarizeShortcut = nullptr;
+    quint64 m_aiRequestId = 0;
+    AiAction m_aiAction = AiAction::Translate;
+    QTextCursor m_aiSelection;
+    QString m_aiSelectedText;
+    QString m_aiResultMarkdown;
 };

@@ -2,6 +2,7 @@
 
 #include "EditorToolBar.h"
 #include "DockRail.h"
+#include "AiResultPopup.h"
 #include "IconButton.h"
 #include "IconFactory.h"
 #include "NoteEditor.h"
@@ -13,6 +14,8 @@
 #include "Settings.h"
 #include "Theme.h"
 #include "Toast.h"
+#include "controller/AiController.h"
+#include "mockhttpserver.h"
 
 #include <QApplication>
 #include <QClipboard>
@@ -21,6 +24,9 @@
 #include <QFile>
 #include <QHBoxLayout>
 #include <QImage>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QKeySequenceEdit>
 #include <QLabel>
 #include <QLayout>
 #include <QLineEdit>
@@ -958,6 +964,309 @@ private slots:
         QCOMPARE(spy.takeFirst().at(0).toString(), QString());
         QCOMPARE(fontButton->text(), QStringLiteral("JetBrains Mono（内置）"));
         QVERIFY(resetButton->isHidden());
+    }
+
+    void preferencesAiSelectionAndShortcuts()
+    {
+        PreferencesWindow preferences;
+        preferences.setShortcuts(QKeySequence(QStringLiteral("Alt+1")),
+                                 QKeySequence(QStringLiteral("Alt+2")),
+                                 QKeySequence(QStringLiteral("Alt+3")));
+        auto *providerCombo = preferences.findChild<QComboBox *>(QStringLiteral("aiProviderCombo"));
+        auto *modelCombo = preferences.findChild<QComboBox *>(QStringLiteral("aiModelCombo"));
+        auto *translateEdit = preferences.findChild<QKeySequenceEdit *>(
+            QStringLiteral("aiTranslateShortcutEdit"));
+        auto *summarizeEdit = preferences.findChild<QKeySequenceEdit *>(
+            QStringLiteral("aiSummarizeShortcutEdit"));
+        QVERIFY(providerCombo);
+        QVERIFY(modelCombo);
+        QVERIFY(translateEdit);
+        QVERIFY(summarizeEdit);
+
+        OpenCodeProvider first;
+        first.id = QStringLiteral("good");
+        first.displayName = QStringLiteral("Good");
+        first.models = {QStringLiteral("m1"), QStringLiteral("m2")};
+        OpenCodeProvider second;
+        second.id = QStringLiteral("other");
+        second.models = {QStringLiteral("m3")};
+        const QList<OpenCodeProvider> providers{first, second};
+
+        QSignalSpy selectionSpy(&preferences, &PreferencesWindow::aiSelectionChanged);
+        preferences.setAiProviders(providers, QStringLiteral("good"), QStringLiteral("m1"));
+        QCOMPARE(providerCombo->count(), 2);
+        QCOMPARE(providerCombo->currentData().toString(), QStringLiteral("good"));
+        QCOMPARE(modelCombo->count(), 2);
+        QCOMPARE(modelCombo->currentData().toString(), QStringLiteral("m1"));
+        QCOMPARE(selectionSpy.count(), 0);
+
+        modelCombo->setCurrentIndex(1);
+        QCOMPARE(selectionSpy.count(), 1);
+        QCOMPARE(selectionSpy.takeFirst().at(1).toString(), QStringLiteral("m2"));
+
+        providerCombo->setCurrentIndex(1);
+        QCOMPARE(selectionSpy.count(), 1);
+        const QList<QVariant> providerArgs = selectionSpy.takeFirst();
+        QCOMPARE(providerArgs.at(0).toString(), QStringLiteral("other"));
+        QCOMPARE(providerArgs.at(1).toString(), QStringLiteral("m3"));
+        QCOMPARE(modelCombo->currentData().toString(), QStringLiteral("m3"));
+
+        preferences.setAiShortcuts(QKeySequence(QStringLiteral("Alt+4")),
+                                   QKeySequence(QStringLiteral("Alt+5")));
+        QCOMPARE(translateEdit->keySequence(), QKeySequence(QStringLiteral("Alt+4")));
+        QCOMPARE(summarizeEdit->keySequence(), QKeySequence(QStringLiteral("Alt+5")));
+
+        // Valid changes emit; duplicate AI shortcuts are rejected silently.
+        QSignalSpy shortcutSpy(&preferences, &PreferencesWindow::aiShortcutsChanged);
+        translateEdit->setKeySequence(QKeySequence(QStringLiteral("Ctrl+Alt+4")));
+        QCOMPARE(shortcutSpy.count(), 1);
+        QCOMPARE(shortcutSpy.takeFirst().at(0).value<QKeySequence>(),
+                 QKeySequence(QStringLiteral("Ctrl+Alt+4")));
+        preferences.setAiShortcuts(QKeySequence(QStringLiteral("Alt+4")),
+                                   QKeySequence(QStringLiteral("Alt+5")));
+        translateEdit->setKeySequence(QKeySequence(QStringLiteral("Alt+1")));
+        QCOMPARE(translateEdit->keySequence(), QKeySequence(QStringLiteral("Alt+4")));
+        QCOMPARE(shortcutSpy.count(), 0);
+        summarizeEdit->setKeySequence(QKeySequence(QStringLiteral("Alt+4")));
+        QCOMPARE(translateEdit->keySequence(), QKeySequence(QStringLiteral("Alt+4")));
+        QCOMPARE(summarizeEdit->keySequence(), QKeySequence(QStringLiteral("Alt+5")));
+        QCOMPARE(shortcutSpy.count(), 0);
+
+        preferences.setAiProviders({}, QString(), QString(), QStringLiteral("配置读取失败"));
+        QVERIFY(!providerCombo->isEnabled());
+        QVERIFY(!modelCombo->isEnabled());
+        auto *status = preferences.findChild<QLabel *>(QStringLiteral("aiStatusLabel"));
+        QVERIFY(status);
+        QVERIFY(status->text().contains(QStringLiteral("配置读取失败")));
+    }
+
+    void aiShortcutTranslatesSummarizesAndApplies()
+    {
+        MockHttpServer server;
+        QVERIFY(server.listen());
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const QString configPath = directory.path() + QStringLiteral("/opencode.json");
+        const QString selectionPath = directory.path() + QStringLiteral("/ai.json");
+        QJsonObject options;
+        options.insert(QStringLiteral("baseURL"),
+                       QStringLiteral("http://127.0.0.1:%1/v1").arg(server.port()));
+        options.insert(QStringLiteral("apiKey"), QStringLiteral("test-key"));
+        QJsonObject provider;
+        provider.insert(QStringLiteral("name"), QStringLiteral("Good"));
+        provider.insert(QStringLiteral("npm"), QStringLiteral("@ai-sdk/openai-compatible"));
+        provider.insert(QStringLiteral("options"), options);
+        QJsonObject models;
+        models.insert(QStringLiteral("model-a"), QJsonObject());
+        provider.insert(QStringLiteral("models"), models);
+        QJsonObject providers;
+        providers.insert(QStringLiteral("good"), provider);
+        QJsonObject config;
+        config.insert(QStringLiteral("provider"), providers);
+        QFile configFile(configPath);
+        QVERIFY(configFile.open(QIODevice::WriteOnly));
+        configFile.write(QJsonDocument(config).toJson(QJsonDocument::Compact));
+        configFile.close();
+
+        NoteStore store(directory.path());
+        Settings settings(directory.path() + QStringLiteral("/DNote.conf"));
+        settings.setFirstRun(false);
+        Note note;
+        note.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        note.contentHtml = QStringLiteral("<p>你好</p>");
+        note.plainText = QStringLiteral("你好");
+        QVERIFY(store.save(note));
+        server.response = MockResponse{200, apiSuccessBody(QStringLiteral("Hello")).toUtf8(),
+                                       QByteArray(), 0};
+
+        NoteManager manager(&store, &settings);
+        manager.aiController()->setOpenCodeConfigPath(configPath);
+        manager.aiController()->setSelectionStorePath(selectionPath);
+        QVERIFY(manager.aiController()->saveSelection(QStringLiteral("good"),
+                                                      QStringLiteral("model-a")));
+        manager.load();
+        NoteWindow *window = visibleWindowFor(note.id);
+        QVERIFY(window);
+        window->activateWindow();
+        QApplication::processEvents();
+        NoteEditor *editor = window->findChild<NoteEditor *>();
+        QVERIFY(editor);
+        QVERIFY(editor->isReadOnly());
+        QTextCursor selection(editor->document());
+        selection.select(QTextCursor::Document);
+        editor->setTextCursor(selection);
+        editor->setFocus();
+        QApplication::processEvents();
+
+        // No selection: show a hint and do not send a request.
+        QTextCursor none(editor->document());
+        none.setPosition(0);
+        editor->setTextCursor(none);
+        QTest::keyClick(editor, Qt::Key_4, Qt::AltModifier);
+        QApplication::processEvents();
+        AiResultPopup *popup = window->aiPopup();
+        QVERIFY(popup);
+        QTRY_VERIFY_WITH_TIMEOUT(popup->isVisible(), 1000);
+        QVERIFY(popup->contentText().contains(QStringLiteral("请先选中")));
+        QCOMPARE(server.requests.size(), 0);
+        QTest::keyClick(editor, Qt::Key_Escape);
+        QApplication::processEvents();
+        QVERIFY(!popup->isVisible());
+
+        selection = QTextCursor(editor->document());
+        selection.select(QTextCursor::Document);
+        editor->setTextCursor(selection);
+        QTest::keyClick(editor, Qt::Key_4, Qt::AltModifier);
+        QTRY_VERIFY_WITH_TIMEOUT(popup->isVisible() && !popup->isLoading(), 2000);
+        QVERIFY(popup->contentText().contains(QStringLiteral("Hello")));
+        QCOMPARE(server.requests.size(), 1);
+        const QString headers = QString::fromLatin1(server.lastRequestHeaders).toLower();
+        QVERIFY(headers.contains(QStringLiteral("authorization: bearer test-key")));
+
+        QPushButton *copyButton = popup->findChild<QPushButton *>(QStringLiteral("aiCopyButton"));
+        QVERIFY(copyButton);
+        QVERIFY(copyButton->isVisible());
+        QApplication::clipboard()->clear();
+        copyButton->click();
+        QApplication::processEvents();
+        QCOMPARE(QApplication::clipboard()->text(), QStringLiteral("Hello"));
+        QVERIFY(!popup->isVisible());
+
+        // Summarize and replace using Markdown formatting; Alt+5 is the shortcut.
+        server.response = MockResponse{200,
+                                       apiSuccessBody(QStringLiteral("- **要点**\n- 第二条")).toUtf8(),
+                                       QByteArray(), 0};
+        selection = QTextCursor(editor->document());
+        selection.select(QTextCursor::Document);
+        editor->setTextCursor(selection);
+        QTest::keyClick(editor, Qt::Key_5, Qt::AltModifier);
+        QTRY_VERIFY_WITH_TIMEOUT(popup->isVisible() && !popup->isLoading(), 2000);
+        QVERIFY(popup->contentText().contains(QStringLiteral("要点")));
+        QPushButton *replaceButton =
+            popup->findChild<QPushButton *>(QStringLiteral("aiReplaceButton"));
+        QVERIFY(replaceButton);
+        QVERIFY(replaceButton->isVisible());
+        replaceButton->click();
+        QApplication::processEvents();
+        QVERIFY(!popup->isVisible());
+        QVERIFY(!editor->isReadOnly());
+        QVERIFY(editor->toPlainText().contains(QStringLiteral("要点")));
+        QVERIFY(editor->toPlainText().contains(QStringLiteral("第二条")));
+        window->flushSave();
+        QCOMPARE(store.loadAll().first().plainText, editor->toPlainText());
+    }
+
+    void aiShortcutCancelAbortsRequest()
+    {
+        MockHttpServer server;
+        QVERIFY(server.listen());
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const QString configPath = directory.path() + QStringLiteral("/opencode.json");
+        const QString selectionPath = directory.path() + QStringLiteral("/ai.json");
+        QJsonObject options;
+        options.insert(QStringLiteral("baseURL"),
+                       QStringLiteral("http://127.0.0.1:%1/v1").arg(server.port()));
+        options.insert(QStringLiteral("apiKey"), QStringLiteral("test-key"));
+        QJsonObject provider;
+        provider.insert(QStringLiteral("npm"), QStringLiteral("@ai-sdk/openai-compatible"));
+        provider.insert(QStringLiteral("options"), options);
+        QJsonObject models;
+        models.insert(QStringLiteral("model-a"), QJsonObject());
+        provider.insert(QStringLiteral("models"), models);
+        QJsonObject providers;
+        providers.insert(QStringLiteral("good"), provider);
+        QJsonObject config;
+        config.insert(QStringLiteral("provider"), providers);
+        QFile configFile(configPath);
+        QVERIFY(configFile.open(QIODevice::WriteOnly));
+        configFile.write(QJsonDocument(config).toJson(QJsonDocument::Compact));
+        configFile.close();
+        server.response = MockResponse{200, apiSuccessBody(QStringLiteral("late")).toUtf8(),
+                                       QByteArray(), 500};
+
+        NoteStore store(directory.path());
+        Settings settings(directory.path() + QStringLiteral("/DNote.conf"));
+        settings.setFirstRun(false);
+        Note note;
+        note.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        note.contentHtml = QStringLiteral("<p>待翻译</p>");
+        note.plainText = QStringLiteral("待翻译");
+        QVERIFY(store.save(note));
+
+        NoteManager manager(&store, &settings);
+        manager.aiController()->setOpenCodeConfigPath(configPath);
+        manager.aiController()->setSelectionStorePath(selectionPath);
+        QVERIFY(manager.aiController()->saveSelection(QStringLiteral("good"),
+                                                      QStringLiteral("model-a")));
+        bool cancelledSignal = false;
+        QObject::connect(manager.aiController(), &AiController::failed, &manager,
+                         [&](quint64, AiAction, AiError error, const QString &) {
+                             if (error == AiError::Cancelled)
+                                 cancelledSignal = true;
+                         });
+        manager.load();
+        NoteWindow *window = visibleWindowFor(note.id);
+        QVERIFY(window);
+        window->activateWindow();
+        QApplication::processEvents();
+        NoteEditor *editor = window->findChild<NoteEditor *>();
+        QVERIFY(editor);
+        window->setEditing(true);
+        QTextCursor selection(editor->document());
+        selection.select(QTextCursor::Document);
+        editor->setTextCursor(selection);
+        editor->setFocus();
+        QApplication::processEvents();
+
+        // Cancel button closes the popup and aborts the request.
+        QTest::keyClick(editor, Qt::Key_4, Qt::AltModifier);
+        AiResultPopup *popup = window->aiPopup();
+        QTRY_VERIFY_WITH_TIMEOUT(popup->isVisible() && popup->isLoading(), 1000);
+        QTRY_COMPARE_WITH_TIMEOUT(server.requests.size(), 1, 1000);
+        QVERIFY(!cancelledSignal);
+        QPushButton *cancelButton =
+            popup->findChild<QPushButton *>(QStringLiteral("aiCancelButton"));
+        QVERIFY(cancelButton);
+        cancelButton->click();
+        QApplication::processEvents();
+        QVERIFY(!popup->isVisible());
+        QTRY_VERIFY_WITH_TIMEOUT(cancelledSignal, 1000);
+        cancelledSignal = false;
+        QTest::qWait(550);
+        QVERIFY(!popup->isVisible());
+        QCOMPARE(editor->toPlainText(), QStringLiteral("待翻译"));
+
+        // Esc while editing only dismisses the popup; editing mode stays on.
+        selection = QTextCursor(editor->document());
+        selection.select(QTextCursor::Document);
+        editor->setTextCursor(selection);
+        QTest::keyClick(editor, Qt::Key_4, Qt::AltModifier);
+        QTRY_VERIFY_WITH_TIMEOUT(popup->isVisible() && popup->isLoading(), 1000);
+        QTest::keyClick(editor, Qt::Key_Escape);
+        QApplication::processEvents();
+        QVERIFY(!popup->isVisible());
+        QVERIFY(window->isEditing());
+        QTRY_VERIFY_WITH_TIMEOUT(cancelledSignal, 1000);
+        cancelledSignal = false;
+        QCOMPARE(editor->toPlainText(), QStringLiteral("待翻译"));
+
+        // Hiding the note cancels an in-flight request and dismisses the popup.
+        const int requestsBeforeHide = server.requests.size();
+        selection = QTextCursor(editor->document());
+        selection.select(QTextCursor::Document);
+        editor->setTextCursor(selection);
+        QTest::keyClick(editor, Qt::Key_4, Qt::AltModifier);
+        QTRY_VERIFY_WITH_TIMEOUT(popup->isVisible() && popup->isLoading(), 1000);
+        QTRY_COMPARE_WITH_TIMEOUT(server.requests.size(), requestsBeforeHide + 1, 1000);
+        manager.hideAll();
+        QApplication::processEvents();
+        QVERIFY(!popup->isVisible());
+        QTRY_VERIFY_WITH_TIMEOUT(cancelledSignal, 1000);
+        manager.showAll();
+        QApplication::processEvents();
+        QVERIFY(!popup->isVisible());
+        QCOMPARE(editor->toPlainText(), QStringLiteral("待翻译"));
     }
 };
 

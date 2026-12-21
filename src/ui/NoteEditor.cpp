@@ -5888,6 +5888,20 @@ void NoteEditor::insertPastedLink(const QString &label, const QString &href)
     cursor.endEditBlock();
 }
 
+void NoteEditor::replaceSelectionWithMarkdown(const QString &markdown)
+{
+    QTextCursor cursor = textCursor();
+    if (!cursor.hasSelection() || markdown.trimmed().isEmpty())
+        return;
+    cursor.beginEditBlock();
+    cursor.removeSelectedText();
+    setTextCursor(cursor);
+    insertMarkdownText(markdown);
+    cursor.endEditBlock();
+    normalizeBlockLayout();
+    normalizeInlineCodeSpaces();
+}
+
 void NoteEditor::insertMarkdownText(const QString &text)
 {
     static const QRegularExpression numberPrefix(QStringLiteral("^\\d+\\. "));

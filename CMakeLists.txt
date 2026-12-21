@@ -29,15 +29,29 @@ set(DNOTE_INCLUDE_DIRS
     ${CMAKE_CURRENT_SOURCE_DIR}/src/util
 )
 
+add_library(dnote_util STATIC
+    src/util/Paths.cpp
+)
+target_include_directories(dnote_util PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(dnote_util PUBLIC Qt6::Core)
+
 add_library(dnote_model STATIC
     src/model/Note.cpp
     src/model/NoteStore.cpp
     src/model/Settings.cpp
     src/controller/ReminderScheduler.cpp
-    src/util/Paths.cpp
 )
 target_include_directories(dnote_model PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
-target_link_libraries(dnote_model PUBLIC Qt6::Core Qt6::Gui Qt6::Sql)
+target_link_libraries(dnote_model PUBLIC dnote_util Qt6::Core Qt6::Gui Qt6::Sql)
+
+add_library(dnote_ai STATIC
+    src/ai/AiPrompts.cpp
+    src/ai/AiSelectionStore.cpp
+    src/ai/AiClient.cpp
+    src/ai/OpenCodeConfig.cpp
+)
+target_include_directories(dnote_ai PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(dnote_ai PUBLIC dnote_util Qt6::Core Qt6::Network)
 
 add_executable(DNote
     resources/dnote.qrc
@@ -49,9 +63,11 @@ add_executable(DNote
     src/app/SmokeTest.cpp
     src/app/StatusNotifierItem.cpp
     src/app/TrayController.cpp
+    src/controller/AiController.cpp
     src/controller/NoteManager.cpp
     src/platform/X11Window.cpp
     src/platform/X11Hotkey.cpp
+    src/ui/AiResultPopup.cpp
     src/ui/ArchiveWindow.cpp
     src/ui/ColorDot.cpp
     src/ui/DockRail.cpp
@@ -70,6 +86,7 @@ add_executable(DNote
 )
 target_link_libraries(DNote PRIVATE
     dnote_model
+    dnote_ai
     Qt6::Widgets
     Qt6::Gui
     Qt6::Core
@@ -100,6 +117,13 @@ target_link_libraries(tst_reminder PRIVATE dnote_model Qt6::Test)
 target_include_directories(tst_reminder PRIVATE ${DNOTE_INCLUDE_DIRS})
 add_test(NAME tst_reminder COMMAND tst_reminder)
 
+add_executable(tst_ai tests/tst_ai.cpp
+    src/controller/AiController.cpp
+)
+target_link_libraries(tst_ai PRIVATE dnote_ai Qt6::Test)
+target_include_directories(tst_ai PRIVATE ${DNOTE_INCLUDE_DIRS})
+add_test(NAME tst_ai COMMAND tst_ai)
+
 add_executable(tst_editor tests/tst_editor.cpp
     resources/dnote.qrc
     src/ui/IconFactory.cpp
@@ -122,8 +146,10 @@ add_test(NAME tst_singleinstance COMMAND tst_singleinstance)
 add_executable(tst_notemanager tests/tst_notemanager.cpp
     resources/dnote.qrc
     src/app/Notification.cpp
+    src/controller/AiController.cpp
     src/controller/NoteManager.cpp
     src/platform/X11Window.cpp
+    src/ui/AiResultPopup.cpp
     src/ui/ArchiveWindow.cpp
     src/ui/ColorDot.cpp
     src/ui/DockRail.cpp
@@ -142,6 +168,7 @@ add_executable(tst_notemanager tests/tst_notemanager.cpp
 )
 target_link_libraries(tst_notemanager PRIVATE
     dnote_model
+    dnote_ai
     Qt6::Widgets
     Qt6::DBus
     Qt6::Svg

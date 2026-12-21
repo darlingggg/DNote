@@ -1,5 +1,6 @@
 #include "NoteManager.h"
 
+#include "AiController.h"
 #include "ArchiveWindow.h"
 #include "DockRail.h"
 #include "Notification.h"
@@ -58,11 +59,14 @@ NoteManager::NoteManager(NoteStore *store, Settings *settings, QObject *parent)
     : QObject(parent)
     , m_store(store)
     , m_settings(settings)
+    , m_aiController(new AiController(this))
 {
 }
 
 NoteManager::~NoteManager()
 {
+    if (m_aiController)
+        m_aiController->cancelAll();
     for (DockRail *rail : m_dockRails) {
         rail->hide();
         delete rail;
@@ -278,6 +282,9 @@ NoteWindow *NoteManager::createWindow(Note &note)
     }
     auto *window = new NoteWindow(note);
     window->setDefaultFontFamily(m_settings->defaultFontFamily());
+    window->setAiController(m_aiController);
+    window->setAiShortcuts(m_settings->aiTranslateShortcut(),
+                           m_settings->aiSummarizeShortcut());
     const QString noteId = note.id;
     window->setAttachmentFileSaver([this, noteId](const QString &path) {
         QString error;
@@ -606,8 +613,32 @@ void NoteManager::showPreferences()
             const QKeySequence newShortcut(QStringLiteral("Alt+1"));
             const QKeySequence showAll(QStringLiteral("Alt+2"));
             const QKeySequence hideAll(QStringLiteral("Alt+3"));
+            const QKeySequence aiTranslate(QStringLiteral("Alt+4"));
+            const QKeySequence aiSummarize(QStringLiteral("Alt+5"));
+            m_preferencesWindow->setAiShortcuts(aiTranslate, aiSummarize);
+            for (NoteWindow *window : m_windows)
+                window->setAiShortcuts(aiTranslate, aiSummarize);
             emit shortcutsChanged(newShortcut, showAll, hideAll);
         });
+        connect(m_preferencesWindow, &PreferencesWindow::aiSelectionChanged, this,
+                [this](const QString &provider, const QString &model) {
+                    QString error;
+                    if (!m_aiController->saveSelection(provider, model, &error)) {
+                        qWarning() << "DNote: AI selection save failed:" << error;
+                        m_preferencesWindow->setAiStatusMessage(error);
+                        return;
+                    }
+                    m_preferencesWindow->setAiStatusMessage(
+                        QStringLiteral("只读读取 OpenCode 配置；切换后立即保存所选 "
+                                       "provider/model，Key 不由 DNote 保存。"));
+                });
+        connect(m_preferencesWindow, &PreferencesWindow::aiShortcutsChanged, this,
+                [this](const QKeySequence &translate, const QKeySequence &summarize) {
+                    m_settings->setAiTranslateShortcut(translate);
+                    m_settings->setAiSummarizeShortcut(summarize);
+                    for (NoteWindow *window : m_windows)
+                        window->setAiShortcuts(translate, summarize);
+                });
         connect(m_preferencesWindow, &PreferencesWindow::openDataDirRequested, this, [] {
             QDesktopServices::openUrl(QUrl::fromLocalFile(Paths::dataRoot()));
         });
@@ -629,6 +660,46 @@ void NoteManager::showPreferences()
     m_preferencesWindow->setDockAtEdges(m_settings->dockAtEdges());
     m_preferencesWindow->setDefaultFontFamily(m_settings->defaultFontFamily());
     m_preferencesWindow->setDataCounts(activeCount(), archivedCount());
+    m_preferencesWindow->setAiShortcuts(m_settings->aiTranslateShortcut(),
+                                        m_settings->aiSummarizeShortcut());
+
+    QString aiError;
+    const QList<OpenCodeProvider> providers = m_aiController->availableProviders(&aiError);
+    AiSelection aiSelection;
+    QString selectionError;
+    if (!m_aiController->selection(&aiSelection, &selectionError) && aiError.isEmpty())
+        aiError = selectionError;
+    if (!providers.isEmpty()) {
+        bool selectionChanged = false;
+        const OpenCodeProvider *matchingProvider = nullptr;
+        for (const OpenCodeProvider &provider : providers) {
+            if (provider.id == aiSelection.provider) {
+                matchingProvider = &provider;
+                break;
+            }
+        }
+        if (!matchingProvider) {
+            aiSelection.provider = providers.first().id;
+            aiSelection.model = providers.first().models.value(0);
+            selectionChanged = true;
+        } else if (!matchingProvider->models.contains(aiSelection.model)) {
+            aiSelection.provider = matchingProvider->id;
+            aiSelection.model = matchingProvider->models.value(0);
+            selectionChanged = true;
+        }
+        if (selectionChanged) {
+            QString saveError;
+            if (!m_aiController->saveSelection(aiSelection.provider, aiSelection.model,
+                                               &saveError)) {
+                aiError = saveError;
+            }
+        }
+    }
+    QList<OpenCodeProvider> uiProviders = providers;
+    for (OpenCodeProvider &provider : uiProviders)
+        provider.apiKey.clear();
+    m_preferencesWindow->setAiProviders(uiProviders, aiSelection.provider,
+                                        aiSelection.model, aiError);
     m_preferencesWindow->show();
     m_preferencesWindow->raise();
     m_preferencesWindow->activateWindow();

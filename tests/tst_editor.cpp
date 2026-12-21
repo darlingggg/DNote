@@ -1203,6 +1203,28 @@ private slots:
         QCOMPARE(listBreak.noteMarkdown(), QStringLiteral("- 项目  \n  2\\. 续行"));
     }
 
+    void replaceSelectionWithMarkdownIsSingleUndo()
+    {
+        NoteEditor editor;
+        editor.resize(460, 320);
+        editor.show();
+        editor.setEditing(true);
+        editor.setFocus();
+        editor.setPlainText(QStringLiteral("旧内容"));
+        QTextCursor selection(editor.document());
+        selection.select(QTextCursor::Document);
+        editor.setTextCursor(selection);
+
+        editor.replaceSelectionWithMarkdown(QStringLiteral("- **第一项**\n- 第二项"));
+        QVERIFY(editor.toPlainText().contains(QStringLiteral("第一项")));
+        QVERIFY(editor.toPlainText().contains(QStringLiteral("第二项")));
+        QVERIFY(!editor.toPlainText().contains(QStringLiteral("旧内容")));
+        QVERIFY(editor.document()->availableUndoSteps() >= 1);
+
+        editor.undo();
+        QCOMPARE(editor.toPlainText(), QStringLiteral("旧内容"));
+    }
+
     void pasteMarkdownConvertsQuoteTodoAndCode()
     {
         NoteEditor editor;
