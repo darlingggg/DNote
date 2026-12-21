@@ -94,6 +94,17 @@ export function SettingsPanel() {
   const [saving, setSaving] = useState(false)
   const [fontPicker, setFontPicker] = useState(false)
   const [moving, setMoving] = useState(false)
+  const [startupEnabled, setStartupEnabled] = useState<boolean>()
+  useEffect(() => {
+    if (tab !== 'general') return
+    let active = true
+    void invoke<boolean>('startup_enabled').then(enabled => {
+      if (active) setStartupEnabled(enabled)
+    }).catch(error => {
+      if (active) setError(errorText(error))
+    })
+    return () => { active = false }
+  }, [tab])
   useEffect(() => {
     if (tab !== 'shortcuts') return
     const enable = () => void invoke('set_shortcut_capture', { enabled: true }).catch(value => setError(errorText(value)))
@@ -112,6 +123,18 @@ export function SettingsPanel() {
       setRecording(undefined)
     } catch (error) { setError(errorText(error)) }
     finally { setSaving(false) }
+  }
+  async function changeStartup(enabled: boolean) {
+    if (saving) return
+    setSaving(true)
+    setError('')
+    try {
+      await invoke('set_startup_enabled', { enabled })
+      setStartupEnabled(enabled)
+    } catch (error) {
+      setError(errorText(error))
+      setStartupEnabled(await invoke<boolean>('startup_enabled').catch(() => undefined))
+    } finally { setSaving(false) }
   }
   function setShortcut(index: number, key: string) {
     if (!data) return
@@ -169,6 +192,9 @@ export function SettingsPanel() {
         </div>
       </>}
       {tab === 'general' && <div className="settings-group">
+        <label className="setting-row"><span>开机自启动</span>
+          <input type="checkbox" role="switch" disabled={saving || startupEnabled === undefined}
+            checked={startupEnabled ?? false} onChange={event => void changeStartup(event.target.checked)} /></label>
         <div className="setting-row font-setting"><span>便签正文字体</span>
           <button className="shortcut" onClick={() => setFontPicker(!fontPicker)}>{data.preferences.fontFamily || 'JetBrains Mono（内置）'} ▾</button>
           {fontPicker && <FontPicker selected={data.preferences.fontFamily} select={fontFamily => {

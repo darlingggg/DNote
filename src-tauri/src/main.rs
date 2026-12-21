@@ -333,6 +333,34 @@ async fn choose_data_folder(app: AppHandle, window: WebviewWindow) -> Result<Opt
 }
 
 #[tauri::command]
+fn startup_enabled(window: WebviewWindow) -> Result<bool> {
+    startup_entry(&window)?.is_enabled().map_err(err)
+}
+
+#[tauri::command]
+fn set_startup_enabled(window: WebviewWindow, enabled: bool) -> Result<()> {
+    let startup = startup_entry(&window)?;
+    if enabled {
+        startup.enable().map_err(err)
+    } else {
+        startup.disable().map_err(err)
+    }
+}
+
+fn startup_entry(window: &WebviewWindow) -> Result<auto_launch::AutoLaunch> {
+    if window.label() != "settings" {
+        return Err("请在偏好设置中更改开机启动".into());
+    }
+    let exe = std::env::current_exe().map_err(err)?;
+    Ok(auto_launch::AutoLaunch::new(
+        &window.package_info().name,
+        exe.to_str().ok_or("无法读取应用路径")?,
+        auto_launch::WindowsEnableMode::CurrentUser,
+        &[] as &[&str],
+    ))
+}
+
+#[tauri::command]
 fn default_note_font(app: AppHandle) -> Option<String> {
     app.state::<Store>()
         .read(|data| data.preferences.font_family.clone())
@@ -860,6 +888,8 @@ fn main() {
             open_link,
             open_data_folder,
             choose_data_folder,
+            startup_enabled,
+            set_startup_enabled,
             default_note_font,
             shortcut_capture::set_shortcut_capture,
             set_preferences,
