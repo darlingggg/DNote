@@ -2,25 +2,22 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { KeyboardEvent } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow'
-import { Archive, ChevronDown, ChevronLeft, ChevronRight, ClipboardPlus, Eye, EyeOff, GalleryHorizontalEnd, Info, LayoutTemplate, LogOut, Plus, Search, Settings2, StickyNote } from 'lucide-react'
+import { Archive, ChevronDown, ChevronLeft, ClipboardPlus, Eye, EyeOff, GalleryHorizontalEnd, Info, LayoutTemplate, LogOut, Plus, Search, Settings2, StickyNote } from 'lucide-react'
 import { appAction, customColorStyle, errorText, type Note } from './api'
 import { createClipboardNote } from './clipboard'
 import icon from '../src-tauri/icons/icon.png?no-inline'
 import './tray-menu.css'
 
-const pages = {
-  new: [
-    { id: 'new', title: '新建便签', icon: Plus, shortcut: 0 },
-    { id: 'templates', title: '从模板新建', icon: LayoutTemplate },
-    { id: 'clipboard', title: '从剪贴板新建', icon: ClipboardPlus, shortcut: 4 },
-  ],
-  manage: [
-    { id: 'show', title: '显示所有便签', icon: Eye, shortcut: 1 },
-    { id: 'hide', title: '隐藏所有便签', icon: EyeOff, shortcut: 2 },
-    { id: 'archive', title: '已归档的便签', icon: Archive },
-  ],
-}
-type TrayPage = 'home' | keyof typeof pages
+const newActions = [
+  { id: 'new', title: '新建便签', icon: Plus, shortcut: 0 },
+  { id: 'templates', title: '从模板新建', icon: LayoutTemplate },
+  { id: 'clipboard', title: '从剪贴板新建', icon: ClipboardPlus, shortcut: 4 },
+]
+const noteActions = [
+  { id: 'show', title: '显示所有便签', icon: Eye, shortcut: 1 },
+  { id: 'hide', title: '隐藏所有便签', icon: EyeOff, shortcut: 2 },
+  { id: 'archive', title: '已归档的便签', icon: Archive },
+]
 
 export function TrayMenu() {
   type Summary = { active: number; archived: number; reminders: number; hasUpdate: boolean; shortcuts: string[]; recent: Pick<Note, 'id' | 'preview' | 'color' | 'customColor'>[] }
@@ -30,11 +27,12 @@ export function TrayMenu() {
   const [keyboard, setKeyboard] = useState(false)
   const [visible, setVisible] = useState(false)
   const [recentOpen, setRecentOpen] = useState(true)
-  const [page, setPage] = useState<TrayPage>('home')
+  const [choosingSource, setChoosingSource] = useState(false)
   const menu = useRef<HTMLDivElement>(null)
   const recentList = useRef<HTMLDivElement>(null)
   const backButton = useRef<HTMLButtonElement>(null)
-  const previousPage = useRef<Exclude<TrayPage, 'home'> | null>(null)
+  const newButton = useRef<HTMLButtonElement>(null)
+  const returnFocus = useRef(false)
   const anchorHeight = useRef(0)
 
   useEffect(() => {
@@ -52,8 +50,8 @@ export function TrayMenu() {
         setSummary(payload)
         setKeyboard(false)
         setError('')
-        setPage('home')
-        previousPage.current = null
+        setChoosingSource(false)
+        returnFocus.current = false
         setVisible(true)
         menu.current?.focus()
       }),
@@ -74,7 +72,7 @@ export function TrayMenu() {
     const frame = getComputedStyle(panel.parentElement!)
     const padding = parseFloat(frame.paddingTop) + parseFloat(frame.paddingBottom)
     const base = panel.scrollHeight + panel.offsetHeight - panel.clientHeight + padding - (list?.offsetHeight ?? 0)
-    if (page === 'home') anchorHeight.current = base + (list?.firstElementChild?.scrollHeight ?? 0)
+    if (!choosingSource) anchorHeight.current = base + (list?.firstElementChild?.scrollHeight ?? 0)
     const expandedHeight = Math.max(base, anchorHeight.current)
     let cancelled = false
     const present = () => {
@@ -86,30 +84,25 @@ export function TrayMenu() {
     if (!list || recentOpen) present()
     else void Promise.allSettled(list.getAnimations().map(animation => animation.finished)).then(present)
     return () => { cancelled = true }
-  }, [visible, summary, recentOpen, page, error])
+  }, [visible, summary, recentOpen, choosingSource, error])
 
   useLayoutEffect(() => {
     if (!visible) return
-    if (page !== 'home') backButton.current?.focus({ preventScroll: true })
-    else if (previousPage.current) {
-      menu.current?.querySelector<HTMLButtonElement>(`[data-page="${previousPage.current}"]`)?.focus({ preventScroll: true })
-      previousPage.current = null
+    if (choosingSource) backButton.current?.focus({ preventScroll: true })
+    else if (returnFocus.current) {
+      newButton.current?.focus({ preventScroll: true })
+      returnFocus.current = false
     }
-  }, [page, visible])
-
-  function showPage(next: Exclude<TrayPage, 'home'>) {
-    previousPage.current = next
-    setPage(next)
-  }
+  }, [choosingSource, visible])
 
   function run(action: string) {
     void getCurrentWebviewWindow().close().then(() => appAction(action)).catch(value => setError(errorText(value)))
   }
 
   function navigate(event: KeyboardEvent<HTMLDivElement>) {
-    if (event.key === 'Escape' || (event.key === 'ArrowLeft' && page !== 'home')) {
+    if (event.key === 'Escape' || (event.key === 'ArrowLeft' && choosingSource)) {
       event.preventDefault()
-      if (page !== 'home') setPage('home')
+      if (choosingSource) setChoosingSource(false)
       else void getCurrentWebviewWindow().close()
       return
     }
@@ -137,7 +130,7 @@ export function TrayMenu() {
   }}>
     <div className="tray-menu" role="menu" aria-label="DNote 便签" tabIndex={-1} ref={menu}
       data-visible={visible} data-keyboard={keyboard} onKeyDown={navigate} onPointerMove={() => setKeyboard(false)}>
-      {page === 'home' ? <>
+      {!choosingSource ? <>
         <div className="tray-menu-title"><img src={icon} alt="" /><span>DNote 便签</span>
           <button className="tool" role="menuitem" aria-label="偏好设置" data-tip="偏好设置" onClick={() => run('settings')}><Settings2 /></button>
         </div>
@@ -148,8 +141,8 @@ export function TrayMenu() {
         </div>
         <div className="tray-actions">
           <div className="tray-quick" role="group" aria-label="常用操作">
-            <button className="tray-menu-item" role="menuitem" data-action="new" data-page="new" aria-label="新建便签"
-              aria-haspopup="menu" onClick={() => showPage('new')}><Plus />新建</button>
+            <button ref={newButton} className="tray-menu-item" role="menuitem" data-action="new" aria-label="新建便签"
+              aria-haspopup="menu" onClick={() => { returnFocus.current = true; setChoosingSource(true) }}><Plus />新建</button>
             <button className="tray-menu-item" role="menuitem" aria-label="搜索便签" title={shortcuts[3]} onClick={() => run('search')}><Search />搜索</button>
             <button className="tray-menu-item" role="menuitem" onClick={() => run('today')}><GalleryHorizontalEnd />今日便签墙</button>
           </div>
@@ -167,9 +160,12 @@ export function TrayMenu() {
               <span className="tray-empty-copy"><strong>暂无最近便签</strong><small>新建后可从这里快速打开</small></span>
               <button className="tool" role="menuitem" aria-label="新建空白便签" data-tip="新建空白便签" onClick={() => run('new')}><Plus /></button>
             </div>}
-            <button className="tray-menu-item tray-disclosure" data-page="manage" role="menuitem" aria-haspopup="menu" onClick={() => showPage('manage')}>
-              <span>便签管理</span><ChevronRight size={14} />
-            </button>
+          </div>
+          <div className="tray-menu-group tray-direct" role="group" aria-label="便签管理">
+            {noteActions.map(({ id, title, icon: Icon, shortcut }) => <button key={id} type="button" role="menuitem"
+              className="tray-menu-item" onClick={() => run(id)}><Icon /><span>{title}</span>
+              {shortcut !== undefined && shortcuts[shortcut] && <kbd>{shortcuts[shortcut]}</kbd>}
+            </button>)}
           </div>
         </div>
         <div className="tray-footer" role="group">
@@ -180,11 +176,11 @@ export function TrayMenu() {
         </div>
       </> : <>
         <div className="tray-menu-title tray-subtitle">
-          <button ref={backButton} type="button" className="tool" role="menuitem" aria-label="返回托盘首页" onClick={() => setPage('home')}>
+          <button ref={backButton} type="button" className="tool" role="menuitem" aria-label="返回托盘首页" onClick={() => setChoosingSource(false)}>
             <ChevronLeft />
-          </button><span>{page === 'new' ? '新建便签' : '便签管理'}</span>
+          </button><span>新建便签</span>
         </div>
-        <div className="tray-menu-group" role="group">{pages[page].map(({ id, title, icon: Icon, shortcut }) =>
+        <div className="tray-menu-group" role="group">{newActions.map(({ id, title, icon: Icon, shortcut }) =>
           <button key={id} type="button" role="menuitem" className="tray-menu-item" data-action={id} onClick={() => run(id)}>
             <Icon /><span>{title}</span>{shortcut !== undefined && shortcuts[shortcut] && <kbd>{shortcuts[shortcut]}</kbd>}
           </button>)}</div>

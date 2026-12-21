@@ -69,7 +69,8 @@
 }
 .tray-quick svg { width: 14px; }
 .tray-navigation { border-top: 1px solid var(--tray-line); }
-.tray-navigation > button { border-top: 1px solid var(--tray-line); }
+.tray-direct { padding: 3px 4px; }
+.tray-direct .tray-menu-item { min-height: 27px; font-size: 12px; }
 .tray-footer { display: flex; justify-content: space-between; gap: 5px; margin-top: 5px; }
 .tray-footer .tray-menu-item { width: auto; min-height: 27px; font-size: 12px; }
 .tray-menu-group {
