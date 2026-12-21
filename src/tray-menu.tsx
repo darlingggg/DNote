@@ -2,28 +2,25 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { KeyboardEvent } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow'
-import { Archive, ChevronDown, ClipboardPlus, Eye, EyeOff, GalleryHorizontalEnd, Info, LayoutTemplate, LogOut, Plus, Search, Settings2 } from 'lucide-react'
+import { Archive, ChevronDown, ChevronLeft, ChevronRight, ClipboardPlus, Eye, EyeOff, GalleryHorizontalEnd, Info, LayoutTemplate, LogOut, Plus, Search, Settings2, StickyNote } from 'lucide-react'
 import { appAction, customColorStyle, errorText, type Note } from './api'
 import { createClipboardNote } from './clipboard'
 import icon from '../src-tauri/icons/icon.png?no-inline'
 import './tray-menu.css'
 
-const groups = [
-  [
+const pages = {
+  new: [
     { id: 'new', title: '新建便签', icon: Plus, shortcut: 0 },
     { id: 'templates', title: '从模板新建', icon: LayoutTemplate },
     { id: 'clipboard', title: '从剪贴板新建', icon: ClipboardPlus, shortcut: 4 },
-    { id: 'search', title: '搜索便签', icon: Search, shortcut: 3 },
+  ],
+  manage: [
     { id: 'show', title: '显示所有便签', icon: Eye, shortcut: 1 },
     { id: 'hide', title: '隐藏所有便签', icon: EyeOff, shortcut: 2 },
     { id: 'archive', title: '已归档的便签', icon: Archive },
-    { id: 'today', title: '今日便签墙', icon: GalleryHorizontalEnd },
   ],
-  [
-    { id: 'about', title: '关于 DNote 便签', icon: Info },
-  ],
-  [{ id: 'quit', title: '退出', icon: LogOut }],
-]
+}
+type TrayPage = 'home' | keyof typeof pages
 
 export function TrayMenu() {
   type Summary = { active: number; archived: number; reminders: number; hasUpdate: boolean; shortcuts: string[]; recent: Pick<Note, 'id' | 'preview' | 'color' | 'customColor'>[] }
@@ -33,8 +30,12 @@ export function TrayMenu() {
   const [keyboard, setKeyboard] = useState(false)
   const [visible, setVisible] = useState(false)
   const [recentOpen, setRecentOpen] = useState(true)
+  const [page, setPage] = useState<TrayPage>('home')
   const menu = useRef<HTMLDivElement>(null)
   const recentList = useRef<HTMLDivElement>(null)
+  const backButton = useRef<HTMLButtonElement>(null)
+  const previousPage = useRef<Exclude<TrayPage, 'home'> | null>(null)
+  const anchorHeight = useRef(0)
 
   useEffect(() => {
     const window = getCurrentWebviewWindow()
@@ -51,6 +52,8 @@ export function TrayMenu() {
         setSummary(payload)
         setKeyboard(false)
         setError('')
+        setPage('home')
+        previousPage.current = null
         setVisible(true)
         menu.current?.focus()
       }),
@@ -67,27 +70,47 @@ export function TrayMenu() {
   useLayoutEffect(() => {
     const panel = menu.current
     const list = recentList.current
-    if (!visible || !panel || !list) return
+    if (!visible || !panel) return
     const frame = getComputedStyle(panel.parentElement!)
     const padding = parseFloat(frame.paddingTop) + parseFloat(frame.paddingBottom)
-    const base = panel.scrollHeight + panel.offsetHeight - panel.clientHeight + padding - list.offsetHeight
-    const expandedHeight = base + list.firstElementChild!.scrollHeight
+    const base = panel.scrollHeight + panel.offsetHeight - panel.clientHeight + padding - (list?.offsetHeight ?? 0)
+    if (page === 'home') anchorHeight.current = base + (list?.firstElementChild?.scrollHeight ?? 0)
+    const expandedHeight = Math.max(base, anchorHeight.current)
     let cancelled = false
     const present = () => {
       if (cancelled) return
-      void invoke('present_tray_menu', { logicalHeight: recentOpen ? expandedHeight : base, expandedHeight })
+      void invoke('present_tray_menu', { logicalHeight: list && recentOpen ? expandedHeight : base, expandedHeight })
         .catch(value => setError(errorText(value)))
     }
     // Reserve space before unfolding. Keep it until the last folding frame has painted.
-    if (recentOpen) present()
+    if (!list || recentOpen) present()
     else void Promise.allSettled(list.getAnimations().map(animation => animation.finished)).then(present)
     return () => { cancelled = true }
-  }, [visible, summary, recentOpen])
+  }, [visible, summary, recentOpen, page, error])
+
+  useLayoutEffect(() => {
+    if (!visible) return
+    if (page !== 'home') backButton.current?.focus({ preventScroll: true })
+    else if (previousPage.current) {
+      menu.current?.querySelector<HTMLButtonElement>(`[data-page="${previousPage.current}"]`)?.focus({ preventScroll: true })
+      previousPage.current = null
+    }
+  }, [page, visible])
+
+  function showPage(next: Exclude<TrayPage, 'home'>) {
+    previousPage.current = next
+    setPage(next)
+  }
+
+  function run(action: string) {
+    void getCurrentWebviewWindow().close().then(() => appAction(action)).catch(value => setError(errorText(value)))
+  }
 
   function navigate(event: KeyboardEvent<HTMLDivElement>) {
-    if (event.key === 'Escape') {
+    if (event.key === 'Escape' || (event.key === 'ArrowLeft' && page !== 'home')) {
       event.preventDefault()
-      void getCurrentWebviewWindow().close()
+      if (page !== 'home') setPage('home')
+      else void getCurrentWebviewWindow().close()
       return
     }
     const buttons = Array.from(menu.current?.querySelectorAll('button') ?? []).filter(button => !button.closest('[inert]'))
@@ -95,8 +118,8 @@ export function TrayMenu() {
     const current = buttons.indexOf(document.activeElement as HTMLButtonElement)
     let next: number
     switch (event.key) {
-      case 'ArrowDown': next = (current + 1) % buttons.length; break
-      case 'ArrowUp': next = current <= 0 ? buttons.length - 1 : current - 1; break
+      case 'ArrowDown': case 'ArrowRight': next = (current + 1) % buttons.length; break
+      case 'ArrowUp': case 'ArrowLeft': next = current <= 0 ? buttons.length - 1 : current - 1; break
       case 'Home': next = 0; break
       case 'End': next = buttons.length - 1; break
       case 'Tab':
@@ -114,33 +137,58 @@ export function TrayMenu() {
   }}>
     <div className="tray-menu" role="menu" aria-label="DNote 便签" tabIndex={-1} ref={menu}
       data-visible={visible} data-keyboard={keyboard} onKeyDown={navigate} onPointerMove={() => setKeyboard(false)}>
-      <div className="tray-menu-title"><img src={icon} alt="" /><span>DNote 便签</span>
-        <button className="tool" aria-label="偏好设置" data-tip="偏好设置" onClick={() => void getCurrentWebviewWindow().close().then(() => appAction('settings'))}><Settings2 /></button>
-      </div>
-      <div className="tray-counts">
-        {([['使用中', summary.active], ['待提醒', summary.reminders], ['已归档', summary.archived]] as const).map(([name, value]) =>
-          <div key={name}><small>{name}</small><strong>{value}</strong></div>)}
-      </div>
-      <section className="tray-recent"><button type="button" className="tray-disclosure" aria-expanded={recentOpen} aria-controls="tray-recent-list"
-        onClick={() => setRecentOpen(value => !value)}>最近便签<ChevronDown size={14} /></button>
-        <div ref={recentList} id="tray-recent-list" className="tray-recent-list" inert={!recentOpen}>
-          <div>
-            {summary.recent.map(note => <button key={note.id} className="tray-menu-item" onClick={() => {
-              void invoke('open_tray_note', { id: note.id }).then(() => getCurrentWebviewWindow().close()).catch(value => setError(errorText(value)))
-            }}><i data-color={note.color} style={customColorStyle(note.customColor)} /><span>{note.preview || '空白便签'}</span></button>)}
-            {!summary.recent.length && <small>暂无使用中的便签</small>}
+      {page === 'home' ? <>
+        <div className="tray-menu-title"><img src={icon} alt="" /><span>DNote 便签</span>
+          <button className="tool" role="menuitem" aria-label="偏好设置" data-tip="偏好设置" onClick={() => run('settings')}><Settings2 /></button>
+        </div>
+        <div className="tray-overview" role="group" aria-label="便签概况">
+          <span>使用中 <strong>{summary.active}</strong></span>
+          <span>待提醒 <strong>{summary.reminders}</strong></span>
+          <span>已归档 <strong>{summary.archived}</strong></span>
+        </div>
+        <div className="tray-actions">
+          <div className="tray-quick" role="group" aria-label="常用操作">
+            <button className="tray-menu-item" role="menuitem" data-action="new" data-page="new" aria-label="新建便签"
+              aria-haspopup="menu" onClick={() => showPage('new')}><Plus />新建</button>
+            <button className="tray-menu-item" role="menuitem" aria-label="搜索便签" title={shortcuts[3]} onClick={() => run('search')}><Search />搜索</button>
+            <button className="tray-menu-item" role="menuitem" onClick={() => run('today')}><GalleryHorizontalEnd />今日便签墙</button>
+          </div>
+          <div className="tray-navigation" role="group">
+            {summary.recent.length > 0 ? <div className="tray-recent"><button type="button" role="menuitem" className="tray-menu-item tray-disclosure" aria-expanded={recentOpen}
+              aria-controls="tray-recent-list" onClick={() => setRecentOpen(value => !value)}><span>最近便签</span><ChevronDown size={14} /></button>
+              <div ref={recentList} id="tray-recent-list" className="tray-recent-list" inert={!recentOpen}>
+                <div>{summary.recent.slice(0, 2).map(note => <button key={note.id} role="menuitem" className="tray-menu-item" onClick={() => {
+                  void invoke('open_tray_note', { id: note.id }).then(() => getCurrentWebviewWindow().close()).catch(value => setError(errorText(value)))
+                }}><i data-color={note.color} style={customColorStyle(note.customColor)} /><span>{note.preview || '空白便签'}</span></button>)}
+                </div>
+              </div>
+            </div> : <div className="tray-empty" role="group" aria-label="最近便签">
+              <span className="tray-empty-icon"><StickyNote /></span>
+              <span className="tray-empty-copy"><strong>暂无最近便签</strong><small>新建后可从这里快速打开</small></span>
+              <button className="tool" role="menuitem" aria-label="新建空白便签" data-tip="新建空白便签" onClick={() => run('new')}><Plus /></button>
+            </div>}
+            <button className="tray-menu-item tray-disclosure" data-page="manage" role="menuitem" aria-haspopup="menu" onClick={() => showPage('manage')}>
+              <span>便签管理</span><ChevronRight size={14} />
+            </button>
           </div>
         </div>
-      </section>
-      {groups.map(group => <div key={group[0].id} className="tray-menu-group" role="group">
-        {group.map(({ id, title, icon: Icon, shortcut }) => <button key={id} type="button"
-          role="menuitem" className="tray-menu-item" data-action={id} onClick={() => {
-            void getCurrentWebviewWindow().close().then(() => appAction(id)).catch(value => setError(errorText(value)))
-          }}>
-          <Icon /><span>{id === 'about' && summary.hasUpdate ? '软件更新可用' : title}</span>
-          {shortcut !== undefined && shortcuts[shortcut] && <kbd>{shortcuts[shortcut]}</kbd>}
-        </button>)}
-      </div>)}
+        <div className="tray-footer" role="group">
+          <button className="tray-menu-item" role="menuitem" aria-label={summary.hasUpdate ? '软件更新可用' : '关于 DNote 便签'} onClick={() => run('about')}>
+            <Info />{summary.hasUpdate ? '更新可用' : '关于'}
+          </button>
+          <button className="tray-menu-item" role="menuitem" data-action="quit" onClick={() => run('quit')}><LogOut />退出</button>
+        </div>
+      </> : <>
+        <div className="tray-menu-title tray-subtitle">
+          <button ref={backButton} type="button" className="tool" role="menuitem" aria-label="返回托盘首页" onClick={() => setPage('home')}>
+            <ChevronLeft />
+          </button><span>{page === 'new' ? '新建便签' : '便签管理'}</span>
+        </div>
+        <div className="tray-menu-group" role="group">{pages[page].map(({ id, title, icon: Icon, shortcut }) =>
+          <button key={id} type="button" role="menuitem" className="tray-menu-item" data-action={id} onClick={() => run(id)}>
+            <Icon /><span>{title}</span>{shortcut !== undefined && shortcuts[shortcut] && <kbd>{shortcuts[shortcut]}</kbd>}
+          </button>)}</div>
+      </>}
       {error && <div className="tray-menu-error" role="alert">{error}</div>}
     </div>
   </div>
