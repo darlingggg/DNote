@@ -68,7 +68,7 @@ export function ArchivedNote({ id, back }: { id: string; back: () => void }) {
 export function SearchPanel() {
   const [query, setQuery] = useState('')
   const [scope, setScope] = useState<Scope>('all')
-  const [results, setResults] = useState<SearchResult[]>()
+  const [snapshot, setSnapshot] = useState<{ query: string; scope: Scope; items: SearchResult[] }>()
   const [cursor, setCursor] = useState(0)
   const [openId, setOpenId] = useState<string>()
   const [error, setError] = useState('')
@@ -76,6 +76,8 @@ export function SearchPanel() {
   const opening = useRef(false)
   const input = useRef<HTMLInputElement>(null)
   const list = useRef<HTMLDivElement>(null)
+  const results = snapshot?.items
+  const pending = snapshot?.query !== query || snapshot?.scope !== scope
   useEffect(() => {
     const refresh = () => setRevision(value => value + 1)
     const listeners = [listen('desktop-changed', refresh), listen('note-document-changed', refresh),
@@ -87,7 +89,7 @@ export function SearchPanel() {
     const pending = setTimeout(() => {
       void invoke<SearchResult[]>('search_notes', { query, scope }).then(items => {
         if (!current) return
-        setResults(items)
+        setSnapshot({ query, scope, items })
         setCursor(value => Math.min(value, Math.max(0, items.length - 1)))
         setError('')
       }).catch(error => { if (current) setError(errorText(error)) })
@@ -96,11 +98,17 @@ export function SearchPanel() {
   }, [query, scope, revision])
 
   useEffect(() => {
-    list.current?.querySelector('[data-selected=true]')?.scrollIntoView({ block: 'nearest' })
-  }, [cursor])
+    if (!pending) list.current?.querySelector('[data-selected=true]')?.scrollIntoView({ block: 'nearest' })
+  }, [cursor, pending])
+
+  function changeQuery(value: string) {
+    setQuery(value)
+    setCursor(0)
+    setError('')
+  }
 
   async function open(note: SearchResult) {
-    if (opening.current) return
+    if (pending || opening.current) return
     if (note.archivedAt !== null) { setOpenId(note.id); return }
     opening.current = true
     try {
@@ -115,36 +123,36 @@ export function SearchPanel() {
     <div className="library-controls">
       <div className="library-search"><Search aria-hidden="true" />
         <input ref={input} type="search" autoFocus aria-label="搜索标题或正文" placeholder="搜索标题或正文" maxLength={200}
-          value={query} onChange={event => { setQuery(event.target.value); setCursor(0); setResults(undefined) }}
+          value={query} onChange={event => changeQuery(event.target.value)}
           onKeyDown={event => {
             if (event.nativeEvent.isComposing || event.keyCode === 229) return
             if (event.key === 'Escape' && query) {
-              event.preventDefault(); setQuery(''); setCursor(0); setResults(undefined)
-            } else if (results?.length && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+              event.preventDefault(); changeQuery('')
+            } else if (!pending && results?.length && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
               event.preventDefault()
               setCursor(value => Math.max(0, Math.min(results.length - 1, value + (event.key === 'ArrowDown' ? 1 : -1))))
             } else if (event.key === 'Enter' && results?.[cursor]) {
               event.preventDefault(); void open(results[cursor])
             }
           }} />
-        {query && <ToolButton label="清空搜索" onClick={() => { setQuery(''); setCursor(0); setResults(undefined); input.current?.focus() }}><X /></ToolButton>}
+        {query && <ToolButton label="清空搜索" onClick={() => { changeQuery(''); input.current?.focus() }}><X /></ToolButton>}
       </div>
       <div className="library-segment" role="group" aria-label="便签范围">
-        {scopes.map(([key, label]) => <button key={key} aria-pressed={scope === key} onClick={() => {
-          if (scope !== key) { setScope(key); setCursor(0); setResults(undefined) }
-          input.current?.focus()
+        {scopes.map(([key, label]) => <button key={key} aria-pressed={scope === key}
+          onMouseDown={event => { if (document.activeElement === input.current) event.preventDefault() }} onClick={() => {
+          if (scope !== key) { setScope(key); setCursor(0); setError('') }
         }}>{label}</button>)}
       </div>
     </div>
-    <div className="panel-body library-body" ref={list} aria-busy={results === undefined && !error}>
+    <div className="panel-body library-body" ref={list} aria-busy={pending && !error}>
       {error && <p className="error" role="alert">{error}</p>}
-      {results?.length === 0 && <div className="empty-archive"><Search /><strong>{query.trim() ? '没有匹配的便签' : '暂无便签'}</strong></div>}
-      {results && results.length > 0 && <div className="library-list">
-        {results.map((note, index) => <button className="library-row" key={note.id} data-selected={cursor === index}
-          onPointerMove={() => setCursor(index)} onClick={() => void open(note)}>
+      {snapshot?.items.length === 0 && <div className="empty-archive"><Search /><strong>{snapshot.query.trim() ? '没有匹配的便签' : '暂无便签'}</strong></div>}
+      {snapshot && snapshot.items.length > 0 && <div className="library-list">
+        {snapshot.items.map((note, index) => <button className="library-row" key={note.id} data-selected={cursor === index} aria-disabled={pending || undefined}
+          onPointerMove={() => { if (!pending) setCursor(index) }} onClick={() => void open(note)}>
           <span className="library-color" data-color={note.color} style={customColorStyle(note.customColor)} />
-          <span className="library-row-text"><strong>{note.title || (!query ? note.snippet : '') || '无标题便签'}</strong>
-            {note.snippet && (note.title || query) && <small>{note.snippet}</small>}</span>
+          <span className="library-row-text"><strong>{note.title || (!snapshot.query ? note.snippet : '') || '无标题便签'}</strong>
+            {note.snippet && (note.title || snapshot.query) && <small>{note.snippet}</small>}</span>
           {note.archivedAt !== null ? <Archive aria-label="已归档" /> : <ChevronRight aria-hidden="true" />}
         </button>)}
       </div>}
