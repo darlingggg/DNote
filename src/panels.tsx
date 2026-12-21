@@ -50,7 +50,7 @@ export function ArchivePanel() {
       {data?.archived.map(note => <article className="archive-row" key={note.id} id={`archive-note-${note.id}`}
         inert={pending.includes(note.id)}>
         <i className="swatch" data-color={note.color} style={customColorStyle(note.customColor)} />
-        <div className="archive-text"><strong>{note.preview || '空白便签'}</strong>
+        <div className="archive-text"><strong>{note.title || note.preview || '空白便签'}</strong>
           <small>{note.archivedAt && formatDate(note.archivedAt)}</small></div>
         <ToolButton label="恢复便签" onClick={() => act(note, 'restore')}><RotateCcw /></ToolButton>
         <ToolButton label="永久删除" onClick={() => {

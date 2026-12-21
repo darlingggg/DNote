@@ -175,18 +175,33 @@ async fn change_note(app: AppHandle, id: String, change: Change) -> Result<Note>
 }
 
 #[tauri::command]
-async fn save_document(app: AppHandle, id: String, doc: Value, preview: String) -> Result<()> {
-    let title = desktop::note_title(&preview);
+async fn save_document(
+    app: AppHandle,
+    id: String,
+    doc: Value,
+    preview: String,
+    title: String,
+) -> Result<()> {
+    let title: String = title.trim().chars().take(120).collect();
+    let preview: String = preview.chars().take(500).collect();
     let window = desktop::window_for(&app, &id);
-    let update_title = app.state::<Store>().update(move |data| {
+    let (update_title, update_dock) = app.state::<Store>().update(move |data| {
         let note = data.note_mut(&id)?;
-        let update_title = desktop::note_title(&note.preview) != title;
+        let summary = note.summary().to_owned();
         note.doc = doc;
-        note.preview = preview.chars().take(500).collect();
-        Ok(update_title.then_some(title))
+        note.preview = preview;
+        note.title = title;
+        let changed = summary != note.summary();
+        Ok((
+            changed.then(|| desktop::note_title(note.summary())),
+            changed && note.edge.is_some(),
+        ))
     })?;
     if let (Some(window), Some(title)) = (window, update_title) {
         let _ = window.set_title(&title);
+    }
+    if update_dock {
+        desktop::refresh_docks(&app);
     }
     Ok(())
 }

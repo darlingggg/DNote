@@ -36,6 +36,8 @@ function afterPaint() {
 
 export function StickyNote({ initial }: { initial: Note }) {
   const [note, setNote] = useState(initial)
+  const [title, setTitle] = useState(initial.title)
+  const titleDraft = useRef(initial.title)
   const [defaultFont, setDefaultFont] = useState<string | null>(null)
   const family = note.fontFamily || defaultFont
   useEffect(() => {
@@ -99,17 +101,19 @@ export function StickyNote({ initial }: { initial: Note }) {
       handleClick: (_view, _position, event) => followLink(event, report),
     },
     enablePasteRules: false,
-    onUpdate: () => {
-      revision.current++
-      setStatus('保存中…')
-      clearTimeout(pending.current)
-      pending.current = setTimeout(() => { void flush().catch(() => {}) }, 240)
-    },
+    onUpdate: scheduleSave,
     onBlur: () => { void flush().catch(() => {}) },
   })
   editLinkRef.current = showLinkForm
 
   function report(value: unknown) { setError(errorText(value)) }
+
+  function scheduleSave() {
+    revision.current++
+    setStatus('保存中…')
+    clearTimeout(pending.current)
+    pending.current = setTimeout(() => { void flush().catch(() => {}) }, 240)
+  }
 
   function flush() {
     clearTimeout(pending.current)
@@ -117,10 +121,11 @@ export function StickyNote({ initial }: { initial: Note }) {
     const version = revision.current
     const doc = editor.getJSON()
     const preview = editor.getText({ blockSeparator: ' ' }).trim()
+    const title = titleDraft.current
     const save = queue.current.catch(() => {}).then(async () => {
       if (persisted.current >= version) return
       try {
-        await invoke('save_document', { id: initial.id, doc, preview })
+        await invoke('save_document', { id: initial.id, doc, preview, title })
         persisted.current = version
         if (revision.current === version) setStatus('已保存')
       } catch (error) {
@@ -145,6 +150,7 @@ export function StickyNote({ initial }: { initial: Note }) {
         animateSurface(paper.current, true)
       }),
       getCurrentWebviewWindow().listen('note-will-hide', () => {
+        void flush().catch(() => {})
         hiding.current?.cancel()
         const motion = animateSurface(paper.current, false)
         hiding.current = motion
@@ -219,7 +225,7 @@ export function StickyNote({ initial }: { initial: Note }) {
   function requestDelete() {
     if (acting.current) return
     setMenu(null)
-    if (hasNoteContent(editor?.getJSON() ?? initial.doc)) setConfirm(true)
+    if (titleDraft.current.trim() || hasNoteContent(editor?.getJSON() ?? initial.doc)) setConfirm(true)
     else void perform('delete')
   }
 
@@ -309,6 +315,24 @@ export function StickyNote({ initial }: { initial: Note }) {
           }).catch(report)
         }
       }}><Grip /></div>
+      <input className="note-title" aria-label="便签标题" placeholder="添加标题" value={title} maxLength={120}
+        onFocus={() => setMenu(null)} onChange={event => {
+          titleDraft.current = event.target.value
+          setTitle(titleDraft.current)
+          scheduleSave()
+        }} onBlur={() => {
+          const trimmed = titleDraft.current.trim()
+          if (trimmed !== titleDraft.current) {
+            titleDraft.current = trimmed
+            setTitle(trimmed)
+            scheduleSave()
+          }
+          void flush().catch(() => {})
+        }} onKeyDown={event => {
+          if (event.key !== 'Enter' || event.nativeEvent.isComposing || event.keyCode === 229 || !editor) return
+          event.preventDefault()
+          editor.commands.focus('start')
+        }} />
       <div className="top-tools" onMouseDown={event => event.preventDefault()}>
         <ToolButton label="新建便签" onClick={() => void perform('new')}><Plus /></ToolButton>
         <ToolButton label={note.pinned ? '取消置顶' : '置顶便签'} active={note.pinned}

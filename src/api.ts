@@ -8,6 +8,7 @@ export type Note = {
   color: Color
   customColor: string | null
   doc: JSONContent
+  title: string
   preview: string
   pinned: boolean
   opacity: number

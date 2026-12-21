@@ -180,7 +180,7 @@ pub fn show(app: &AppHandle, note: &Note, focus: bool) -> Result<()> {
         format!("note-{}", note.id),
         WebviewUrl::App("index.html".into()),
     )
-    .title(note_title(&note.preview))
+    .title(note_title(note.summary()))
     .inner_size(bounds.width, bounds.height)
     .min_inner_size(MIN_WIDTH, MIN_HEIGHT)
     .decorations(false)
@@ -495,7 +495,7 @@ fn dock_placements(app: &AppHandle) -> Result<BTreeMap<String, DockPlacement>> {
                         id: note.id.clone(),
                         color: note.color,
                         custom_color: note.custom_color.clone(),
-                        preview: note.preview.clone(),
+                        preview: note.summary().into(),
                     },
                 ))
             })

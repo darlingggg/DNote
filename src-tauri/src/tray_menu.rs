@@ -222,7 +222,7 @@ fn open(app: &AppHandle, point: PhysicalPosition<f64>, rect: tauri::Rect) -> Res
                 "hasUpdate": has_update,
                 "active": active.len(), "archived": data.notes.len() - active.len(),
                 "reminders": active.iter().filter(|n| n.reminder_at.is_some() && !n.reminder_fired).count(),
-                "recent": active.iter().take(3).map(|n| serde_json::json!({"id": n.id, "preview": n.preview, "color": n.color, "customColor": n.custom_color})).collect::<Vec<_>>()
+                "recent": active.iter().take(3).map(|n| serde_json::json!({"id": n.id, "preview": n.summary(), "color": n.color, "customColor": n.custom_color})).collect::<Vec<_>>()
             })
         });
     {

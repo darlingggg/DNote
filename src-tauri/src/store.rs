@@ -57,6 +57,7 @@ pub struct Note {
     pub color: Color,
     pub custom_color: Option<String>,
     pub doc: Value,
+    pub title: String,
     pub preview: String,
     pub pinned: bool,
     pub opacity: u8,
@@ -77,6 +78,7 @@ impl Default for Note {
             color: Color::Yellow,
             custom_color: None,
             doc: serde_json::json!({"type":"doc","content":[{"type":"paragraph"}]}),
+            title: String::new(),
             preview: String::new(),
             pinned: true,
             opacity: 100,
@@ -87,6 +89,16 @@ impl Default for Note {
             reminder_fired: false,
             bounds: None,
             edge: None,
+        }
+    }
+}
+
+impl Note {
+    pub fn summary(&self) -> &str {
+        if self.title.is_empty() {
+            &self.preview
+        } else {
+            &self.title
         }
     }
 }
@@ -260,6 +272,19 @@ fn copy_attachments(source: &Path, destination: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn note_summary_prefers_title_and_accepts_legacy_notes() {
+        let mut note: Note =
+            serde_json::from_value(serde_json::json!({"preview":"正文摘要"})).unwrap();
+        assert_eq!(note.summary(), "正文摘要");
+        note.title = "便签标题".into();
+        let saved = serde_json::to_vec(&note).unwrap();
+        let mut reopened: Note = serde_json::from_slice(&saved).unwrap();
+        assert_eq!(reopened.summary(), "便签标题");
+        reopened.title.clear();
+        assert_eq!(reopened.summary(), "正文摘要");
+    }
 
     #[test]
     fn migration_preserves_documents_and_images_after_restart() {
