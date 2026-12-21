@@ -16,7 +16,7 @@ configure_file(
     @ONLY
 )
 
-find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets Gui Core DBus Network Svg Test)
+find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets Gui Core DBus Network Sql Svg Test)
 find_package(X11 REQUIRED)
 
 set(DNOTE_INCLUDE_DIRS
@@ -37,7 +37,7 @@ add_library(dnote_model STATIC
     src/util/Paths.cpp
 )
 target_include_directories(dnote_model PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
-target_link_libraries(dnote_model PUBLIC Qt6::Core Qt6::Gui)
+target_link_libraries(dnote_model PUBLIC Qt6::Core Qt6::Gui Qt6::Sql)
 
 add_executable(DNote
     resources/dnote.qrc
@@ -198,6 +198,7 @@ set(CPACK_DEBIAN_PACKAGE_MAINTAINER "wangda <wangda@uniontech.com>")
 set(CPACK_DEBIAN_PACKAGE_SECTION "utils")
 set(CPACK_DEBIAN_PACKAGE_PRIORITY "optional")
 set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
+set(CPACK_DEBIAN_PACKAGE_DEPENDS "libqt6sql6-sqlite")
 set(CPACK_DEBIAN_FILE_NAME DEB-DEFAULT)
 set(CPACK_PACKAGING_INSTALL_PREFIX "/usr")
 set(CPACK_GENERATOR "DEB")

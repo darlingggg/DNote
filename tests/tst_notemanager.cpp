@@ -430,11 +430,7 @@ private slots:
         note.contentHtml = QStringLiteral("<p>saved content</p>");
         note.plainText = QStringLiteral("saved content");
         QVERIFY(store.save(note));
-        const QString noteFile = store.noteFilePath(note.id);
-        QFile file(noteFile);
-        QVERIFY(file.open(QIODevice::ReadOnly));
-        const QByteArray savedBytes = file.readAll();
-        file.close();
+        const Note savedNote = store.loadAll().first();
 
         NoteManager manager(&store, &settings);
         manager.load();
@@ -464,10 +460,10 @@ private slots:
         QCOMPARE(visibleDockRails(), 1);
         // The debounced save must not land after the window hides either.
         QTest::qWait(600);
-        QVERIFY(file.open(QIODevice::ReadOnly));
-        QCOMPARE(file.readAll(), savedBytes);
-        file.close();
-        QCOMPARE(store.loadAll().first().dockEdge, DockEdge::None);
+        const QList<Note> storedAfterCollapse = store.loadAll();
+        QCOMPARE(storedAfterCollapse.size(), 1);
+        QCOMPARE(storedAfterCollapse.first().toJson(), savedNote.toJson());
+        QCOMPARE(storedAfterCollapse.first().dockEdge, DockEdge::None);
 
         manager.expandDockedNote(note.id);
         NoteWindow *expanded = visibleWindowFor(note.id);
@@ -493,11 +489,7 @@ private slots:
         note.contentHtml = QStringLiteral("<p>saved content</p>");
         note.plainText = QStringLiteral("saved content");
         QVERIFY(store.save(note));
-        const QString noteFile = store.noteFilePath(note.id);
-        QFile file(noteFile);
-        QVERIFY(file.open(QIODevice::ReadOnly));
-        const QByteArray savedBytes = file.readAll();
-        file.close();
+        const Note savedNote = store.loadAll().first();
 
         NoteManager manager(&store, &settings);
         manager.load();
@@ -518,10 +510,10 @@ private slots:
         QVERIFY(!visibleWindowFor(note.id));
         QCOMPARE(visibleDockRails(), 1);
         QTest::qWait(600);
-        QVERIFY(file.open(QIODevice::ReadOnly));
-        QCOMPARE(file.readAll(), savedBytes);
-        file.close();
-        QCOMPARE(store.loadAll().first().dockEdge, DockEdge::None);
+        const QList<Note> storedAfterCollapse = store.loadAll();
+        QCOMPARE(storedAfterCollapse.size(), 1);
+        QCOMPARE(storedAfterCollapse.first().toJson(), savedNote.toJson());
+        QCOMPARE(storedAfterCollapse.first().dockEdge, DockEdge::None);
 
         manager.expandDockedNote(note.id);
         NoteWindow *expanded = visibleWindowFor(note.id);
@@ -535,11 +527,9 @@ private slots:
     {
         QTemporaryDir directory;
         QVERIFY(directory.isValid());
-        // A file named "notes" blocks layout creation so every save fails.
-        QFile blocker(directory.path() + QStringLiteral("/notes"));
-        QVERIFY(blocker.open(QIODevice::WriteOnly));
-        blocker.write("blocked");
-        blocker.close();
+        // A directory at the database path blocks opening the SQLite store so
+        // every save fails, while docking must still work from memory.
+        QVERIFY(QDir().mkpath(directory.path() + QStringLiteral("/dnote.db")));
 
         NoteStore store(directory.path());
         Settings settings(directory.path() + QStringLiteral("/DNote.conf"));
@@ -696,18 +686,31 @@ private slots:
         const QString firstId = manager.notes().first().id;
 
         QVERIFY(manager.deleteNotePermanently(firstId));
-        QVERIFY(!QFile::exists(store.noteFilePath(firstId)));
+        QVERIFY(store.loadAll().isEmpty());
         QCOMPARE(manager.notes().size(), 0);
 
         manager.createNote();
         QCOMPARE(manager.notes().size(), 1);
         const QString secondId = manager.notes().first().id;
-        QFile::setPermissions(store.notesDir(),
-                              QFileDevice::ReadOwner | QFileDevice::ExeOwner);
-        QVERIFY(!manager.deleteNotePermanently(secondId));
+        const QString dbPath = store.databasePath();
+        QStringList readonlyPaths;
+        readonlyPaths << dbPath;
+        if (QFile::exists(dbPath + QStringLiteral("-wal")))
+            readonlyPaths << dbPath + QStringLiteral("-wal");
+        if (QFile::exists(dbPath + QStringLiteral("-shm")))
+            readonlyPaths << dbPath + QStringLiteral("-shm");
+        QVERIFY(QFile::setPermissions(store.rootPath(),
+                                      QFileDevice::ReadOwner | QFileDevice::ExeOwner));
+        for (const QString &path : readonlyPaths)
+            QVERIFY(QFile::setPermissions(path, QFileDevice::ReadOwner));
+        QCOMPARE(manager.deleteNotePermanently(secondId), false);
         QCOMPARE(manager.notes().size(), 1);
-        QFile::setPermissions(store.notesDir(),
-                              QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+        QVERIFY(QFile::setPermissions(store.rootPath(),
+                                      QFileDevice::ReadOwner | QFileDevice::WriteOwner
+                                          | QFileDevice::ExeOwner));
+        for (const QString &path : readonlyPaths)
+            QVERIFY(QFile::setPermissions(path,
+                                          QFileDevice::ReadOwner | QFileDevice::WriteOwner));
     }
     void emptyNotesSkipDeleteConfirmation()
     {
