@@ -18,7 +18,7 @@ const WIDTH: f64 = 380.0;
 const HEIGHT: f64 = 276.0;
 const MIN_WIDTH: f64 = 236.0;
 const MIN_HEIGHT: f64 = 176.0;
-const TAB_THICKNESS: f64 = 23.0;
+const TAB_THICKNESS: f64 = 28.0;
 const DELETE_ZONE: &str = "delete-zone";
 const DELETE_ZONE_WIDTH: f64 = 960.0;
 const DELETE_ZONE_HEIGHT: f64 = 176.0;
@@ -274,6 +274,7 @@ pub struct DockedNote {
     color: crate::store::Color,
     custom_color: Option<String>,
     preview: String,
+    tasks: crate::store::TaskProgress,
 }
 
 #[derive(Clone, serde::Serialize)]
@@ -360,8 +361,6 @@ fn update_preview(
     center: Option<[f64; 2]>,
 ) -> Result<()> {
     const LABEL: &str = "dock-preview";
-    const WIDTH: f64 = 208.0;
-    const HEIGHT: f64 = 58.0;
     let app = window.app_handle().clone();
     let desktop = app.state::<Desktop>();
     let (Some(id), Some([x, y])) = (id, center) else {
@@ -390,6 +389,11 @@ fn update_preview(
     let Some(note) = group.notes.into_iter().find(|note| note.id == id) else {
         return Ok(());
     };
+    let (preview_width, preview_height) = if note.tasks.total > 0 {
+        (236.0, 84.0)
+    } else {
+        (208.0, 58.0)
+    };
     let Some(monitor) = window.current_monitor().map_err(err)? else {
         return Ok(());
     };
@@ -398,8 +402,8 @@ fn update_preview(
     let size = window.outer_size().map_err(err)?;
     let scale = monitor.scale_factor();
     let gap = (8.0 * scale).round() as i32;
-    let width = (WIDTH * scale).round() as i32;
-    let height = (HEIGHT * scale).round() as i32;
+    let width = (preview_width * scale).round() as i32;
+    let height = (preview_height * scale).round() as i32;
     let center_x = origin.x + (x * scale).round() as i32;
     let center_y = origin.y + (y * scale).round() as i32;
     let (x, y) = match group.edge {
@@ -422,7 +426,7 @@ fn update_preview(
     *desktop.preview.lock().unwrap() = Some((window.label().into(), content.clone()));
 
     if let Some(preview) = app.get_webview_window(LABEL) {
-        set_window_bounds(&preview, x, y, WIDTH, HEIGHT, scale)?;
+        set_window_bounds(&preview, x, y, preview_width, preview_height, scale)?;
         preview
             .emit_to(
                 EventTarget::webview_window(LABEL),
@@ -433,7 +437,7 @@ fn update_preview(
     } else {
         let preview = WebviewWindowBuilder::new(&app, LABEL, WebviewUrl::App("index.html".into()))
             .title("便签预览")
-            .inner_size(WIDTH, HEIGHT)
+            .inner_size(preview_width, preview_height)
             .decorations(false)
             .transparent(true)
             .shadow(false)
@@ -447,7 +451,7 @@ fn update_preview(
             .build()
             .map_err(err)?;
         preview.set_ignore_cursor_events(true).map_err(err)?;
-        set_window_bounds(&preview, x, y, WIDTH, HEIGHT, scale)?;
+        set_window_bounds(&preview, x, y, preview_width, preview_height, scale)?;
     }
     Ok(())
 }
@@ -498,6 +502,7 @@ fn dock_placements(app: &AppHandle) -> Result<BTreeMap<String, DockPlacement>> {
                         color: note.color,
                         custom_color: note.custom_color.clone(),
                         preview: note.summary().into(),
+                        tasks: crate::store::task_progress(&note.doc),
                     },
                 ))
             })

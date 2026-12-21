@@ -114,8 +114,19 @@ fn deserialize_shortcuts<'de, D: serde::Deserializer<'de>>(
 ) -> std::result::Result<ShortcutKeys, D::Error> {
     let values = Vec::<String>::deserialize(deserializer)?;
     let mut shortcuts = default_shortcuts();
+    let previous_len = values.len();
     for (target, value) in shortcuts.iter_mut().zip(values) {
         *target = value;
+    }
+    for index in previous_len..shortcuts.len() {
+        use tauri_plugin_global_shortcut::Shortcut;
+        let default_key = shortcuts[index].parse::<Shortcut>().ok();
+        if shortcuts[..index].iter().any(|key| {
+            key.parse::<Shortcut>()
+                .is_ok_and(|key| Some(key) == default_key)
+        }) {
+            shortcuts[index].clear();
+        }
     }
     Ok(shortcuts)
 }
@@ -151,6 +162,44 @@ pub fn document_text(doc: &Value) -> String {
     let mut text = String::new();
     append(doc, &mut text);
     text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskProgress {
+    pub done: usize,
+    pub total: usize,
+    pub next_task: Option<String>,
+}
+
+pub fn task_progress(doc: &Value) -> TaskProgress {
+    fn count(node: &Value, progress: &mut TaskProgress) {
+        let children = node.get("content").and_then(Value::as_array);
+        if node["type"] == "taskItem" {
+            progress.total += 1;
+            if node["attrs"]["checked"] == true {
+                progress.done += 1;
+            } else if progress.next_task.is_none() {
+                let label = children
+                    .and_then(|nodes| nodes.first())
+                    .map(document_text)
+                    .unwrap_or_default();
+                progress.next_task = Some(if label.is_empty() {
+                    "未填写的待办".into()
+                } else {
+                    label.chars().take(120).collect()
+                });
+            }
+        }
+        if let Some(children) = children {
+            for child in children {
+                count(child, progress);
+            }
+        }
+    }
+    let mut progress = TaskProgress::default();
+    count(doc, &mut progress);
+    progress
 }
 
 impl Default for Preferences {
@@ -362,6 +411,43 @@ fn copy_attachments(source: &Path, destination: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn existing_shortcut_bindings_survive_the_new_actions() {
+        let preferences: Preferences = serde_json::from_value(serde_json::json!({
+            "shortcuts": ["Ctrl+Alt+N", "", "Alt+9"]
+        }))
+        .unwrap();
+        assert_eq!(
+            preferences.shortcuts,
+            ["Ctrl+Alt+N", "", "Alt+9", "Alt+4", "Alt+5"]
+        );
+        let preferences: Preferences = serde_json::from_value(serde_json::json!({
+            "shortcuts": ["alt+4", "Alt+5", "Alt+3"]
+        }))
+        .unwrap();
+        assert_eq!(preferences.shortcuts, ["alt+4", "Alt+5", "Alt+3", "", ""]);
+    }
+
+    #[test]
+    fn nested_task_progress_keeps_the_first_unfinished_label() {
+        let doc = serde_json::json!({"type":"doc","content":[{"type":"taskList","content":[
+            {"type":"taskItem","attrs":{"checked":true},"content":[{"type":"paragraph"},
+                {"type":"taskList","content":[{"type":"taskItem","attrs":{"checked":false},"content":[
+                    {"type":"paragraph","content":[{"type":"text","text":"子待办"}]}
+                ]}]}
+            ]},
+            {"type":"taskItem","attrs":{"checked":false},"content":[{"type":"paragraph"}]}
+        ]}]});
+        assert_eq!(
+            task_progress(&doc),
+            TaskProgress {
+                done: 1,
+                total: 3,
+                next_task: Some("子待办".into())
+            }
+        );
+    }
 
     #[test]
     fn note_summary_prefers_title_and_accepts_legacy_notes() {

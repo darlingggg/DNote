@@ -3,6 +3,7 @@ import type { JSONContent } from '@tiptap/core'
 import type { CSSProperties } from 'react'
 
 export type Color = 'yellow' | 'mint' | 'blue' | 'pink'
+export type TaskProgress = { done: number; total: number; nextTask: string | null }
 export type Note = {
   id: string
   color: Color

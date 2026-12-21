@@ -23,7 +23,7 @@ use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_opener::OpenerExt;
 use uuid::Uuid;
 
-use store::{err, now, Color, Note, Preferences, Result, ShortcutKeys, Store};
+use store::{err, now, task_progress, Color, Note, Preferences, Result, ShortcutKeys, Store};
 
 const ACTIONS: [&str; 5] = ["new", "show", "hide", "search", "clipboard"];
 
@@ -191,13 +191,16 @@ async fn save_document(
     let (update_title, update_dock) = app.state::<Store>().update(move |data| {
         let note = data.note_mut(&id)?;
         let summary = note.summary().to_owned();
+        let previous_tasks = note.edge.map(|_| task_progress(&note.doc));
         note.doc = doc;
         note.preview = preview;
         note.title = title;
         let changed = summary != note.summary();
+        let tasks_changed =
+            previous_tasks.is_some_and(|previous| previous != task_progress(&note.doc));
         Ok((
             changed.then(|| desktop::note_title(note.summary())),
-            changed && note.edge.is_some(),
+            note.edge.is_some() && (changed || tasks_changed),
         ))
     })?;
     if let (Some(window), Some(title)) = (window, update_title) {
