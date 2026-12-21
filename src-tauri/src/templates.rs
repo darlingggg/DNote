@@ -165,7 +165,12 @@ pub async fn delete_template(window: WebviewWindow, id: String) -> Result<()> {
     let id = Uuid::parse_str(&id).map_err(err)?.to_string();
     let store = window.state::<Store>();
     store.update(|data| {
-        data.templates.retain(|template| template.id != id);
+        let index = data
+            .templates
+            .iter()
+            .position(|template| template.id == id)
+            .ok_or("模板已删除")?;
+        data.templates.remove(index);
         Ok(())
     })?;
     let root = store.root.read().unwrap();

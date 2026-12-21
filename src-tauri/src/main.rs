@@ -631,6 +631,7 @@ async fn app_action(app: AppHandle, action: String) -> Result<()> {
         "settings" | "archive" | "search" | "templates" | "today" => {
             if action == "search" {
                 let _ = app.emit("flush-document", ());
+                let _ = app.emit_to("search", "search-presented", ());
             }
             desktop::show_panel(&app, &action)
         }

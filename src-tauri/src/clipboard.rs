@@ -58,11 +58,9 @@ fn capture_note(app: &AppHandle) -> Result<()> {
     let mut encoder = png::Encoder::new(&mut bytes, image.width as u32, image.height as u32);
     encoder.set_color(png::ColorType::Rgba);
     encoder.set_depth(png::BitDepth::Eight);
-    encoder
-        .write_header()
-        .map_err(err)?
-        .write_image_data(&image.bytes)
-        .map_err(err)?;
+    let mut writer = encoder.write_header().map_err(err)?;
+    writer.write_image_data(&image.bytes).map_err(err)?;
+    writer.finish().map_err(err)?;
     create_note(
         app,
         Note {

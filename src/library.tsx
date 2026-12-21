@@ -78,7 +78,8 @@ export function SearchPanel() {
   const list = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const refresh = () => setRevision(value => value + 1)
-    const listeners = [listen('desktop-changed', refresh), listen('note-document-changed', refresh)]
+    const listeners = [listen('desktop-changed', refresh), listen('note-document-changed', refresh),
+      listen('search-presented', () => { setOpenId(undefined); input.current?.focus() })]
     return () => { for (const listener of listeners) void listener.then(stop => stop()) }
   }, [])
   useEffect(() => {

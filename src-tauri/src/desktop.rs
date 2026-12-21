@@ -216,6 +216,9 @@ pub fn note_title(preview: &str) -> String {
 
 pub fn show_panel(app: &AppHandle, label: &str) -> Result<()> {
     if let Some(window) = app.get_webview_window(label) {
+        if label == "search" {
+            move_to_current_desktop(&window);
+        }
         window.show().map_err(err)?;
         let _ = window.set_focus();
         return Ok(());
@@ -233,6 +236,7 @@ pub fn show_panel(app: &AppHandle, label: &str) -> Result<()> {
         .inner_size(width, height)
         .min_inner_size(310.0, if label == "about" { 200.0 } else { 220.0 })
         .skip_taskbar(true)
+        .always_on_top(matches!(label, "search" | "templates" | "today"))
         .decorations(false)
         .transparent(true)
         .shadow(false)
