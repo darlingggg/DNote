@@ -4,7 +4,7 @@ import { emitTo, listen } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow'
 import { EditorContent, useEditor } from '@tiptap/react'
-import { Bell, CircleCheck, ClipboardCopy, Ellipsis, EyeOff, Grip, Palette, Pin, PinOff, Plus, SlidersHorizontal, Trash2 } from 'lucide-react'
+import { Bell, CircleCheck, ClipboardCopy, ClipboardPlus, Ellipsis, EyeOff, Grip, LayoutTemplate, Palette, Pin, PinOff, Plus, SlidersHorizontal, Trash2 } from 'lucide-react'
 import { appAction, colors, customColorStyle, errorText, formatDate, hasNoteContent, noteAction } from './api'
 import type { Change, Note } from './api'
 import { extensions, followLink, linkHref, selectedImage, stripPastedMarkup } from './editor'
@@ -52,6 +52,8 @@ export function StickyNote({ initial }: { initial: Note }) {
   const [link, setLink] = useState<LinkForm | null>(null)
   const [error, setError] = useState('')
   const [status, setStatus] = useState('已保存')
+  const [templateName, setTemplateName] = useState('')
+  const [savingTemplate, setSavingTemplate] = useState(false)
   const [opacity, setOpacity] = useState<number | null>(null)
   const [colorInput, setColorInput] = useState('')
   const [focused, setFocused] = useState(focusOnReady)
@@ -253,6 +255,17 @@ export function StickyNote({ initial }: { initial: Note }) {
     }
   }
 
+  async function saveTemplate() {
+    if (savingTemplate || !templateName.trim()) return
+    setSavingTemplate(true)
+    try {
+      await flush()
+      await invoke('save_template', { id: initial.id, name: templateName })
+      setMenu(null)
+    } catch (error) { report(error) }
+    finally { setSavingTemplate(false) }
+  }
+
   function showLinkForm() {
     if (!editor) return
     setMenu(null)
@@ -334,17 +347,26 @@ export function StickyNote({ initial }: { initial: Note }) {
           editor.commands.focus('start')
         }} />
       <div className="top-tools" onMouseDown={event => event.preventDefault()}>
-        <ToolButton label="新建便签" onClick={() => void perform('new')}><Plus /></ToolButton>
+        <ToolButton label="新建便签" aria-haspopup="dialog" aria-expanded={menu === 'new'} onClick={() => toggle('new')}><Plus /></ToolButton>
         <ToolButton label={note.pinned ? '取消置顶' : '置顶便签'} active={note.pinned}
           onClick={() => void change({ kind: 'pinned', value: !note.pinned })}>{note.pinned ? <Pin /> : <PinOff />}</ToolButton>
         <ToolButton label="完成并归档" onClick={() => void perform('archive')}><CircleCheck /></ToolButton>
         <ToolButton label="更多便签操作" aria-haspopup="dialog" aria-expanded={menu === 'actions'} onClick={() => toggle('actions')}><Ellipsis /></ToolButton>
       </div>
     </header>
+    {menu === 'new' && <NoteActions close={() => setMenu(null)}>
+      <button onClick={() => void perform('new')}><Plus />空白便签</button>
+      <button onClick={() => { setMenu(null); void appAction('templates').catch(report) }}><LayoutTemplate />从模板新建</button>
+      <button onClick={() => { setMenu(null); void appAction('clipboard').catch(report) }}><ClipboardPlus />从剪贴板新建</button>
+    </NoteActions>}
     {menu === 'actions' && <NoteActions close={() => setMenu(null)}>
       {editor && <button onMouseDown={event => event.preventDefault()} onClick={() => {
         void copyMarkdown(editor).then(() => setMenu(null)).catch(report)
       }}><ClipboardCopy />复制为 Markdown</button>}
+      <button onClick={() => {
+        setTemplateName(titleDraft.current.trim().slice(0, 48))
+        setMenu('save-template')
+      }}><LayoutTemplate />存为模板</button>
       <button onClick={openAppearance}><Palette />换色与透明度</button>
       <button onClick={() => setMenu('reminder')}><Bell />{note.reminderAt ? '编辑提醒' : '设置提醒'}</button>
       <button onClick={() => void perform('hide')}><EyeOff />暂时收起</button>
@@ -369,6 +391,17 @@ export function StickyNote({ initial }: { initial: Note }) {
     </div>
     <MotionLayer>{menu === 'font' && <FontPicker selected={note.fontFamily} defaultLabel={`跟随偏好设置 · ${defaultFont || 'JetBrains Mono'}`}
       select={value => void change({ kind: 'fontFamily', value })} />}</MotionLayer>
+    <MotionLayer>{menu === 'save-template' && <div className="modal-shade" onPointerDown={event => {
+      if (event.target === event.currentTarget && !savingTemplate) setMenu(null)
+    }}><form className="dialog template-dialog" role="dialog" aria-modal="true" aria-label="存为模板" onSubmit={event => {
+      event.preventDefault(); void saveTemplate()
+    }}>
+      <strong>存为模板</strong>
+      <input autoFocus value={templateName} maxLength={48} aria-label="模板名称" placeholder="模板名称"
+        disabled={savingTemplate} onChange={event => setTemplateName(event.target.value)} />
+      <div className="dialog-actions"><button type="button" disabled={savingTemplate} onClick={() => setMenu(null)}>取消</button>
+        <button className="primary" disabled={savingTemplate || !templateName.trim()}>保存</button></div>
+    </form></div>}</MotionLayer>
     <MotionLayer>{menu === 'reminder' && <Reminder at={note.reminderAt} fired={note.reminderFired}
       apply={value => void change({ kind: 'reminder', value })} close={() => setMenu(null)} />}</MotionLayer>
     <MotionLayer>{menu === 'appearance' && <div className="popover appearance">

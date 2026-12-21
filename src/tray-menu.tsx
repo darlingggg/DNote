@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { KeyboardEvent } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow'
-import { Archive, ChevronDown, ClipboardPlus, Eye, EyeOff, Info, LogOut, Plus, Search, Settings2 } from 'lucide-react'
+import { Archive, ChevronDown, ClipboardPlus, Eye, EyeOff, Info, LayoutTemplate, LogOut, Plus, Search, Settings2 } from 'lucide-react'
 import { appAction, customColorStyle, errorText, type Note } from './api'
 import { createClipboardNote } from './clipboard'
 import icon from '../src-tauri/icons/icon.png?no-inline'
@@ -11,6 +11,7 @@ import './tray-menu.css'
 const groups = [
   [
     { id: 'new', title: '新建便签', icon: Plus, shortcut: 0 },
+    { id: 'templates', title: '从模板新建', icon: LayoutTemplate },
     { id: 'clipboard', title: '从剪贴板新建', icon: ClipboardPlus, shortcut: 4 },
     { id: 'search', title: '搜索便签', icon: Search, shortcut: 3 },
     { id: 'show', title: '显示所有便签', icon: Eye, shortcut: 1 },

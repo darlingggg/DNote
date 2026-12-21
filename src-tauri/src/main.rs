@@ -6,6 +6,7 @@ mod fonts;
 mod library;
 mod shortcut_capture;
 mod store;
+mod templates;
 mod tray_menu;
 
 use std::{collections::HashSet, fs, sync::Mutex, time::Duration};
@@ -614,7 +615,7 @@ async fn app_action(app: AppHandle, action: String) -> Result<()> {
         "clipboard" => clipboard::capture(&app),
         "show" => set_visibility(&app, true),
         "hide" => set_visibility(&app, false),
-        "settings" | "archive" | "search" => {
+        "settings" | "archive" | "search" | "templates" => {
             if action == "search" {
                 let _ = app.emit("flush-document", ());
             }
@@ -863,6 +864,10 @@ fn main() {
             tray_menu::tray_menu_hidden,
             get_note,
             library::search_notes,
+            templates::list_templates,
+            templates::save_template,
+            templates::create_from_template,
+            templates::delete_template,
             overview,
             ready,
             note_presented,

@@ -169,6 +169,19 @@ impl Default for Preferences {
 pub struct Data {
     pub notes: Vec<Note>,
     pub preferences: Preferences,
+    pub templates: Vec<NoteTemplate>,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NoteTemplate {
+    pub id: String,
+    pub name: String,
+    pub title: String,
+    pub doc: Value,
+    pub color: Color,
+    pub custom_color: Option<String>,
+    pub font_family: Option<String>,
 }
 
 impl Data {

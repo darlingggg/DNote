@@ -500,6 +500,14 @@ svg { flex: none; width: 16px; height: 16px; stroke-width: 1.8; }
 .library-footer { padding: 0 14px 14px; }
 .library-action { width: 100%; display: flex; justify-content: center; align-items: center; gap: 6px; padding: 8px 12px; border: 0; border-radius: 10px; }
 .library-action svg { width: 15px; }
+.template-row { display: flex; align-items: center; background: #fff; }
+.template-row + .template-row { border-top: 1px solid #ececf0; }
+.template-row .library-row { flex: 1; min-width: 0; }
+.template-row .library-row:hover { background: #eaf3ff; }
+.template-row > .tool { margin-right: 6px; color: #ba2934; }
+.template-icon { display: grid; place-items: center; flex: none; width: 31px; height: 31px; border-radius: 8px; color: #1b69b4; background: #e7f2ff; }
+.template-icon svg { width: 17px; }
+.template-dialog { border-radius: 15px; padding: 14px; }
 .tabs { display: flex; justify-content: center; gap: 9px; padding: 9px; border-bottom: 1px solid #00000012; }
 .tabs button { display: flex; align-items: center; flex-direction: column; gap: 3px; min-width: 66px; padding: 6px 8px; background: transparent; border: 0; border-radius: 7px; font-size: 12px; }
 .tabs button[data-current="true"] { background: #dfe7f3; color: #234d89; }
