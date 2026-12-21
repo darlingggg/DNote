@@ -54,7 +54,7 @@ export function ArchivePanel() {
           <small>{note.archivedAt && formatDate(note.archivedAt)}</small></div>
         <ToolButton label="恢复便签" onClick={() => act(note, 'restore')}><RotateCcw /></ToolButton>
         <ToolButton label="永久删除" onClick={() => {
-          if (hasNoteContent(note.doc)) setRemove(note)
+          if (note.title.trim() || hasNoteContent(note.doc)) setRemove(note)
           else act(note, 'delete')
         }}><Trash2 /></ToolButton>
       </article>)}
