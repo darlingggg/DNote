@@ -911,7 +911,7 @@ dependencies = [
 
 [[package]]
 name = "dnote"
-version = "0.2.11"
+version = "0.2.12"
 dependencies = [
  "arboard",
  "auto-launch",

@@ -1,11 +1,11 @@
 {
-  "version": "0.2.11",
-  "notes": "- 托盘首页的显示、隐藏和归档入口增大了点击区域，调整了行距及归档入口下方的留白。\n- 统一搜索、模板、归档、便签墙和设置窗口的背景，空态使用更清晰的卡片展示。切换搜索和模板标签时，内容区域保持稳定。",
-  "pub_date": "2026-12-21T10:28:24.163Z",
+  "version": "0.2.12",
+  "notes": "- 左右侧边收纳标签加高到 32 像素，窗口随标签数量调整大小，修复最后一张标签下方的多余空白。",
+  "pub_date": "2026-12-21T10:46:31.740Z",
   "platforms": {
     "windows-x86_64": {
-      "url": "https://github.com/darlingggg/DNote/releases/download/v0.2.11/DNote_0.2.11_x64-setup.exe",
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRYlJlWVZoTThHM3oxTzdjY1V0OVg1dWR6QlcvQWRmR05pYUpGV01JZTdpQzZMa0pMdktpcEtlbUFDRTcxQW81UGxtdVI1Wm5od0FWM0ZSazdaOXpiWEhCZmg3M1N6NHd3PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3ODQ4OTAzCWZpbGU6RE5vdGUg5L6/562+XzAuMi4xMV94NjQtc2V0dXAuZXhlCXZlcnNpb246MC4yLjExCjFWdlp5VThJMDhWWlkxcTZYcTM5Ukh1clNraGJwaGVUeFVFNGpNT1hTMjFTQVFUTm1SK09yL3pERDh5bm1tSFlvVGFrU1hWUnp1WGNpaVFDemt0QkNRPT0K"
+      "url": "https://github.com/darlingggg/DNote/releases/download/v0.2.12/DNote_0.2.12_x64-setup.exe",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRYlJlWVZoTThHMzBISERlUXNFZ1VDcWhmaVNYM3VrVExlcHBRd3NvWUdEWnhYeXhBcDNzWVFFMXBXVmlQUEVrVW9RVFlwZ0lZb21vQ0Y1QXFudlFSS09ib0YxSGhZM3dBPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3ODQ5OTkxCWZpbGU6RE5vdGUg5L6/562+XzAuMi4xMl94NjQtc2V0dXAuZXhlCXZlcnNpb246MC4yLjEyCmwzeWFYc0FKOWFkeHBudzBuUUhRMHVvdXVJdXA4WkZBa3BvTjFZYXB4Zkt1MnpERU1YckVuRTJzdDNLOE5oamxrbkVRNk1UYWVZRnNkZDNBSGFwY0FnPT0K"
     }
   }
 }
