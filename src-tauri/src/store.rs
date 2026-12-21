@@ -103,10 +103,10 @@ impl Note {
     }
 }
 
-pub type ShortcutKeys = [String; 4];
+pub type ShortcutKeys = [String; 5];
 
 pub fn default_shortcuts() -> ShortcutKeys {
-    ["Alt+1", "Alt+2", "Alt+3", "Alt+4"].map(str::to_owned)
+    ["Alt+1", "Alt+2", "Alt+3", "Alt+4", "Alt+5"].map(str::to_owned)
 }
 
 fn deserialize_shortcuts<'de, D: serde::Deserializer<'de>>(
@@ -194,6 +194,46 @@ pub struct Store {
 }
 
 impl Store {
+    pub fn insert_note(&self, mut note: Note, image: Option<&[u8]>) -> Result<Note> {
+        let id = note.id.clone();
+        self.with_new_attachments(&id, |data, root| {
+            if let Some(image) = image {
+                let src = write_image(root, &note.id, image)?;
+                note.doc = serde_json::json!({"type":"doc","content":[{
+                    "type":"image","attrs":{"src":src,"alt":"剪贴板图片"}
+                }]});
+            } else {
+                copy_document_images(root, &mut note.doc, &note.id)?;
+            }
+            data.notes.push(note.clone());
+            Ok(note)
+        })
+    }
+
+    pub fn with_new_attachments<T>(
+        &self,
+        id: &str,
+        insert: impl FnOnce(&mut Data, &Path) -> Result<T>,
+    ) -> Result<T> {
+        let id = Uuid::parse_str(id).map_err(err)?;
+        let mut directory = None;
+        let saved = self.update(|data| {
+            let root = self.root.read().unwrap();
+            let target = root.join("attachments").join(id.to_string());
+            if target.exists() {
+                return Err("附件目录已存在".into());
+            }
+            directory = Some(target);
+            insert(data, &root)
+        });
+        if saved.is_err() {
+            if let Some(directory) = directory {
+                let _ = fs::remove_dir_all(directory);
+            }
+        }
+        saved
+    }
+
     pub fn open(root: PathBuf) -> Result<Self> {
         fs::create_dir_all(&root).map_err(err)?;
         let locator = root.join("storage-location.json");
@@ -380,6 +420,40 @@ pub fn atomic_write(path: &Path, bytes: &[u8]) -> Result<()> {
 }
 
 pub const MAX_IMAGE_BYTES: usize = 10 * 1024 * 1024;
+
+const ATTACHMENT_ORIGIN: &str = "http://attachment.localhost";
+
+pub fn write_image(root: &Path, id: &str, bytes: &[u8]) -> Result<String> {
+    if bytes.len() > MAX_IMAGE_BYTES {
+        return Err("图片不能超过 10 MB".into());
+    }
+    let ext = image_extension(bytes).ok_or("请选择 PNG、JPEG、WebP 或 GIF 图片")?;
+    let id = Uuid::parse_str(id).map_err(err)?.to_string();
+    let path = root.join("attachments").join(&id);
+    fs::create_dir_all(&path).map_err(err)?;
+    let name = format!("{}.{ext}", Uuid::new_v4());
+    atomic_write(&path.join(&name), bytes)?;
+    Ok(format!("{ATTACHMENT_ORIGIN}/{id}/{name}"))
+}
+
+pub fn copy_document_images(root: &Path, doc: &mut Value, id: &str) -> Result<()> {
+    if doc["type"] == "image" {
+        if let Some(path) = doc["attrs"]["src"]
+            .as_str()
+            .and_then(|src| src.strip_prefix(ATTACHMENT_ORIGIN))
+        {
+            let (path, _) = attachment_path(root, path).ok_or("便签图片地址无效")?;
+            let bytes = fs::read(path).map_err(|_| "便签图片已找不到".to_owned())?;
+            doc["attrs"]["src"] = Value::String(write_image(root, id, &bytes)?);
+        }
+    }
+    if let Some(children) = doc.get_mut("content").and_then(Value::as_array_mut) {
+        for child in children {
+            copy_document_images(root, child, id)?;
+        }
+    }
+    Ok(())
+}
 
 pub fn image_extension(bytes: &[u8]) -> Option<&'static str> {
     if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {

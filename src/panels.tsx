@@ -66,7 +66,7 @@ export function ArchivePanel() {
   </Panel>
 }
 
-const shortcutLabels = ['新建便签', '显示所有便签', '隐藏所有便签', '搜索便签']
+const shortcutLabels = ['新建便签', '显示所有便签', '隐藏所有便签', '搜索便签', '从剪贴板新建']
 const settingsPages = [
   { id: 'general', label: '通用', Icon: Settings2 },
   { id: 'shortcuts', label: '快捷键', Icon: Keyboard },

@@ -4,7 +4,7 @@ import sub from 'markdown-it-sub'
 import sup from 'markdown-it-sup'
 import type { Editor } from '@tiptap/core'
 import { DOMParser as SchemaParser, Fragment, Slice } from '@tiptap/pm/model'
-import type { ResolvedPos } from '@tiptap/pm/model'
+import type { ResolvedPos, Schema } from '@tiptap/pm/model'
 import type { EditorView } from '@tiptap/pm/view'
 import { invoke } from '@tauri-apps/api/core'
 
@@ -47,15 +47,19 @@ function convertTaskLists(fragment: DocumentFragment) {
 export function clipboardTextParser(text: string, context: ResolvedPos, plain: boolean) {
   const { schema } = context.parent.type
   if (!plain) {
-    const parsed = parseMarkdown(text, context)
-    if (parsed) return parsed
+    const doc = parseMarkdownDocument(text, schema, context)
+    if (doc) {
+      const openStart = doc.firstChild?.type === schema.nodes.paragraph ? 1 : 0
+      const openEnd = doc.lastChild?.type === schema.nodes.paragraph ? 1 : 0
+      return new Slice(doc.content, openStart, openEnd)
+    }
   }
   const marks = context.marks()
   const paragraphs = text.split(/\r\n?|\n/).map(line => schema.nodes.paragraph.create(null, line ? schema.text(line, marks) : null))
   return new Slice(Fragment.fromArray(paragraphs), 1, 1)
 }
 
-function parseMarkdown(text: string, context: ResolvedPos) {
+export function parseMarkdownDocument(text: string, schema: Schema, context?: ResolvedPos) {
   const tokens = markdown.parse(text, {})
   const formatted = tokens.some(token => {
     if (token.type === 'inline') return token.children?.some(child => child.type !== 'text' && child.type !== 'softbreak')
@@ -70,11 +74,7 @@ function parseMarkdown(text: string, context: ResolvedPos) {
   for (const code of content.querySelectorAll('pre > code')) {
     code.textContent = code.textContent?.replace(/\n$/, '') ?? ''
   }
-  const { schema } = context.parent.type
-  const doc = SchemaParser.fromSchema(schema).parse(content, { context })
-  const openStart = doc.firstChild?.type === schema.nodes.paragraph ? 1 : 0
-  const openEnd = doc.lastChild?.type === schema.nodes.paragraph ? 1 : 0
-  return new Slice(doc.content, openStart, openEnd)
+  return SchemaParser.fromSchema(schema).parse(content, { context })
 }
 
 export function copyMarkdown(editor: Editor) {

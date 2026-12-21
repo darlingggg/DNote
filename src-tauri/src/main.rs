@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod clipboard;
 mod desktop;
 mod fonts;
 mod library;
@@ -23,7 +24,7 @@ use uuid::Uuid;
 
 use store::{err, now, Color, Note, Preferences, Result, ShortcutKeys, Store};
 
-const ACTIONS: [&str; 4] = ["new", "show", "hide", "search"];
+const ACTIONS: [&str; 5] = ["new", "show", "hide", "search", "clipboard"];
 
 #[derive(Default)]
 struct Shortcuts(Mutex<Vec<(usize, Shortcut)>>);
@@ -264,23 +265,12 @@ async fn add_image(app: AppHandle, id: String, payload: String) -> Result<String
         return Err("图片不能超过 10 MB".into());
     }
     let bytes = STANDARD.decode(payload).map_err(err)?;
-    if bytes.len() > store::MAX_IMAGE_BYTES {
-        return Err("图片不能超过 10 MB".into());
-    }
-    let ext = store::image_extension(&bytes).ok_or("请选择 PNG、JPEG、WebP 或 GIF 图片")?;
     let id = Uuid::parse_str(&id).map_err(err)?.to_string();
     let store = app.state::<Store>();
     let data = store.data.lock().unwrap();
     data.note(&id)?;
-    let path = store.root.read().unwrap().join("attachments").join(&id);
-    fs::create_dir_all(&path).map_err(err)?;
-    let name = format!("{}.{ext}", Uuid::new_v4());
-    store::atomic_write(&path.join(&name), &bytes)?;
-    #[cfg(windows)]
-    let protocol = "http://attachment.localhost";
-    #[cfg(not(windows))]
-    let protocol = "attachment://localhost";
-    Ok(format!("{protocol}/{id}/{name}"))
+    let root = store.root.read().unwrap();
+    store::write_image(&root, &id, &bytes)
 }
 
 #[tauri::command]
@@ -532,17 +522,15 @@ fn desktop_changed(app: &AppHandle) {
 }
 
 fn add_note(app: &AppHandle) -> Result<()> {
-    let note = Note {
-        last_used: now(),
-        ..Default::default()
-    };
-    app.state::<Store>().update(|data| {
-        data.notes.push(note.clone());
-        Ok(())
-    })?;
-    desktop::show(app, &note, true)?;
+    create_note(app, Note::default(), None)
+}
+
+fn create_note(app: &AppHandle, mut note: Note, image: Option<&[u8]>) -> Result<()> {
+    note.last_used = now();
+    let note = app.state::<Store>().insert_note(note, image)?;
+    let presented = desktop::show(app, &note, true);
     desktop_changed(app);
-    Ok(())
+    presented
 }
 
 fn set_visibility(app: &AppHandle, show: bool) -> Result<()> {
@@ -623,6 +611,7 @@ async fn app_action(app: AppHandle, action: String) -> Result<()> {
             }
         }
         "new" => add_note(&app),
+        "clipboard" => clipboard::capture(&app),
         "show" => set_visibility(&app, true),
         "hide" => set_visibility(&app, false),
         "settings" | "archive" | "search" => {
@@ -894,6 +883,8 @@ fn main() {
             open_tray_note,
             add_image,
             clipboard_image,
+            clipboard::create_clipboard_note,
+            clipboard::notify_clipboard_error,
             open_link,
             open_data_folder,
             choose_data_folder,
