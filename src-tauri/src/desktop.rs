@@ -19,6 +19,7 @@ const HEIGHT: f64 = 276.0;
 const MIN_WIDTH: f64 = 236.0;
 const MIN_HEIGHT: f64 = 176.0;
 const TAB_THICKNESS: f64 = 28.0;
+const SIDE_TAB_HEIGHT: f64 = 32.0;
 const DELETE_ZONE: &str = "delete-zone";
 const DELETE_ZONE_WIDTH: f64 = 960.0;
 const DELETE_ZONE_HEIGHT: f64 = 176.0;
@@ -289,8 +290,10 @@ pub struct DockPreview {
 }
 
 #[derive(Clone, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct DockGroup {
     edge: Edge,
+    tab_length: f64,
     notes: Vec<DockedNote>,
 }
 
@@ -534,6 +537,11 @@ fn dock_placements(app: &AppHandle) -> Result<BTreeMap<String, DockPlacement>> {
                 monitor.clone(),
                 DockGroup {
                     edge,
+                    tab_length: if edge == Edge::Top {
+                        TAB_THICKNESS
+                    } else {
+                        SIDE_TAB_HEIGHT
+                    },
                     notes: Vec::new(),
                 },
             )
@@ -551,8 +559,8 @@ fn dock_placements(app: &AppHandle) -> Result<BTreeMap<String, DockPlacement>> {
             } else {
                 area.size.height
             };
-            let length = (8.0 + group.notes.len() as f64 * 31.0 - 3.0)
-                .min((available as f64 / scale - 20.0).max(36.0));
+            let length = (8.0 + group.notes.len() as f64 * (group.tab_length + 3.0) - 3.0)
+                .min((available as f64 / scale - 20.0).max(group.tab_length + 8.0));
             let thickness = (TAB_THICKNESS * scale).round() as i32;
             let center = ((available as f64 - length * scale) / 2.0).max(0.0).round() as i32;
             let position = match group.edge {

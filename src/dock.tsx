@@ -6,6 +6,7 @@ import type { Note, TaskProgress } from './api'
 
 type DockLayout = {
   edge: NonNullable<Note['edge']>
+  tabLength: number
   notes: (Pick<Note, 'id' | 'color' | 'customColor' | 'preview'> & { tasks: TaskProgress })[]
 }
 type DockEntry = DockLayout['notes'][number]
@@ -43,7 +44,7 @@ export function DockRail() {
       const fraction = `${done}/${total}`
       const label = note.preview ? `展开便签 · ${note.preview}` : '展开空白便签'
       return <button key={note.id} className="dock-tab" data-color={note.color}
-      style={customColorStyle(note.customColor)} disabled={opening === note.id}
+      style={{ ...customColorStyle(note.customColor), flexBasis: layout.tabLength }} disabled={opening === note.id}
       aria-description={error || undefined} aria-label={total ? `${label} · 已完成 ${fraction}` : label}
       onPointerEnter={event => preview(note.id, event.currentTarget)}
       onPointerLeave={dismissPreview}
