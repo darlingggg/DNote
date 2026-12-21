@@ -1,11 +1,11 @@
 {
-  "version": "0.2.10",
-  "notes": "- 托盘首页保留便签概况和最近两张便签，显示全部、隐藏全部和归档入口直接可见。没有最近便签时，可以直接新建。\n- 精简便签的更多操作面板。外观、提醒和收起并排展示，Markdown 复制和模板收在二级菜单。\n- 按 Alt+4 搜索标题、全文和归档，按 Alt+5 从剪贴板新建文字、Markdown、链接或图片便签。快捷键均可修改。\n- 可用今日三件事、会议记录和临时清单模板新建便签，也能把当前便签存为自定义模板。\n- 边缘收纳显示待办完成进度和下一项。勾完全部待办时盖上印章，今天归档的便签可在今日便签墙回看。",
-  "pub_date": "2026-12-21T10:14:48.681Z",
+  "version": "0.2.11",
+  "notes": "- 托盘首页的显示、隐藏和归档入口增大了点击区域，调整了行距及归档入口下方的留白。\n- 统一搜索、模板、归档、便签墙和设置窗口的背景，空态使用更清晰的卡片展示。切换搜索和模板标签时，内容区域保持稳定。",
+  "pub_date": "2026-12-21T10:28:24.163Z",
   "platforms": {
     "windows-x86_64": {
-      "url": "https://github.com/darlingggg/DNote/releases/download/v0.2.10/DNote_0.2.10_x64-setup.exe",
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRYlJlWVZoTThHMysvekQyMFpXVEpTYjNTWUorWXVxY1RsdVk0SjBZK3AraksvbCtVcXlPNkpQcElmamduNXNoY2dzZEhOTHAzVUhNaEphNXBNOHlyRTZHUHF6dGk4TlFFPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3ODQ4MDg4CWZpbGU6RE5vdGUg5L6/562+XzAuMi4xMF94NjQtc2V0dXAuZXhlCXZlcnNpb246MC4yLjEwCm5BbzVmN1kzdDg0RmxaaDdpcW4zTzhubDRRcU9iYTZhdGlFK0YrMWoyaGY1VnRCNUl4WUNmR3FLWnluVjlNekhxRGJtMXQyVEM2Mmdnenp5RjMzeUR3PT0K"
+      "url": "https://github.com/darlingggg/DNote/releases/download/v0.2.11/DNote_0.2.11_x64-setup.exe",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRYlJlWVZoTThHM3oxTzdjY1V0OVg1dWR6QlcvQWRmR05pYUpGV01JZTdpQzZMa0pMdktpcEtlbUFDRTcxQW81UGxtdVI1Wm5od0FWM0ZSazdaOXpiWEhCZmg3M1N6NHd3PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3ODQ4OTAzCWZpbGU6RE5vdGUg5L6/562+XzAuMi4xMV94NjQtc2V0dXAuZXhlCXZlcnNpb246MC4yLjExCjFWdlp5VThJMDhWWlkxcTZYcTM5Ukh1clNraGJwaGVUeFVFNGpNT1hTMjFTQVFUTm1SK09yL3pERDh5bm1tSFlvVGFrU1hWUnp1WGNpaVFDemt0QkNRPT0K"
     }
   }
 }
