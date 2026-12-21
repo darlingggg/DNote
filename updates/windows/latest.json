@@ -1,0 +1,11 @@
+{
+  "version": "0.2.9",
+  "notes": "- Windows 版改用独立更新清单。Linux 版本发布后，Windows 仍可正常检查更新。",
+  "pub_date": "2026-12-21T09:35:39.727Z",
+  "platforms": {
+    "windows-x86_64": {
+      "url": "https://github.com/darlingggg/DNote/releases/download/v0.2.9/DNote_0.2.9_x64-setup.exe",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRYlJlWVZoTThHM3hNTlYrNVNhbm16akFzdUFTRDJkLytzL0c3UU1LaUhFQlJBZGpCRDBMdGVRVFFLWm9wY2gwNFJveFlnNVg0Ti9IcklIUkxmWlY5eEpLOU1GeWU5RGd3PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3ODQ1NzM5CWZpbGU6RE5vdGUg5L6/562+XzAuMi45X3g2NC1zZXR1cC5leGUJdmVyc2lvbjowLjIuOQorSHdFa2pOMGFJeUFjM24rSG4rVE5QbHI3NzlUMGpOUE1DNlYrOWlLdDgwQml1aGdLd3M2MHM0Zzh1eUpFV3FOUW95YjBCQmFJbjVzWDBtcHlIZExCQT09Cg=="
+    }
+  }
+}

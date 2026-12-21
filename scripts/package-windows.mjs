@@ -31,7 +31,7 @@ if (installer !== bundledInstaller) {
   }
 }
 const signature = readFileSync(join(directory, installer + '.sig'), 'utf8').trim()
-const url = config.plugins.updater.endpoints[0].replace('/latest/download/latest.json', `/download/v${version}/${installer}`)
+const url = `https://github.com/darlingggg/DNote/releases/download/v${version}/${installer}`
 const manifest = { version, notes, pub_date: new Date().toISOString(), platforms: { 'windows-x86_64': { url, signature } } }
 writeFileSync(join(directory, 'latest.json'), JSON.stringify(manifest, null, 2) + '\n')
 console.log('Windows 发布文件已生成于', directory)
