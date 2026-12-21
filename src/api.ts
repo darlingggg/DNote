@@ -4,6 +4,8 @@ import type { CSSProperties } from 'react'
 
 export type Color = 'yellow' | 'mint' | 'blue' | 'pink'
 export type TaskProgress = { done: number; total: number; nextTask: string | null }
+export const completionStamps = { done: '搞定', submitted: '已交差', finished: '今天到此为止' } as const
+export type CompletionStamp = keyof typeof completionStamps
 export type Note = {
   id: string
   color: Color
@@ -26,6 +28,7 @@ export type Preferences = {
   shortcuts: string[]
   dockAtEdges: boolean
   followDesktop: boolean
+  completionStamp: CompletionStamp
 }
 
 export type Overview = { active: number; archived: Note[]; preferences: Preferences; dataPath: string; unavailableShortcuts: number[] }

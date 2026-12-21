@@ -4,9 +4,10 @@ import { emitTo, listen } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow'
 import { EditorContent, useEditor } from '@tiptap/react'
+import type { Node as EditorNode } from '@tiptap/pm/model'
 import { Bell, CircleCheck, ClipboardCopy, ClipboardPlus, Ellipsis, EyeOff, Grip, LayoutTemplate, Palette, Pin, PinOff, Plus, SlidersHorizontal, Trash2 } from 'lucide-react'
-import { appAction, colors, customColorStyle, errorText, formatDate, hasNoteContent, noteAction } from './api'
-import type { Change, Note } from './api'
+import { appAction, colors, completionStamps, customColorStyle, errorText, formatDate, hasNoteContent, noteAction } from './api'
+import type { Change, CompletionStamp, Note } from './api'
 import { extensions, followLink, linkHref, selectedImage, stripPastedMarkup } from './editor'
 import { clipboardTextParser, copyMarkdown, copyWithAttachments } from './markdown'
 import { FormatBar } from './format'
@@ -34,6 +35,18 @@ function afterPaint() {
   })
 }
 
+function countTasks(doc: EditorNode) {
+  let total = 0
+  let done = 0
+  doc.descendants(node => {
+    if (node.type.name === 'taskItem') {
+      total++
+      if (node.attrs.checked === true) done++
+    }
+  })
+  return { done, total }
+}
+
 export function StickyNote({ initial }: { initial: Note }) {
   const [note, setNote] = useState(initial)
   const [title, setTitle] = useState(initial.title)
@@ -52,6 +65,24 @@ export function StickyNote({ initial }: { initial: Note }) {
   const [link, setLink] = useState<LinkForm | null>(null)
   const [error, setError] = useState('')
   const [status, setStatus] = useState('已保存')
+  const [stamp, setStamp] = useState<{ kind: CompletionStamp; revision: number } | null>(null)
+  const stampKind = useRef<CompletionStamp>('done')
+  useEffect(() => {
+    let updated = false
+    const listener = listen<CompletionStamp>('completion-stamp-changed', ({ payload }) => {
+      updated = true
+      stampKind.current = payload
+    })
+    void listener.then(() => invoke<CompletionStamp>('completion_stamp')).then(kind => {
+      if (!updated) stampKind.current = kind
+    }).catch(report)
+    return () => { updated = true; void listener.then(stop => stop()) }
+  }, [])
+  useEffect(() => {
+    if (!stamp) return
+    const timer = setTimeout(() => setStamp(null), 1650)
+    return () => clearTimeout(timer)
+  }, [stamp])
   const [templateName, setTemplateName] = useState('')
   const [savingTemplate, setSavingTemplate] = useState(false)
   const [opacity, setOpacity] = useState<number | null>(null)
@@ -103,7 +134,15 @@ export function StickyNote({ initial }: { initial: Note }) {
       handleClick: (_view, _position, event) => followLink(event, report),
     },
     enablePasteRules: false,
-    onUpdate: scheduleSave,
+    onUpdate: ({ transaction }) => {
+      scheduleSave()
+      const { total, done } = countTasks(transaction.doc)
+      if (!total || total !== done) { setStamp(null); return }
+      const previous = countTasks(transaction.before)
+      if (previous.total === total && previous.done === done - 1) {
+        setStamp(current => ({ kind: stampKind.current, revision: (current?.revision ?? 0) + 1 }))
+      }
+    },
     onBlur: () => { void flush().catch(() => {}) },
   })
   editLinkRef.current = showLinkForm
@@ -389,6 +428,9 @@ export function StickyNote({ initial }: { initial: Note }) {
     }}>
       <EditorContent editor={editor} />
     </div>
+    <MotionLayer>{stamp && <div key={stamp.revision} className="completion-stamp" role="status">
+      <CircleCheck />{completionStamps[stamp.kind]}
+    </div>}</MotionLayer>
     <MotionLayer>{menu === 'font' && <FontPicker selected={note.fontFamily} defaultLabel={`跟随偏好设置 · ${defaultFont || 'JetBrains Mono'}`}
       select={value => void change({ kind: 'fontFamily', value })} />}</MotionLayer>
     <MotionLayer>{menu === 'save-template' && <div className="modal-shade" onPointerDown={event => {

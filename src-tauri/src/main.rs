@@ -23,7 +23,9 @@ use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_opener::OpenerExt;
 use uuid::Uuid;
 
-use store::{err, now, task_progress, Color, Note, Preferences, Result, ShortcutKeys, Store};
+use store::{
+    err, now, task_progress, Color, CompletionStamp, Note, Preferences, Result, ShortcutKeys, Store,
+};
 
 const ACTIONS: [&str; 5] = ["new", "show", "hide", "search", "clipboard"];
 
@@ -363,6 +365,11 @@ fn default_note_font(app: AppHandle) -> Option<String> {
 }
 
 #[tauri::command]
+fn completion_stamp(store: tauri::State<'_, Store>) -> CompletionStamp {
+    store.read(|data| data.preferences.completion_stamp)
+}
+
+#[tauri::command]
 async fn set_preferences(
     app: AppHandle,
     preferences: Preferences,
@@ -402,6 +409,9 @@ fn update_preferences(
     });
     if let Ok(saved) = &result {
         let _ = app.emit("default-font-changed", &saved.font_family);
+        if saved.completion_stamp != previous.completion_stamp {
+            let _ = app.emit("completion-stamp-changed", saved.completion_stamp);
+        }
     } else {
         let _ = apply_shortcuts(
             app,
@@ -899,6 +909,7 @@ fn main() {
             startup_enabled,
             set_startup_enabled,
             default_note_font,
+            completion_stamp,
             shortcut_capture::set_shortcut_capture,
             set_preferences,
             fonts::local_fonts

@@ -139,6 +139,16 @@ pub struct Preferences {
     pub shortcuts: ShortcutKeys,
     pub dock_at_edges: bool,
     pub follow_desktop: bool,
+    pub completion_stamp: CompletionStamp,
+}
+
+#[derive(Clone, Copy, Default, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CompletionStamp {
+    #[default]
+    Done,
+    Submitted,
+    Finished,
 }
 
 pub fn document_text(doc: &Value) -> String {
@@ -209,6 +219,7 @@ impl Default for Preferences {
             shortcuts: default_shortcuts(),
             dock_at_edges: true,
             follow_desktop: true,
+            completion_stamp: CompletionStamp::default(),
         }
     }
 }

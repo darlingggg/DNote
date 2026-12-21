@@ -5,8 +5,8 @@ import { listen } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { FontPicker } from './fonts'
 import { Archive, ChevronRight, FolderOpen, Keyboard, RotateCcw, Settings2, Trash2, X } from 'lucide-react'
-import { appAction, customColorStyle, errorText, formatDate, hasNoteContent, noteAction } from './api'
-import type { Note, Overview, Preferences } from './api'
+import { appAction, completionStamps, customColorStyle, errorText, formatDate, hasNoteContent, noteAction } from './api'
+import type { CompletionStamp, Note, Overview, Preferences } from './api'
 import { Confirm, Panel, ToolButton } from './ui'
 import { SoftwareUpdate } from './update'
 import { animateSurface, dissolveSurface, MotionLayer } from './motion'
@@ -208,6 +208,11 @@ export function SettingsPanel() {
         <label className="setting-row"><span>便签跟随当前虚拟桌面</span>
           <input type="checkbox" role="switch" disabled={saving} checked={data.preferences.followDesktop}
             onChange={event => void save({ ...data.preferences, followDesktop: event.target.checked })} /></label>
+        <label className="setting-row"><span>待办完成章</span>
+          <select className="setting-select" disabled={saving} value={data.preferences.completionStamp}
+            onChange={event => void save({ ...data.preferences, completionStamp: event.target.value as CompletionStamp })}>
+            {Object.entries(completionStamps).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+          </select></label>
       </div>}
       {tab === 'data' && <>
         <div className="settings-group">
