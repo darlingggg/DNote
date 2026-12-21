@@ -952,6 +952,279 @@ private slots:
         QVERIFY(editor.toPlainText().isEmpty());
     }
 
+    void noteMarkdownExportsBlocksAndInlineFormatting()
+    {
+        NoteEditor editor;
+        editor.resize(500, 400);
+        editor.show();
+        editor.setEditing(true);
+        editor.setFocus();
+        paste(editor, QStringLiteral(
+            "# 标题\n\n"
+            "**粗体** 与 [链接](https://example.com)\n\n"
+            "- 甲\n- 乙\n\n"
+            "> 引用\n\n"
+            "- [ ] 待办\n- [x] 完成\n\n"
+            "| 名称 | 值 |\n| --- | --- |\n| A | 1 |\n\n"
+            "```cpp\nint x = 1;\n```\n\n"
+            "---"));
+        QCOMPARE(editor.noteMarkdown(), QStringLiteral(
+            "# 标题\n\n"
+            "**粗体** 与 [链接](https://example.com)\n\n"
+            "- 甲\n- 乙\n\n"
+            "> 引用\n\n"
+            "- [ ] 待办\n- [x] 完成\n\n"
+            "| 名称 | 值 |\n| --- | --- |\n| A | 1 |\n\n"
+            "```\nint x = 1;\n```\n\n"
+            "---"));
+
+        NoteEditor ordered;
+        ordered.resize(400, 300);
+        ordered.show();
+        paste(ordered, QStringLiteral("1. 一\n2. 二"));
+        QCOMPARE(ordered.noteMarkdown(), QStringLiteral("1. 一\n2. 二"));
+
+        NoteEditor nested;
+        nested.resize(400, 300);
+        nested.show();
+        paste(nested, QStringLiteral("- 父\n- 子"));
+        moveCursorToBlock(nested, 1);
+        QTest::keyClick(&nested, Qt::Key_Tab);
+        QCOMPARE(nested.noteMarkdown(), QStringLiteral("- 父\n    - 子"));
+
+        NoteEditor inlineEditor;
+        inlineEditor.resize(500, 300);
+        inlineEditor.setPlainText(QStringLiteral("粗体 斜体 删除 下划线 链接"));
+        for (int start : {0, 3, 6, 9, 13}) {
+            const int length = start == 9 ? 3 : 2;
+            QTextCursor cursor(inlineEditor.document());
+            cursor.setPosition(start);
+            cursor.setPosition(start + length, QTextCursor::KeepAnchor);
+            inlineEditor.setTextCursor(cursor);
+            switch (start) {
+            case 0: inlineEditor.toggleBold(); break;
+            case 3: inlineEditor.toggleItalic(); break;
+            case 6: inlineEditor.toggleStrike(); break;
+            case 9: inlineEditor.toggleUnderline(); break;
+            case 13: {
+                QTextCharFormat link;
+                link.setAnchor(true);
+                link.setAnchorHref(QStringLiteral("https://example.com"));
+                link.setForeground(Theme::notePalette(NoteColor::Yellow).link);
+                link.setFontUnderline(true);
+                cursor.mergeCharFormat(link);
+                break;
+            }
+            default: break;
+            }
+        }
+        QCOMPARE(inlineEditor.noteMarkdown(),
+                 QStringLiteral("**粗体** *斜体* ~~删除~~ <u>下划线</u> "
+                                "[链接](https://example.com)"));
+
+        NoteEditor codeEditor;
+        codeEditor.resize(400, 300);
+        codeEditor.show();
+        codeEditor.setEditing(true);
+        codeEditor.setPlainText(QStringLiteral("前 代码 后"));
+        QTextCursor codeSelection(codeEditor.document());
+        codeSelection.setPosition(2);
+        codeSelection.setPosition(4, QTextCursor::KeepAnchor);
+        codeEditor.setTextCursor(codeSelection);
+        codeEditor.toggleInlineCode();
+        QCOMPARE(codeEditor.noteMarkdown(), QStringLiteral("前 `代码` 后"));
+    }
+
+    void noteMarkdownExportsImageSoftBreakAndFoldedTodos()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const QString imagePath = directory.path() + QStringLiteral("/image.png");
+        QImage image(20, 20, QImage::Format_ARGB32);
+        image.fill(Qt::red);
+        QVERIFY(image.save(imagePath));
+        NoteEditor imageEditor;
+        imageEditor.resize(400, 300);
+        imageEditor.show();
+        imageEditor.insertImagePath(imagePath);
+        QCOMPARE(imageEditor.noteMarkdown(),
+                 QStringLiteral("![](%1)").arg(imagePath));
+
+        NoteEditor softEditor;
+        softEditor.resize(400, 300);
+        softEditor.show();
+        softEditor.setEditing(true);
+        softEditor.setFocus();
+        softEditor.setPlainText(QStringLiteral("第一行"));
+        QTextCursor end = softEditor.textCursor();
+        end.movePosition(QTextCursor::End);
+        softEditor.setTextCursor(end);
+        QTest::keyClick(&softEditor, Qt::Key_Return, Qt::ShiftModifier);
+        typeText(&softEditor, QStringLiteral("第二行"));
+        QCOMPARE(softEditor.noteMarkdown(), QStringLiteral("第一行  \n第二行"));
+
+        NoteEditor softHeading;
+        softHeading.resize(400, 300);
+        softHeading.show();
+        softHeading.setEditing(true);
+        softHeading.setFocus();
+        softHeading.setPlainText(QStringLiteral("第一行"));
+        QTextCursor softEnd = softHeading.textCursor();
+        softEnd.movePosition(QTextCursor::End);
+        softHeading.setTextCursor(softEnd);
+        QTest::keyClick(&softHeading, Qt::Key_Return, Qt::ShiftModifier);
+        QTest::keyClicks(&softHeading, QStringLiteral("# "));
+        typeText(&softHeading, QStringLiteral("标题"));
+        QCOMPARE(softHeading.noteMarkdown(), QStringLiteral("第一行  \n\\# 标题"));
+
+        NoteEditor softOrdered;
+        softOrdered.resize(400, 300);
+        softOrdered.show();
+        softOrdered.setEditing(true);
+        softOrdered.setFocus();
+        softOrdered.setPlainText(QStringLiteral("第一行"));
+        softEnd = softOrdered.textCursor();
+        softEnd.movePosition(QTextCursor::End);
+        softOrdered.setTextCursor(softEnd);
+        QTest::keyClick(&softOrdered, Qt::Key_Return, Qt::ShiftModifier);
+        QTest::keyClicks(&softOrdered, QStringLiteral("1. "));
+        typeText(&softOrdered, QStringLiteral("说明"));
+        QCOMPARE(softOrdered.noteMarkdown(), QStringLiteral("第一行  \n1\\. 说明"));
+
+        NoteEditor todoEditor;
+        todoEditor.resize(400, 300);
+        todoEditor.show();
+        todoEditor.setEditing(true);
+        todoEditor.setFocus();
+        todoEditor.setPlainText(QStringLiteral("☐ 父\n☐ 子\n普通"));
+        setLevel(todoEditor, 1, 1);
+        moveCursorToBlock(todoEditor, 0);
+        QTest::keyClick(&todoEditor, Qt::Key_Period, Qt::ControlModifier);
+        QVERIFY(!todoEditor.document()->findBlockByNumber(1).isVisible());
+        QCOMPARE(todoEditor.noteMarkdown(),
+                 QStringLiteral("- [ ] 父\n    - [ ] 子\n\n普通"));
+    }
+
+    void noteMarkdownEscapesEdgeCases()
+    {
+        NoteEditor empty;
+        QVERIFY(empty.noteMarkdown().isEmpty());
+
+        NoteEditor blockStart;
+        blockStart.resize(400, 300);
+        blockStart.setPlainText(QStringLiteral("2. 说明\n2) 说明\n---"));
+        QCOMPARE(blockStart.noteMarkdown(),
+                 QStringLiteral("2\\. 说明\n\n2\\) 说明\n\n\\---"));
+
+        NoteEditor boldWithSpace;
+        boldWithSpace.resize(400, 300);
+        boldWithSpace.setPlainText(QStringLiteral("粗体 "));
+        boldWithSpace.selectAll();
+        boldWithSpace.toggleBold();
+        QCOMPARE(boldWithSpace.noteMarkdown(), QStringLiteral("**粗体** "));
+
+        NoteEditor quoteMarker;
+        quoteMarker.resize(400, 300);
+        quoteMarker.setPlainText(QStringLiteral("2. 说明"));
+        QTextCursor quoteCursor(quoteMarker.document()->firstBlock());
+        quoteMarker.setTextCursor(quoteCursor);
+        quoteMarker.toggleQuote();
+        QCOMPARE(quoteMarker.noteMarkdown(), QStringLiteral("> 2\\. 说明"));
+
+        NoteEditor headingBreak;
+        headingBreak.resize(400, 300);
+        headingBreak.show();
+        headingBreak.setEditing(true);
+        headingBreak.setFocus();
+        QTest::keyClicks(&headingBreak, QStringLiteral("#"));
+        QTest::keyClick(&headingBreak, Qt::Key_Space);
+        typeText(&headingBreak, QStringLiteral("第一行"));
+        QTest::keyClick(&headingBreak, Qt::Key_Return, Qt::ShiftModifier);
+        typeText(&headingBreak, QStringLiteral("第二行"));
+        QCOMPARE(headingBreak.noteMarkdown(), QStringLiteral("# 第一行<br>第二行"));
+
+        NoteEditor tableEditor;
+        tableEditor.resize(400, 300);
+        tableEditor.show();
+        tableEditor.insertTable(2, 2);
+        QTextTable *table = findTable(tableEditor);
+        QVERIFY(table);
+        QTextCursor c00 = table->cellAt(0, 0).firstCursorPosition();
+        c00.insertText(QStringLiteral("A|B"));
+        c00.insertBlock();
+        c00.insertText(QStringLiteral("第二行"));
+        table->cellAt(0, 1).firstCursorPosition().insertText(QStringLiteral("H2"));
+        table->cellAt(1, 0).firstCursorPosition().insertText(QStringLiteral("1"));
+        table->cellAt(1, 1).firstCursorPosition().insertText(QStringLiteral("2"));
+        QTextCursor headerRight = table->cellAt(0, 1).firstCursorPosition();
+        QTextBlockFormat headerFormat = headerRight.blockFormat();
+        headerFormat.setAlignment(Qt::AlignHCenter);
+        headerRight.setBlockFormat(headerFormat);
+        const QString tableMarkdown = tableEditor.noteMarkdown();
+        QVERIFY(tableMarkdown.contains(QStringLiteral("| A\\|B<br>第二行 | H2 |")));
+        QVERIFY(tableMarkdown.contains(QStringLiteral("| --- | :---: |")));
+        QVERIFY(tableMarkdown.contains(QStringLiteral("| 1 | 2 |")));
+
+        NoteEditor tailMarker;
+        tailMarker.resize(400, 300);
+        tailMarker.setPlainText(QStringLiteral("-"));
+        QCOMPARE(tailMarker.noteMarkdown(), QStringLiteral("\\-"));
+        tailMarker.setPlainText(QStringLiteral("+"));
+        QCOMPARE(tailMarker.noteMarkdown(), QStringLiteral("\\+"));
+        tailMarker.setPlainText(QStringLiteral("1."));
+        QCOMPARE(tailMarker.noteMarkdown(), QStringLiteral("1\\."));
+        tailMarker.setPlainText(QStringLiteral("~~x~~"));
+        QCOMPARE(tailMarker.noteMarkdown(), QStringLiteral("\\~\\~x\\~\\~"));
+
+        NoteEditor listMarker;
+        listMarker.resize(400, 300);
+        listMarker.show();
+        paste(listMarker, QStringLiteral("- 2. 说明"));
+        QCOMPARE(listMarker.noteMarkdown(), QStringLiteral("- 2\\. 说明"));
+
+        NoteEditor todoMarker;
+        todoMarker.resize(400, 300);
+        todoMarker.show();
+        paste(todoMarker, QStringLiteral("- [ ] + 说明"));
+        QCOMPARE(todoMarker.noteMarkdown(), QStringLiteral("- [ ] \\+ 说明"));
+
+        NoteEditor listBreak;
+        listBreak.resize(400, 300);
+        listBreak.show();
+        listBreak.setEditing(true);
+        listBreak.setFocus();
+        paste(listBreak, QStringLiteral("- 项目"));
+        QTextCursor listEnd = listBreak.textCursor();
+        listEnd.movePosition(QTextCursor::End);
+        listBreak.setTextCursor(listEnd);
+        QTest::keyClick(&listBreak, Qt::Key_Return, Qt::ShiftModifier);
+        QTest::keyClicks(&listBreak, QStringLiteral("2. "));
+        typeText(&listBreak, QStringLiteral("续行"));
+        QCOMPARE(listBreak.noteMarkdown(), QStringLiteral("- 项目  \n  2\\. 续行"));
+    }
+
+    void replaceSelectionWithMarkdownIsSingleUndo()
+    {
+        NoteEditor editor;
+        editor.resize(460, 320);
+        editor.show();
+        editor.setEditing(true);
+        editor.setFocus();
+        editor.setPlainText(QStringLiteral("旧内容"));
+        QTextCursor selection(editor.document());
+        selection.select(QTextCursor::Document);
+        editor.setTextCursor(selection);
+
+        editor.replaceSelectionWithMarkdown(QStringLiteral("- **第一项**\n- 第二项"));
+        QVERIFY(editor.toPlainText().contains(QStringLiteral("第一项")));
+        QVERIFY(editor.toPlainText().contains(QStringLiteral("第二项")));
+        QVERIFY(!editor.toPlainText().contains(QStringLiteral("旧内容")));
+        QVERIFY(editor.document()->availableUndoSteps() >= 1);
+
+        editor.undo();
+        QCOMPARE(editor.toPlainText(), QStringLiteral("旧内容"));
+    }
+
     void pasteMarkdownConvertsQuoteTodoAndCode()
     {
         NoteEditor editor;

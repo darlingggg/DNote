@@ -7,6 +7,7 @@
 #include <QList>
 #include <QObject>
 
+class AiController;
 class ArchiveWindow;
 class DockRail;
 class NoteStore;
@@ -138,6 +139,11 @@ public:
      */
     int archivedCount() const;
 
+    /**
+     * @brief Returns the AI controller shared by note windows.
+     */
+    AiController *aiController() const { return m_aiController; }
+
 signals:
     /**
      * @brief Emitted when shortcut preferences change.
@@ -230,6 +236,7 @@ private:
 
     NoteStore *m_store = nullptr;
     Settings *m_settings = nullptr;
+    AiController *m_aiController = nullptr;
     QList<Note> m_notes;
     QHash<QString, NoteWindow *> m_windows;
     QHash<QString, DockRail *> m_dockRails;

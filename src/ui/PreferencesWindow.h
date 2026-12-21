@@ -1,9 +1,13 @@
 #pragma once
 
+#include "ai/OpenCodeConfig.h"
+
 #include <QKeySequence>
+#include <QList>
 #include <QWidget>
 
 class QCheckBox;
+class QComboBox;
 class QKeySequenceEdit;
 class QLabel;
 class QPushButton;
@@ -43,6 +47,28 @@ public:
      */
     void setDefaultFontFamily(const QString &family);
 
+    /**
+     * @brief Populates the two window-scoped AI shortcut editors.
+     */
+    void setAiShortcuts(const QKeySequence &translateShortcut,
+                        const QKeySequence &summarizeShortcut);
+
+    /**
+     * @brief Populates provider/model choices from OpenCode configuration.
+     * @param providers Available OpenAI-compatible providers.
+     * @param providerId Currently selected provider id.
+     * @param modelId Currently selected model id.
+     * @param errorMessage Optional configuration read error to show.
+     */
+    void setAiProviders(const QList<OpenCodeProvider> &providers,
+                        const QString &providerId, const QString &modelId,
+                        const QString &errorMessage = QString());
+
+    /**
+     * @brief Updates the small status/error text on the AI page.
+     */
+    void setAiStatusMessage(const QString &message);
+
 signals:
     /**
      * @brief Emitted when any shortcut editor changes.
@@ -70,6 +96,17 @@ signals:
      * @brief Emitted when the default body font changes; empty restores the built-in default font.
      */
     void defaultFontFamilyChanged(const QString &family);
+
+    /**
+     * @brief Emitted when either AI shortcut editor changes.
+     */
+    void aiShortcutsChanged(const QKeySequence &translateShortcut,
+                            const QKeySequence &summarizeShortcut);
+
+    /**
+     * @brief Emitted when the selected OpenCode provider/model changes.
+     */
+    void aiSelectionChanged(const QString &provider, const QString &model);
 
     /**
      * @brief Emitted when the preferences window is shown or hidden.
@@ -109,17 +146,44 @@ private:
     QWidget *buildGeneralPage();
 
     /**
+     * @brief Builds the OpenCode AI settings page.
+     */
+    QWidget *buildAiPage();
+
+    /**
      * @brief Emits the current shortcut values.
      */
     void emitShortcuts();
+
+    /**
+     * @brief Emits the current window-scoped AI shortcut values.
+     */
+    void emitAiShortcuts();
+
+    /**
+     * @brief Fills model choices for the selected provider.
+     */
+    void populateAiModels(const QString &providerId, const QString &preferredModel);
+
+    /**
+     * @brief Emits the current provider/model selection.
+     */
+    void emitAiSelection();
 
     QStackedWidget *m_stack = nullptr;
     QPushButton *m_shortcutTab = nullptr;
     QPushButton *m_generalTab = nullptr;
     QPushButton *m_dataTab = nullptr;
+    QPushButton *m_aiTab = nullptr;
     QKeySequenceEdit *m_newEdit = nullptr;
     QKeySequenceEdit *m_showAllEdit = nullptr;
     QKeySequenceEdit *m_hideAllEdit = nullptr;
+    QKeySequenceEdit *m_aiTranslateEdit = nullptr;
+    QKeySequenceEdit *m_aiSummarizeEdit = nullptr;
+    QComboBox *m_aiProviderCombo = nullptr;
+    QComboBox *m_aiModelCombo = nullptr;
+    QLabel *m_aiStatusLabel = nullptr;
+    QList<OpenCodeProvider> m_aiProviders;
     QCheckBox *m_dockCheckbox = nullptr;
     QLabel *m_countsLabel = nullptr;
     QPushButton *m_defaultFontButton = nullptr;
@@ -128,5 +192,7 @@ private:
     QKeySequence m_acceptedNew;
     QKeySequence m_acceptedShowAll;
     QKeySequence m_acceptedHideAll;
+    QKeySequence m_acceptedAiTranslate;
+    QKeySequence m_acceptedAiSummarize;
     bool m_updating = false;
 };

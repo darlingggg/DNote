@@ -52,6 +52,7 @@ const char *iconSlug(IconType type)
     case IconType::Close: return "x";
     case IconType::Settings: return "settings-2";
     case IconType::Archive: return "archive";
+    case IconType::Markdown: return "markdown";
     case IconType::Check: return "check";
     }
     return "";

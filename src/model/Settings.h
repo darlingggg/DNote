@@ -52,6 +52,26 @@ public:
     void setHideAllShortcut(const QKeySequence &sequence);
 
     /**
+     * @brief Returns the window-scoped shortcut for translating selected text.
+     */
+    QKeySequence aiTranslateShortcut() const;
+
+    /**
+     * @brief Returns the window-scoped shortcut for summarizing selected text.
+     */
+    QKeySequence aiSummarizeShortcut() const;
+
+    /**
+     * @brief Stores the window-scoped translate shortcut.
+     */
+    void setAiTranslateShortcut(const QKeySequence &sequence);
+
+    /**
+     * @brief Stores the window-scoped summarize shortcut.
+     */
+    void setAiSummarizeShortcut(const QKeySequence &sequence);
+
+    /**
      * @brief Restores all shortcuts to their factory defaults.
      */
     void restoreShortcutDefaults();

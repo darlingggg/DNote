@@ -85,6 +85,11 @@ signals:
     void appearanceRequested();
 
     /**
+     * @brief Emitted when the copy-as-Markdown button is clicked.
+     */
+    void copyMarkdownRequested();
+
+    /**
      * @brief Begins a window drag at a global position.
      */
     void dragStarted(const QPoint &globalPosition);

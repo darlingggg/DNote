@@ -117,6 +117,16 @@ public:
     QString noteHtml() const;
 
     /**
+     * @brief Serializes the document to Markdown text for the clipboard.
+     */
+    QString noteMarkdown() const;
+
+    /**
+     * @brief Replaces the current selection with Markdown converted to rich text.
+     */
+    void replaceSelectionWithMarkdown(const QString &markdown);
+
+    /**
      * @brief Shows/hides scrollbars for focus mode.
      */
     void setChromeVisible(bool visible);
@@ -491,6 +501,20 @@ private:
      * @brief Returns the effective body family, falling back to the default font.
      */
     QString bodyFontFamily() const;
+
+    /**
+     * @brief Converts one block's inline formatting to Markdown.
+     * @param block Block to convert.
+     * @param skipChars Leading characters to omit, such as todo checkboxes.
+     * @param suppressBold Omit bold markers inherited from a heading style.
+     */
+    QString markdownInline(const QTextBlock &block, int skipChars = 0,
+                           bool suppressBold = false) const;
+
+    /**
+     * @brief Converts one table frame to a Markdown pipe table.
+     */
+    QString markdownTable(const QTextTable *table) const;
 
     /**
      * @brief Returns the complete body family list including CJK fallbacks.

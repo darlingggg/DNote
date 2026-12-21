@@ -24,8 +24,8 @@ NoteTopBar::NoteTopBar(QWidget *parent)
     setAttribute(Qt::WA_TranslucentBackground);
 
     auto *layout = new QHBoxLayout(this);
-    layout->setContentsMargins(14, 9, 10, 9);
-    layout->setSpacing(2);
+    layout->setContentsMargins(8, 9, 6, 9);
+    layout->setSpacing(0);
 
     m_grip = new QLabel(this);
     m_grip->setFixedSize(30, 30);
@@ -56,6 +56,11 @@ NoteTopBar::NoteTopBar(QWidget *parent)
     appearanceButton->setToolTip(QStringLiteral("外观与编辑"));
     connect(appearanceButton, &QToolButton::clicked, this, &NoteTopBar::appearanceRequested);
     layout->addWidget(appearanceButton);
+
+    auto *copyMarkdownButton = new IconButton(IconType::Markdown, m_palette.ink, 22, this);
+    copyMarkdownButton->setToolTip(QStringLiteral("复制为 Markdown"));
+    connect(copyMarkdownButton, &QToolButton::clicked, this, &NoteTopBar::copyMarkdownRequested);
+    layout->addWidget(copyMarkdownButton);
 
     auto *newButton = new IconButton(IconType::Plus, m_palette.ink, 22, this);
     newButton->setToolTip(QStringLiteral("新建便签"));

@@ -87,6 +87,27 @@ private slots:
         reloaded.setDefaultFontFamily(QString());
         QVERIFY(reloaded.defaultFontFamily().isEmpty());
     }
+
+    void aiShortcutSettings()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const QString path = directory.path() + QStringLiteral("/DNote.conf");
+        Settings settings(path);
+        QCOMPARE(settings.aiTranslateShortcut(), QKeySequence(QStringLiteral("Alt+4")));
+        QCOMPARE(settings.aiSummarizeShortcut(), QKeySequence(QStringLiteral("Alt+5")));
+
+        settings.setAiTranslateShortcut(QKeySequence(QStringLiteral("Ctrl+Alt+4")));
+        settings.setAiSummarizeShortcut(QKeySequence(QStringLiteral("Ctrl+Alt+5")));
+        Settings reloaded(path);
+        QCOMPARE(reloaded.aiTranslateShortcut(), QKeySequence(QStringLiteral("Ctrl+Alt+4")));
+        QCOMPARE(reloaded.aiSummarizeShortcut(), QKeySequence(QStringLiteral("Ctrl+Alt+5")));
+
+        reloaded.restoreShortcutDefaults();
+        Settings defaults(path);
+        QCOMPARE(defaults.aiTranslateShortcut(), QKeySequence(QStringLiteral("Alt+4")));
+        QCOMPARE(defaults.aiSummarizeShortcut(), QKeySequence(QStringLiteral("Alt+5")));
+    }
 };
 
 QTEST_MAIN(TestSettings)

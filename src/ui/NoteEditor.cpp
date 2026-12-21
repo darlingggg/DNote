@@ -1849,6 +1849,356 @@ void NoteEditor::setPlainText(const QString &text)
     runCleanDocumentTransaction([this, &text] { QTextEdit::setPlainText(text); });
 }
 
+namespace {
+
+// Escapes inline Markdown punctuation so literal text keeps its meaning.
+QString escapeMarkdownInline(QString text)
+{
+    QString escaped;
+    escaped.reserve(text.size() + 8);
+    for (const QChar character : text) {
+        if (character == QChar::LineSeparator || character == QChar::ParagraphSeparator) {
+            escaped += QStringLiteral("  \n");
+            continue;
+        }
+        if (character == QLatin1Char('\\') || character == QLatin1Char('`')
+            || character == QLatin1Char('*') || character == QLatin1Char('_')
+            || character == QLatin1Char('[') || character == QLatin1Char(']')
+            || character == QLatin1Char('<') || character == QLatin1Char('>')
+            || character == QLatin1Char('~')) {
+            escaped += QLatin1Char('\\');
+        }
+        escaped += character;
+    }
+    return escaped;
+}
+
+// Wraps a Markdown link or image destination when it contains brackets.
+QString markdownDestination(const QString &target)
+{
+    if (target.isEmpty())
+        return QStringLiteral("<>");
+    const bool needsBrackets = std::any_of(target.cbegin(), target.cend(), [](QChar character) {
+        return character.isSpace() || character == QLatin1Char('(')
+            || character == QLatin1Char(')') || character == QLatin1Char('<')
+            || character == QLatin1Char('>');
+    });
+    if (!needsBrackets)
+        return target;
+    QString escaped = target;
+    escaped.replace(QLatin1Char('<'), QStringLiteral("\\<"));
+    escaped.replace(QLatin1Char('>'), QStringLiteral("\\>"));
+    return QLatin1Char('<') + escaped + QLatin1Char('>');
+}
+
+// Escapes block-level markers that would otherwise change a paragraph kind.
+QString escapeMarkdownBlockStart(QString text)
+{
+    int leading = 0;
+    while (leading < text.size() && text.at(leading) == QLatin1Char(' '))
+        ++leading;
+    const QString rest = text.mid(leading);
+    if (rest.isEmpty())
+        return text;
+    const QString trimmed = rest.trimmed();
+    if (trimmed == QStringLiteral("-") || trimmed == QStringLiteral("+")
+        || rest.startsWith(QLatin1Char('#')) || rest.startsWith(QLatin1Char('>'))
+        || rest.startsWith(QStringLiteral("- ")) || rest.startsWith(QStringLiteral("+ "))
+        || rest.startsWith(QStringLiteral("* ")) || rest.startsWith(QStringLiteral("---"))) {
+        return text.left(leading) + QLatin1Char('\\') + rest;
+    }
+    if (rest.at(0).isDigit()) {
+        int index = 1;
+        while (index < rest.size() && rest.at(index).isDigit())
+            ++index;
+        if (index < rest.size()
+            && (rest.at(index) == QLatin1Char('.') || rest.at(index) == QLatin1Char(')'))) {
+            const bool hasSpace = index + 1 < rest.size()
+                && rest.at(index + 1) == QLatin1Char(' ');
+            const bool emptyMarker = rest.mid(index + 1).trimmed().isEmpty();
+            if (hasSpace || emptyMarker) {
+                return text.left(leading) + rest.left(index) + QLatin1Char('\\')
+                    + rest.mid(index);
+            }
+        }
+    }
+    return text;
+}
+
+// Returns the longest consecutive backtick run in a code fragment.
+int longestBacktickRun(const QString &text)
+{
+    int longest = 0;
+    int run = 0;
+    for (const QChar character : text) {
+        if (character == QLatin1Char('`')) {
+            ++run;
+            longest = std::max(longest, run);
+        } else {
+            run = 0;
+        }
+    }
+    return longest;
+}
+
+} // namespace
+
+QString NoteEditor::markdownInline(const QTextBlock &block, int skipChars,
+                                   bool suppressBold) const
+{
+    QString result;
+    for (QTextBlock::iterator it = block.begin(); !it.atEnd(); ++it) {
+        const QTextFragment fragment = it.fragment();
+        if (!fragment.isValid())
+            continue;
+        const int fragmentStart = fragment.position() - block.position();
+        const int fragmentEnd = fragmentStart + fragment.length();
+        if (fragmentEnd <= skipChars)
+            continue;
+        const int localSkip = std::max(0, skipChars - fragmentStart);
+        const QTextCharFormat format = fragment.charFormat();
+        if (format.isImageFormat()) {
+            const QTextImageFormat image = format.toImageFormat();
+            QString target = image.name();
+            const QUrl url(target);
+            if (url.isLocalFile())
+                target = url.toLocalFile();
+            result += QStringLiteral("![](%1)").arg(markdownDestination(target));
+            continue;
+        }
+        QString text = fragment.text().mid(localSkip);
+        if (text.isEmpty())
+            continue;
+        if (isCodeCharFormat(format)) {
+            text.replace(QChar::LineSeparator, QLatin1Char(' '));
+            const QString delimiter(longestBacktickRun(text) + 1, QLatin1Char('`'));
+            const bool pad = text.startsWith(QLatin1Char('`'))
+                || text.endsWith(QLatin1Char('`'))
+                || (text.startsWith(QLatin1Char(' ')) && text.endsWith(QLatin1Char(' '))
+                    && text.trimmed().size() > 0);
+            if (pad)
+                result += delimiter + QLatin1Char(' ') + text + QLatin1Char(' ') + delimiter;
+            else
+                result += delimiter + text + delimiter;
+            continue;
+        }
+        const QString escaped = escapeMarkdownInline(text);
+        int start = 0;
+        while (start < escaped.size() && escaped.at(start).isSpace())
+            ++start;
+        int end = escaped.size();
+        while (end > start && escaped.at(end - 1).isSpace())
+            --end;
+        QString core = escaped.mid(start, end - start);
+        if (!core.isEmpty()) {
+            if (format.fontStrikeOut())
+                core = QStringLiteral("~~") + core + QStringLiteral("~~");
+            if (format.fontItalic())
+                core = QLatin1Char('*') + core + QLatin1Char('*');
+            if (!suppressBold && format.fontWeight() >= QFont::Bold)
+                core = QStringLiteral("**") + core + QStringLiteral("**");
+            if (format.fontUnderline() && !format.isAnchor())
+                core = QStringLiteral("<u>") + core + QStringLiteral("</u>");
+            if (format.isAnchor() && !format.anchorHref().isEmpty()) {
+                core = QLatin1Char('[') + core + QStringLiteral("](")
+                    + markdownDestination(format.anchorHref()) + QLatin1Char(')');
+            }
+        }
+        result += escaped.left(start) + core + escaped.mid(end);
+    }
+    return result;
+}
+
+QString NoteEditor::markdownTable(const QTextTable *table) const
+{
+    if (!table || table->rows() <= 0 || table->columns() <= 0)
+        return QString();
+    const int rows = table->rows();
+    const int columns = table->columns();
+    auto cellText = [this](const QTextTableCell &cell) {
+        QStringList parts;
+        for (QTextBlock block = cell.firstCursorPosition().block(); block.isValid();
+             block = block.next()) {
+            if (block.position() > cell.lastPosition())
+                break;
+            QString part = markdownInline(block);
+            part.replace(QStringLiteral("  \n"), QStringLiteral("<br>"));
+            part.replace(QLatin1Char('\n'), QStringLiteral("<br>"));
+            part.replace(QLatin1Char('|'), QStringLiteral("\\|"));
+            parts.append(part);
+        }
+        return parts.join(QStringLiteral("<br>"));
+    };
+    auto rowLine = [&cellText, columns](int row, const QTextTable *source) {
+        QStringList cells;
+        for (int column = 0; column < columns; ++column)
+            cells.append(QStringLiteral(" ") + cellText(source->cellAt(row, column)) + QLatin1Char(' '));
+        return QStringLiteral("|") + cells.join(QLatin1Char('|')) + QLatin1Char('|');
+    };
+    QStringList lines;
+    lines.append(rowLine(0, table));
+    QStringList separators;
+    for (int column = 0; column < columns; ++column) {
+        const QTextBlock header =
+            table->cellAt(0, column).firstCursorPosition().block();
+        const Qt::Alignment alignment = header.blockFormat().alignment();
+        if (alignment & Qt::AlignHCenter)
+            separators.append(QStringLiteral(":---:"));
+        else if (alignment & Qt::AlignRight)
+            separators.append(QStringLiteral("---:"));
+        else
+            separators.append(QStringLiteral("---"));
+    }
+    lines.append(QStringLiteral("| ") + separators.join(QStringLiteral(" | "))
+                 + QStringLiteral(" |"));
+    for (int row = 1; row < rows; ++row)
+        lines.append(rowLine(row, table));
+    return lines.join(QLatin1Char('\n'));
+}
+
+QString NoteEditor::noteMarkdown() const
+{
+    struct Item
+    {
+        QTextBlock block;
+        QTextTable *table = nullptr;
+    };
+    QList<Item> items;
+    if (QTextFrame *root = document()->rootFrame()) {
+        for (QTextFrame::iterator it = root->begin(); !it.atEnd(); ++it) {
+            if (QTextFrame *frame = it.currentFrame()) {
+                if (auto *table = qobject_cast<QTextTable *>(frame))
+                    items.append({QTextBlock(), table});
+            } else if (QTextBlock block = it.currentBlock(); block.isValid()) {
+                items.append({block, nullptr});
+            }
+        }
+    }
+
+    QStringList lines;
+    bool previousWasList = false;
+    bool previousWasQuote = false;
+    auto addBlock = [&](const QString &text) {
+        if (text.isEmpty())
+            return;
+        if (!lines.isEmpty() && !lines.last().isEmpty())
+            lines.append(QString());
+        lines.append(text.split(QLatin1Char('\n')));
+        previousWasList = false;
+        previousWasQuote = false;
+    };
+    auto addListLine = [&](const QString &text) {
+        if (!previousWasList && !lines.isEmpty() && !lines.last().isEmpty())
+            lines.append(QString());
+        lines.append(text);
+        previousWasList = true;
+        previousWasQuote = false;
+    };
+    auto addQuoteLines = [&](const QStringList &quoteLines) {
+        if (!previousWasQuote && !lines.isEmpty() && !lines.last().isEmpty())
+            lines.append(QString());
+        lines.append(quoteLines);
+        previousWasList = false;
+        previousWasQuote = true;
+    };
+
+    for (int index = 0; index < items.size(); ++index) {
+        const Item &item = items.at(index);
+        if (item.table) {
+            addBlock(markdownTable(item.table));
+            continue;
+        }
+        const QTextBlock block = item.block;
+        if (isCodeBlockFormat(block.blockFormat())) {
+            QStringList codeLines;
+            codeLines.append(block.text());
+            while (index + 1 < items.size() && !items.at(index + 1).table
+                   && isCodeBlockFormat(items.at(index + 1).block.blockFormat())) {
+                ++index;
+                codeLines.append(items.at(index).block.text());
+            }
+            const int fenceLength = std::max(3, longestBacktickRun(codeLines.join(QLatin1Char('\n'))) + 1);
+            const QString fence(fenceLength, QLatin1Char('`'));
+            addBlock(fence + QLatin1Char('\n') + codeLines.join(QLatin1Char('\n'))
+                     + QLatin1Char('\n') + fence);
+            continue;
+        }
+        if (block.text() == horizontalRuleText()) {
+            addBlock(QStringLiteral("---"));
+            continue;
+        }
+        const int headingLevel = block.blockFormat().headingLevel();
+        if (headingLevel > 0) {
+            QString headingText = markdownInline(block, 0, true);
+            headingText.replace(QStringLiteral("  \n"), QStringLiteral("<br>"));
+            headingText.replace(QLatin1Char('\n'), QStringLiteral("<br>"));
+            addBlock(QString(headingLevel, QLatin1Char('#')) + QLatin1Char(' ')
+                     + headingText);
+            continue;
+        }
+        if (isTodoBlock(block)) {
+            const bool checked = block.text().startsWith(QStringLiteral("☑"));
+            const QString indent(todoLevel(block) * 4, QLatin1Char(' '));
+            const QString marker = checked ? QStringLiteral("- [x] ") : QStringLiteral("- [ ] ");
+            const QStringList contentLines = markdownInline(block, 2).split(QLatin1Char('\n'));
+            for (int lineIndex = 0; lineIndex < contentLines.size(); ++lineIndex) {
+                const QString prefix = lineIndex == 0
+                    ? indent + marker
+                    : indent + QString(marker.size(), QLatin1Char(' '));
+                addListLine(prefix + escapeMarkdownBlockStart(contentLines.at(lineIndex)));
+            }
+            continue;
+        }
+        if (QTextList *list = block.textList()) {
+            const int level = std::max(1, list->format().indent());
+            const QString indent((level - 1) * 4, QLatin1Char(' '));
+            const int style = list->format().style();
+            QString marker = QStringLiteral("- ");
+            if (style == QTextListFormat::ListDecimal
+                || style == QTextListFormat::ListLowerAlpha
+                || style == QTextListFormat::ListUpperAlpha
+                || style == QTextListFormat::ListLowerRoman
+                || style == QTextListFormat::ListUpperRoman) {
+                int number = 1;
+                for (int itemIndex = 0; itemIndex < list->count(); ++itemIndex) {
+                    if (list->item(itemIndex) == block) {
+                        number = itemIndex + 1;
+                        break;
+                    }
+                }
+                marker = QString::number(number) + QStringLiteral(". ");
+            }
+            const QStringList contentLines = markdownInline(block).split(QLatin1Char('\n'));
+            for (int lineIndex = 0; lineIndex < contentLines.size(); ++lineIndex) {
+                const QString prefix = lineIndex == 0
+                    ? indent + marker
+                    : indent + QString(marker.size(), QLatin1Char(' '));
+                addListLine(prefix + escapeMarkdownBlockStart(contentLines.at(lineIndex)));
+            }
+            continue;
+        }
+        if (isQuoteBlock(block)) {
+            const QString content = markdownInline(block);
+            QStringList quoteLines = content.isEmpty()
+                ? QStringList() : content.split(QLatin1Char('\n'));
+            if (quoteLines.isEmpty())
+                quoteLines.append(QString());
+            for (QString &line : quoteLines)
+                line = QStringLiteral("> ") + escapeMarkdownBlockStart(line);
+            addQuoteLines(quoteLines);
+            continue;
+        }
+        const QString content = markdownInline(block);
+        if (!content.isEmpty()) {
+            QStringList contentLines = content.split(QLatin1Char('\n'));
+            for (QString &line : contentLines)
+                line = escapeMarkdownBlockStart(line);
+            addBlock(contentLines.join(QLatin1Char('\n')));
+        }
+    }
+    return lines.join(QLatin1Char('\n'));
+}
+
 QString NoteEditor::noteHtml() const
 {
     return toHtml();
@@ -5536,6 +5886,20 @@ void NoteEditor::insertPastedLink(const QString &label, const QString &href)
     applyTodoVisibility();
     normalizeInlineCodeSpaces();
     cursor.endEditBlock();
+}
+
+void NoteEditor::replaceSelectionWithMarkdown(const QString &markdown)
+{
+    QTextCursor cursor = textCursor();
+    if (!cursor.hasSelection() || markdown.trimmed().isEmpty())
+        return;
+    cursor.beginEditBlock();
+    cursor.removeSelectedText();
+    setTextCursor(cursor);
+    insertMarkdownText(markdown);
+    cursor.endEditBlock();
+    normalizeBlockLayout();
+    normalizeInlineCodeSpaces();
 }
 
 void NoteEditor::insertMarkdownText(const QString &text)

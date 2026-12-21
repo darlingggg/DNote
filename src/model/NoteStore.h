@@ -8,11 +8,13 @@
 class QImage;
 
 /**
- * @brief Local JSON store for notes and managed attachments.
+ * @brief Local SQLite store for notes and managed attachments.
  *
  * Layout under the root directory:
- * - notes/<uuid>.json
+ * - dnote.db
  * - attachments/<uuid>/
+ * - legacy notes/<uuid>.json (migrated once into dnote.db)
+ * - backup/notes-<timestamp>/ (old JSON files after a successful migration)
  */
 class NoteStore
 {
@@ -34,7 +36,12 @@ public:
     QString rootPath() const { return m_rootPath; }
 
     /**
-     * @brief Returns the directory containing note JSON files.
+     * @brief Returns the path of the SQLite database.
+     */
+    QString databasePath() const;
+
+    /**
+     * @brief Returns the legacy directory containing note JSON files.
      */
     QString notesDir() const;
 
@@ -49,18 +56,18 @@ public:
     QString attachmentDir(const QString &noteId) const;
 
     /**
-     * @brief Returns the JSON path for a note, or empty for an invalid ID.
+     * @brief Returns the legacy JSON path for a note, or empty for an invalid ID.
      */
     QString noteFilePath(const QString &noteId) const;
 
     /**
-     * @brief Loads all valid notes. Invalid or corrupted files are skipped.
+     * @brief Loads all valid notes from SQLite, importing legacy JSON once.
      * @param error Optional output for the last load error.
      */
     QList<Note> loadAll(QString *error = nullptr) const;
 
     /**
-     * @brief Atomically writes one note to disk.
+     * @brief Atomically writes one note to SQLite.
      * @param note Note to save.
      * @param error Optional output for the failure reason.
      * @return true on success.
@@ -119,7 +126,7 @@ public:
 
 private:
     /**
-     * @brief Ensures notes/ and attachments/ exist.
+     * @brief Ensures the data root and attachments/ exist.
      */
     void ensureLayout() const;
 

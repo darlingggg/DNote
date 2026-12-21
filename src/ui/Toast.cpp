@@ -43,14 +43,19 @@ Toast::Toast(QWidget *parent)
     connect(m_timer, &QTimer::timeout, this, &QWidget::hide);
 }
 
-void Toast::showMessage(const QString &message, const QString &undoText)
+void Toast::showMessage(const QString &message, const QString &undoText,
+                        const QRect &anchorRect)
 {
     m_label->setText(message);
     m_undo->setText(undoText);
     m_undo->setVisible(!undoText.isEmpty());
     adjustSize();
     setFixedWidth(qMax(300, m_label->sizeHint().width() + m_undo->sizeHint().width() + 70));
-    if (QScreen *screen = QGuiApplication::primaryScreen()) {
+    if (anchorRect.isValid()) {
+        const int x = anchorRect.center().x() - width() / 2;
+        const int y = anchorRect.bottom() - 20 - height() + 1;
+        move(x, y);
+    } else if (QScreen *screen = QGuiApplication::primaryScreen()) {
         const QRect available = screen->availableGeometry();
         move(available.center().x() - width() / 2, available.bottom() - height() - 46);
     }
