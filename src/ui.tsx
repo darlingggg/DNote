@@ -69,14 +69,16 @@ export function ResizeHandles() {
   )}</>
 }
 
-export function NoteActions({ children, close }: { children: ReactNode; close: () => void }) {
+export function NoteActions({ children, close, label = '便签操作', footer }: {
+  children: ReactNode; close: () => void; label?: string; footer?: ReactNode
+}) {
   const sheet = useRef<HTMLDialogElement>(null)
   useLayoutEffect(() => {
     const dialog = sheet.current!
     dialog.showModal()
     return () => dialog.close()
   }, [])
-  return <dialog ref={sheet} className="note-sheet" aria-label="便签操作"
+  return <dialog ref={sheet} className="note-sheet" aria-label={label}
     onCancel={event => { event.preventDefault(); close() }}
     onPointerDown={event => {
       if (event.target !== event.currentTarget) return
@@ -84,7 +86,7 @@ export function NoteActions({ children, close }: { children: ReactNode; close: (
       if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) close()
     }}>
     <div className="sheet-rows">{children}</div>
-    <button className="sheet-cancel" onClick={close}>取消</button>
+    <div className="sheet-footer"><button className="sheet-cancel" onClick={close}>取消</button>{footer}</div>
   </dialog>
 }
 

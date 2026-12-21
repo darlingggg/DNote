@@ -464,15 +464,23 @@ svg { flex: none; width: 16px; height: 16px; stroke-width: 1.8; }
 .note-sheet[open] { animation: sheet-in 180ms var(--ease-out); }
 @keyframes sheet-in { from { opacity: 0; transform: translateY(18px); } }
 .note-sheet::backdrop { background: #20232d4d; }
-.sheet-rows, .sheet-cancel { border-radius: 13px; background: #fcfcff; }
+.sheet-rows, .sheet-footer > button { border-radius: 13px; background: #fcfcff; }
 .sheet-rows { overflow: hidden; }
 .note-sheet button { width: 100%; min-height: 37px; padding: 6px 15px; border: 0; color: #205ead; }
 .sheet-rows button { display: flex; align-items: center; gap: 10px; background: transparent; }
-.sheet-rows button + button { border-top: 1px solid #dddde3; }
-.sheet-rows svg { width: 16px; }
-.sheet-rows .sheet-delete { color: var(--danger-ink); }
+.sheet-rows > :is(button, .sheet-quick) + button { border-top: 1px solid #dddde3; }
+.note-sheet svg { width: 16px; flex: none; }
+.sheet-quick { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); padding: 4px; }
+.sheet-quick button { flex-direction: column; justify-content: center; gap: 3px; min-height: 49px; border-radius: 9px; padding: 4px; }
+.sheet-quick button + button { border-left: 1px solid #eeeef3; }
+.sheet-disclosure { margin-left: auto; color: #868691; }
+.sheet-rows .sheet-back { color: #636373; }
 .note-sheet button:is(:hover,:focus-visible) { background: #e9eff8; }
-.sheet-cancel { margin-top: 6px; font-weight: 650; }
+.note-sheet button:focus-visible { outline: 2px solid #007aff90; outline-offset: -2px; }
+.sheet-footer { display: flex; gap: 6px; margin-top: 6px; }
+.note-sheet .sheet-cancel { flex: 1; font-weight: 650; }
+.note-sheet .sheet-delete { width: auto; display: flex; justify-content: center; align-items: center; gap: 5px; color: var(--danger-ink); }
+.note-sheet .sheet-delete:is(:hover,:focus-visible) { background: #fff0f0; }
 @media (forced-colors: active) { .setting-row input[role="switch"] { appearance: auto; } .setting-row input[role="switch"]::after { display: none; } }
 .panel-body { flex: 1; min-height: 0; overflow: auto; padding: 14px; }
 .empty-archive { height: 100%; display: grid; gap: 8px; place-content: center; text-align: center; color: #66666d; }

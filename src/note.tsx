@@ -5,7 +5,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window'
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow'
 import { EditorContent, useEditor } from '@tiptap/react'
 import type { Node as EditorNode } from '@tiptap/pm/model'
-import { Bell, CircleCheck, ClipboardCopy, ClipboardPlus, Ellipsis, EyeOff, Grip, LayoutTemplate, Palette, Pin, PinOff, Plus, SlidersHorizontal, Trash2 } from 'lucide-react'
+import { Bell, ChevronLeft, ChevronRight, CircleCheck, ClipboardCopy, ClipboardPlus, Ellipsis, EyeOff, Grip, LayoutTemplate, Palette, Pin, PinOff, Plus, SlidersHorizontal, Trash2 } from 'lucide-react'
 import { appAction, colors, completionStamps, customColorStyle, errorText, formatDate, hasNoteContent, noteAction } from './api'
 import type { Change, CompletionStamp, Note } from './api'
 import { extensions, followLink, linkHref, selectedImage, stripPastedMarkup } from './editor'
@@ -390,15 +390,26 @@ export function StickyNote({ initial }: { initial: Note }) {
         <ToolButton label={note.pinned ? '取消置顶' : '置顶便签'} active={note.pinned}
           onClick={() => void change({ kind: 'pinned', value: !note.pinned })}>{note.pinned ? <Pin /> : <PinOff />}</ToolButton>
         <ToolButton label="完成并归档" onClick={() => void perform('archive')}><CircleCheck /></ToolButton>
-        <ToolButton label="更多便签操作" aria-haspopup="dialog" aria-expanded={menu === 'actions'} onClick={() => toggle('actions')}><Ellipsis /></ToolButton>
+        <ToolButton label="更多便签操作" aria-haspopup="dialog" aria-expanded={menu === 'actions' || menu === 'content-actions'} onClick={() => toggle('actions')}><Ellipsis /></ToolButton>
       </div>
     </header>
-    {menu === 'new' && <NoteActions close={() => setMenu(null)}>
+    {menu === 'new' && <NoteActions label="新建便签" close={() => setMenu(null)}>
       <button onClick={() => void perform('new')}><Plus />空白便签</button>
       <button onClick={() => { setMenu(null); void appAction('templates').catch(report) }}><LayoutTemplate />从模板新建</button>
       <button onClick={() => { setMenu(null); void appAction('clipboard').catch(report) }}><ClipboardPlus />从剪贴板新建</button>
     </NoteActions>}
-    {menu === 'actions' && <NoteActions close={() => setMenu(null)}>
+    {menu === 'actions' && <NoteActions close={() => setMenu(null)} footer={
+      <button className="sheet-delete" onClick={requestDelete} aria-label="永久删除便签"><Trash2 />删除</button>
+    }>
+      <div className="sheet-quick" role="group" aria-label="常用操作">
+        <button onClick={openAppearance} title="换色与透明度"><Palette />外观</button>
+        <button onClick={() => setMenu('reminder')} title={note.reminderAt ? '编辑提醒' : '设置提醒'}><Bell />提醒</button>
+        <button onClick={() => void perform('hide')} title="暂时收起"><EyeOff />收起</button>
+      </div>
+      <button aria-haspopup="dialog" onClick={() => setMenu('content-actions')}><ClipboardCopy />复制与模板<ChevronRight className="sheet-disclosure" /></button>
+    </NoteActions>}
+    {menu === 'content-actions' && <NoteActions label="复制与模板" close={() => setMenu(null)}>
+      <button className="sheet-back" aria-label="返回便签操作" onClick={() => setMenu('actions')}><ChevronLeft />返回</button>
       {editor && <button onMouseDown={event => event.preventDefault()} onClick={() => {
         void copyMarkdown(editor).then(() => setMenu(null)).catch(report)
       }}><ClipboardCopy />复制为 Markdown</button>}
@@ -406,10 +417,6 @@ export function StickyNote({ initial }: { initial: Note }) {
         setTemplateName(titleDraft.current.trim().slice(0, 48))
         setMenu('save-template')
       }}><LayoutTemplate />存为模板</button>
-      <button onClick={openAppearance}><Palette />换色与透明度</button>
-      <button onClick={() => setMenu('reminder')}><Bell />{note.reminderAt ? '编辑提醒' : '设置提醒'}</button>
-      <button onClick={() => void perform('hide')}><EyeOff />暂时收起</button>
-      <button className="sheet-delete" onClick={requestDelete}><Trash2 />永久删除</button>
     </NoteActions>}
     {editor && <FormatBar editor={editor} menu={menu} toggle={toggle} close={() => setMenu(null)}
       overlaysEnabled={focused && !link && !confirm && !error}
