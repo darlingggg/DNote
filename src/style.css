@@ -544,6 +544,34 @@ svg { flex: none; width: 16px; height: 16px; stroke-width: 1.8; }
   70% { transform: translateY(-1px) scale(1.035); }
 }
 @media (prefers-reduced-motion: reduce) { .completion-stamp { animation: none; } }
+.today-wall { display: flex; flex-direction: column; gap: 11px; }
+.wall-header { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 4px 10px; }
+.wall-header > :first-child { color: #27272e; font-size: 16px; font-weight: 700; }
+.wall-header > :last-child:not(:first-child) { color: #62626c; font-size: 11px; }
+.wall-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(165px, 1fr)); gap: 10px; }
+.wall-card {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  min-width: 0;
+  min-height: 106px;
+  padding: 11px;
+  gap: 4px;
+  border: 1px solid #0002;
+  border-radius: 13px;
+  background: var(--paper);
+  color: var(--ink);
+  text-align: left;
+  transition: transform 145ms var(--ease-out), box-shadow 145ms var(--ease-out);
+}
+.wall-card:is(:hover, :focus-visible) { box-shadow: 0 2px 7px #0002; }
+.wall-card:active { transform: scale(.98); }
+.wall-card strong, .wall-snippet { display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.wall-card strong { -webkit-line-clamp: 2; }
+.wall-snippet { -webkit-line-clamp: 3; opacity: .8; font-size: 12px; }
+.wall-card-footer { display: flex; align-items: center; justify-content: space-between; gap: 5px; margin-top: auto; padding-top: 5px; font-size: 11px; opacity: .76; }
+.wall-card-footer span { display: flex; align-items: center; gap: 3px; }
+.wall-card-footer svg { width: 13px; height: 13px; }
 .tabs { display: flex; justify-content: center; gap: 9px; padding: 9px; border-bottom: 1px solid #00000012; }
 .tabs button { display: flex; align-items: center; flex-direction: column; gap: 3px; min-width: 66px; padding: 6px 8px; background: transparent; border: 0; border-radius: 7px; font-size: 12px; }
 .tabs button[data-current="true"] { background: #dfe7f3; color: #234d89; }

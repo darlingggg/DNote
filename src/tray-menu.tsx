@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { KeyboardEvent } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow'
-import { Archive, ChevronDown, ClipboardPlus, Eye, EyeOff, Info, LayoutTemplate, LogOut, Plus, Search, Settings2 } from 'lucide-react'
+import { Archive, ChevronDown, ClipboardPlus, Eye, EyeOff, GalleryHorizontalEnd, Info, LayoutTemplate, LogOut, Plus, Search, Settings2 } from 'lucide-react'
 import { appAction, customColorStyle, errorText, type Note } from './api'
 import { createClipboardNote } from './clipboard'
 import icon from '../src-tauri/icons/icon.png?no-inline'
@@ -17,6 +17,7 @@ const groups = [
     { id: 'show', title: '显示所有便签', icon: Eye, shortcut: 1 },
     { id: 'hide', title: '隐藏所有便签', icon: EyeOff, shortcut: 2 },
     { id: 'archive', title: '已归档的便签', icon: Archive },
+    { id: 'today', title: '今日便签墙', icon: GalleryHorizontalEnd },
   ],
   [
     { id: 'about', title: '关于 DNote 便签', icon: Info },

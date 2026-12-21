@@ -225,6 +225,7 @@ pub fn show_panel(app: &AppHandle, label: &str) -> Result<()> {
         "archive" => ("已归档的便签", 510.0, 384.0),
         "search" => ("搜索便签", 480.0, 440.0),
         "templates" => ("从模板新建", 430.0, 375.0),
+        "today" => ("今日便签墙", 510.0, 432.0),
         _ => ("关于 DNote 便签", 420.0, 200.0),
     };
     WebviewWindowBuilder::new(app, label, WebviewUrl::App("index.html".into()))
@@ -1081,10 +1082,17 @@ fn sync_taskbar(app: &AppHandle, recent: Option<String>) {
         .and_then(|id| window_for(app, &id))
         .filter(|win| win.is_visible().unwrap_or(false))
         .or_else(|| {
-            ["settings", "archive", "search", "templates", "about"]
-                .iter()
-                .filter_map(|label| app.get_webview_window(label))
-                .find(|win| win.is_visible().unwrap_or(false))
+            [
+                "settings",
+                "archive",
+                "search",
+                "templates",
+                "today",
+                "about",
+            ]
+            .iter()
+            .filter_map(|label| app.get_webview_window(label))
+            .find(|win| win.is_visible().unwrap_or(false))
         });
     let desktop = app.state::<Desktop>();
     let mut owner = desktop.taskbar_window.lock().unwrap();

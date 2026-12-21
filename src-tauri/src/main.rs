@@ -628,7 +628,7 @@ async fn app_action(app: AppHandle, action: String) -> Result<()> {
         "clipboard" => clipboard::capture(&app),
         "show" => set_visibility(&app, true),
         "hide" => set_visibility(&app, false),
-        "settings" | "archive" | "search" | "templates" => {
+        "settings" | "archive" | "search" | "templates" | "today" => {
             if action == "search" {
                 let _ = app.emit("flush-document", ());
             }
@@ -877,6 +877,7 @@ fn main() {
             tray_menu::tray_menu_hidden,
             get_note,
             library::search_notes,
+            library::notes_archived_between,
             templates::list_templates,
             templates::save_template,
             templates::create_from_template,

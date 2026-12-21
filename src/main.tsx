@@ -11,6 +11,7 @@ import { AboutPanel, ArchivePanel, ErrorPanel, SettingsPanel, UndoPopup } from '
 import { TrayMenu } from './tray-menu'
 import { SearchPanel } from './library'
 import { TemplatePanel } from './templates'
+import { TodayWall } from './wall'
 import './style.css'
 import { Tooltips } from './ui'
 
@@ -38,6 +39,7 @@ function App() {
   if (label === 'archive') return <ArchivePanel />
   if (label === 'search') return <SearchPanel />
   if (label === 'templates') return <TemplatePanel />
+  if (label === 'today') return <TodayWall />
   if (label === 'settings') return <SettingsPanel />
   return <AboutPanel />
 }
