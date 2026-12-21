@@ -2,6 +2,7 @@
 
 mod desktop;
 mod fonts;
+mod library;
 mod shortcut_capture;
 mod store;
 mod tray_menu;
@@ -20,9 +21,9 @@ use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_opener::OpenerExt;
 use uuid::Uuid;
 
-use store::{err, now, Color, Note, Preferences, Result, Store};
+use store::{err, now, Color, Note, Preferences, Result, ShortcutKeys, Store};
 
-const ACTIONS: [&str; 3] = ["new", "show", "hide"];
+const ACTIONS: [&str; 4] = ["new", "show", "hide", "search"];
 
 #[derive(Default)]
 struct Shortcuts(Mutex<Vec<(usize, Shortcut)>>);
@@ -203,6 +204,7 @@ async fn save_document(
     if update_dock {
         desktop::refresh_docks(&app);
     }
+    let _ = app.emit_to("search", "note-document-changed", ());
     Ok(())
 }
 
@@ -395,7 +397,8 @@ fn update_preferences(
 ) -> Result<Preferences> {
     let store = app.state::<Store>();
     let previous = store.read(|data| data.preferences.clone());
-    indices.extend((0..3).filter(|&i| preferences.shortcuts[i] != previous.shortcuts[i]));
+    indices
+        .extend((0..ACTIONS.len()).filter(|&i| preferences.shortcuts[i] != previous.shortcuts[i]));
     if !indices.is_empty() {
         apply_shortcuts(app, &preferences.shortcuts, &indices)?;
     }
@@ -415,7 +418,7 @@ fn update_preferences(
     result
 }
 
-fn apply_shortcuts(app: &AppHandle, values: &[String; 3], required: &[usize]) -> Result<()> {
+fn apply_shortcuts(app: &AppHandle, values: &ShortcutKeys, required: &[usize]) -> Result<()> {
     let mut requested = Vec::new();
     let mut seen = HashSet::new();
     let manager = app.global_shortcut();
@@ -622,7 +625,12 @@ async fn app_action(app: AppHandle, action: String) -> Result<()> {
         "new" => add_note(&app),
         "show" => set_visibility(&app, true),
         "hide" => set_visibility(&app, false),
-        "settings" | "archive" => desktop::show_panel(&app, &action),
+        "settings" | "archive" | "search" => {
+            if action == "search" {
+                let _ = app.emit("flush-document", ());
+            }
+            desktop::show_panel(&app, &action)
+        }
         "about" => {
             desktop::show_panel(&app, &action)?;
             tray_menu::acknowledge_update(&app);
@@ -865,6 +873,7 @@ fn main() {
             tray_menu::present_tray_menu,
             tray_menu::tray_menu_hidden,
             get_note,
+            library::search_notes,
             overview,
             ready,
             note_presented,

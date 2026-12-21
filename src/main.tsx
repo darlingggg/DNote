@@ -9,6 +9,7 @@ import { DeleteZone } from './delete-zone'
 import { StickyNote } from './note'
 import { AboutPanel, ArchivePanel, ErrorPanel, SettingsPanel, UndoPopup } from './panels'
 import { TrayMenu } from './tray-menu'
+import { SearchPanel } from './library'
 import './style.css'
 import { Tooltips } from './ui'
 
@@ -34,6 +35,7 @@ function App() {
   if (label.startsWith('dock-')) return <DockRail />
   if (label.startsWith('undo-')) return <UndoPopup id={label.slice(5)} />
   if (label === 'archive') return <ArchivePanel />
+  if (label === 'search') return <SearchPanel />
   if (label === 'settings') return <SettingsPanel />
   return <AboutPanel />
 }

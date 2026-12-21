@@ -103,17 +103,54 @@ impl Note {
     }
 }
 
-pub fn default_shortcuts() -> [String; 3] {
-    ["Alt+1".into(), "Alt+2".into(), "Alt+3".into()]
+pub type ShortcutKeys = [String; 4];
+
+pub fn default_shortcuts() -> ShortcutKeys {
+    ["Alt+1", "Alt+2", "Alt+3", "Alt+4"].map(str::to_owned)
+}
+
+fn deserialize_shortcuts<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<ShortcutKeys, D::Error> {
+    let values = Vec::<String>::deserialize(deserializer)?;
+    let mut shortcuts = default_shortcuts();
+    for (target, value) in shortcuts.iter_mut().zip(values) {
+        *target = value;
+    }
+    Ok(shortcuts)
 }
 
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Preferences {
     pub font_family: Option<String>,
-    pub shortcuts: [String; 3],
+    #[serde(deserialize_with = "deserialize_shortcuts")]
+    pub shortcuts: ShortcutKeys,
     pub dock_at_edges: bool,
     pub follow_desktop: bool,
+}
+
+pub fn document_text(doc: &Value) -> String {
+    fn append(node: &Value, text: &mut String) {
+        if let Some(value) = node.get("text").and_then(Value::as_str) {
+            text.push_str(value);
+        } else if matches!(node["type"].as_str(), Some("image")) {
+            text.push_str(node["attrs"]["alt"].as_str().unwrap_or(""));
+            text.push(' ');
+        } else if let Some(children) = node.get("content").and_then(Value::as_array) {
+            for child in children {
+                append(child, text);
+            }
+            if !text.ends_with(char::is_whitespace) {
+                text.push(' ');
+            }
+        } else if node["type"] == "hardBreak" {
+            text.push(' ');
+        }
+    }
+    let mut text = String::new();
+    append(doc, &mut text);
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 impl Default for Preferences {

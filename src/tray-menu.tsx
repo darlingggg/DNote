@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { KeyboardEvent } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow'
-import { Archive, ChevronDown, Eye, EyeOff, Info, LogOut, Plus, Settings2 } from 'lucide-react'
+import { Archive, ChevronDown, Eye, EyeOff, Info, LogOut, Plus, Search, Settings2 } from 'lucide-react'
 import { appAction, customColorStyle, errorText, type Note } from './api'
 import icon from '../src-tauri/icons/icon.png?no-inline'
 import './tray-menu.css'
@@ -10,6 +10,7 @@ import './tray-menu.css'
 const groups = [
   [
     { id: 'new', title: '新建便签', icon: Plus, shortcut: 0 },
+    { id: 'search', title: '搜索便签', icon: Search, shortcut: 3 },
     { id: 'show', title: '显示所有便签', icon: Eye, shortcut: 1 },
     { id: 'hide', title: '隐藏所有便签', icon: EyeOff, shortcut: 2 },
     { id: 'archive', title: '已归档的便签', icon: Archive },

@@ -223,6 +223,7 @@ pub fn show_panel(app: &AppHandle, label: &str) -> Result<()> {
     let (title, width, height) = match label {
         "settings" => ("偏好设置", 510.0, 354.0),
         "archive" => ("已归档的便签", 510.0, 384.0),
+        "search" => ("搜索便签", 480.0, 440.0),
         _ => ("关于 DNote 便签", 420.0, 200.0),
     };
     WebviewWindowBuilder::new(app, label, WebviewUrl::App("index.html".into()))
@@ -1074,7 +1075,7 @@ fn sync_taskbar(app: &AppHandle, recent: Option<String>) {
         .and_then(|id| window_for(app, &id))
         .filter(|win| win.is_visible().unwrap_or(false))
         .or_else(|| {
-            ["settings", "archive", "about"]
+            ["settings", "archive", "search", "about"]
                 .iter()
                 .filter_map(|label| app.get_webview_window(label))
                 .find(|win| win.is_visible().unwrap_or(false))

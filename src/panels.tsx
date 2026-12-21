@@ -66,13 +66,13 @@ export function ArchivePanel() {
   </Panel>
 }
 
-const shortcutLabels = ['新建便签', '显示所有便签', '隐藏所有便签']
+const shortcutLabels = ['新建便签', '显示所有便签', '隐藏所有便签', '搜索便签']
 const settingsPages = [
   { id: 'general', label: '通用', Icon: Settings2 },
   { id: 'shortcuts', label: '快捷键', Icon: Keyboard },
   { id: 'data', label: '数据', Icon: FolderOpen },
 ]
-const defaultShortcuts: Preferences['shortcuts'] = ['Alt+1', 'Alt+2', 'Alt+3']
+const defaultShortcuts = shortcutLabels.map((_, index) => `Alt+${index + 1}`)
 
 function captureShortcut(event: KeyboardEvent<HTMLButtonElement>) {
   const modifiers = [event.ctrlKey && 'Ctrl', event.altKey && 'Alt', event.shiftKey && 'Shift', event.metaKey && 'Super'].filter(Boolean)
@@ -138,7 +138,7 @@ export function SettingsPanel() {
   }
   function setShortcut(index: number, key: string) {
     if (!data) return
-    const shortcuts = [...data.preferences.shortcuts] as Preferences['shortcuts']
+    const shortcuts = [...data.preferences.shortcuts]
     shortcuts[index] = key
     void save({ ...data.preferences, shortcuts }, [index])
   }
@@ -187,7 +187,7 @@ export function SettingsPanel() {
               document.querySelector<HTMLButtonElement>('[data-recording="true"]')?.focus()
             }}>{key === 'Super' ? 'Win' : key}</button>)}</div>}
             <button className="system-button restore-shortcuts" disabled={saving}
-              onClick={() => void save({ ...data.preferences, shortcuts: defaultShortcuts }, [0, 1, 2])}>恢复默认快捷键</button>
+              onClick={() => void save({ ...data.preferences, shortcuts: defaultShortcuts }, shortcutLabels.map((_, index) => index))}>恢复默认快捷键</button>
           </div>
         </div>
       </>}

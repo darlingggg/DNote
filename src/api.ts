@@ -22,7 +22,7 @@ export type Note = {
 
 export type Preferences = {
   fontFamily: string | null
-  shortcuts: [string, string, string]
+  shortcuts: string[]
   dockAtEdges: boolean
   followDesktop: boolean
 }

@@ -141,7 +141,7 @@ export function Panel({ title, children, back }: { title: string; children: Reac
         void getCurrentWindow().startDragging().catch(console.error)
       }
     }}>
-      {back && <button type="button" autoFocus className="nav-back" onClick={back} aria-label="返回偏好设置"><ChevronLeft />返回</button>}
+      {back && <button type="button" autoFocus className="nav-back" onClick={back}><ChevronLeft />返回</button>}
       <strong>{title}</strong>
       <ToolButton label="关闭窗口" onClick={() => void close().catch(console.error)}><X /></ToolButton>
     </header>
