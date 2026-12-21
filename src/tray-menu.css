@@ -69,7 +69,7 @@
 }
 .tray-quick svg { width: 14px; }
 .tray-navigation { border-top: 1px solid var(--tray-line); }
-.tray-direct { padding: 3px 4px; }
+.tray-actions > .tray-direct { padding: 3px 4px 10px; }
 .tray-direct .tray-menu-item { min-height: 27px; font-size: 12px; }
 .tray-footer { display: flex; justify-content: space-between; gap: 5px; margin-top: 5px; }
 .tray-footer .tray-menu-item { width: auto; min-height: 27px; font-size: 12px; }
@@ -79,7 +79,7 @@
   padding: 5px 0;
   border-top: 1px solid var(--tray-line);
 }
-.tray-menu-group:last-of-type { padding-bottom: 0; }
+.tray-menu > .tray-menu-group:last-of-type { padding-bottom: 0; }
 .tray-menu-item {
   display: flex;
   align-items: center;
