@@ -4,11 +4,11 @@ import { emitTo, listen } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow'
 import { EditorContent, useEditor } from '@tiptap/react'
-import { Bell, CircleCheck, Ellipsis, EyeOff, Grip, Palette, Pin, PinOff, Plus, SlidersHorizontal, Trash2 } from 'lucide-react'
+import { Bell, CircleCheck, ClipboardCopy, Ellipsis, EyeOff, Grip, Palette, Pin, PinOff, Plus, SlidersHorizontal, Trash2 } from 'lucide-react'
 import { appAction, colors, customColorStyle, errorText, formatDate, hasNoteContent, noteAction } from './api'
 import type { Change, Note } from './api'
 import { extensions, followLink, linkHref, selectedImage, stripPastedMarkup } from './editor'
-import { pasteMarkdown } from './markdown'
+import { clipboardTextParser, copyMarkdown, copyWithAttachments } from './markdown'
 import { FormatBar } from './format'
 import { FontPicker, noteFontStack } from './fonts'
 import { Reminder } from './reminder'
@@ -72,8 +72,9 @@ export function StickyNote({ initial }: { initial: Note }) {
     editorProps: {
       attributes: { 'aria-label': '便签内容', role: 'textbox', 'aria-multiline': 'true', spellcheck: 'false' },
       transformPastedHTML: stripPastedMarkup,
-      handlePaste: pasteMarkdown,
+      clipboardTextParser,
       handleDOMEvents: {
+        copy: (view, event) => copyWithAttachments(view, event, report),
         paste: (_view, event) => {
           const files = Array.from(event.clipboardData?.files || []).filter(item => item.type.startsWith('image/'))
           if (files.length === 0) return false
@@ -97,6 +98,7 @@ export function StickyNote({ initial }: { initial: Note }) {
       },
       handleClick: (_view, _position, event) => followLink(event, report),
     },
+    enablePasteRules: false,
     onUpdate: () => {
       revision.current++
       setStatus('保存中…')
@@ -316,6 +318,9 @@ export function StickyNote({ initial }: { initial: Note }) {
       </div>
     </header>
     {menu === 'actions' && <NoteActions close={() => setMenu(null)}>
+      {editor && <button onMouseDown={event => event.preventDefault()} onClick={() => {
+        void copyMarkdown(editor).then(() => setMenu(null)).catch(report)
+      }}><ClipboardCopy />复制为 Markdown</button>}
       <button onClick={openAppearance}><Palette />换色与透明度</button>
       <button onClick={() => setMenu('reminder')}><Bell />{note.reminderAt ? '编辑提醒' : '设置提醒'}</button>
       <button onClick={() => void perform('hide')}><EyeOff />暂时收起</button>

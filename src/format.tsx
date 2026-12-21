@@ -4,9 +4,9 @@ import type { Editor } from '@tiptap/core'
 import { TextSelection } from '@tiptap/pm/state'
 import {
   AlignCenter, AlignLeft, AlignRight, Bold, ChevronDown, Code, CodeXml, Ellipsis, Eraser, Highlighter, ImagePlus, Italic, Plus, Table2,
-  Link2, List, ListChecks, ListOrdered, Minus, Palette, Redo2, Strikethrough, Type, Underline, Undo2, CaseSensitive,
+  Link2, List, ListChecks, ListOrdered, Minus, Palette, Redo2, Strikethrough, Subscript, Superscript, Type, Underline, Undo2, CaseSensitive,
 } from 'lucide-react'
-import { clearStyle, selectedImage, slashKey } from './editor'
+import { clearStyle, headingLevels, selectedImage, slashKey } from './editor'
 import { AtSelection, InsertMenu } from './editor-menus'
 import { ToolButton } from './ui'
 import { MotionLayer } from './motion'
@@ -32,8 +32,8 @@ export function FormatBar({ editor, menu, toggle, close, editLink, selectImage, 
       selectedText: editor.isFocused && editor.state.selection instanceof TextSelection && !editor.state.selection.empty,
       slash: editor.isFocused && slashKey.getState(editor.state)?.active ? slashKey.getState(editor.state) : null,
       table: editor.isActive('table'),
-      heading: [1, 2, 3].find(level => editor.isActive('heading', { level })),
-      active: ['bold', 'italic', 'underline', 'strike', 'taskList', 'bulletList', 'orderedList', 'code', 'codeBlock', 'highlight', 'link']
+      heading: headingLevels.find(level => editor.isActive('heading', { level })),
+      active: ['bold', 'italic', 'underline', 'strike', 'taskList', 'bulletList', 'orderedList', 'code', 'codeBlock', 'highlight', 'link', 'subscript', 'superscript']
         .filter(name => editor.isActive(name)),
       image: !!selectedImage(editor),
       undo: editor.can().undo(),
@@ -56,6 +56,8 @@ export function FormatBar({ editor, menu, toggle, close, editLink, selectImage, 
     { id: 'italic', name: '斜体 (Ctrl+I / *文字*)', Icon: Italic, run: () => chain().toggleItalic().run() },
     { id: 'underline', name: '下划线 (Ctrl+U)', Icon: Underline, run: () => chain().toggleUnderline().run() },
     { id: 'strike', name: '删除线 (Ctrl+Shift+S)', Icon: Strikethrough, run: () => chain().toggleStrike().run() },
+    { id: 'superscript', name: '上标 (Ctrl+.)', Icon: Superscript, run: () => chain().unsetSubscript().toggleSuperscript().run() },
+    { id: 'subscript', name: '下标 (Ctrl+,)', Icon: Subscript, run: () => chain().unsetSuperscript().toggleSubscript().run() },
     { id: 'taskList', name: '待办清单 (Ctrl+Shift+9 / [ ])', Icon: ListChecks, run: () => chain().toggleTaskList().run() },
     { id: 'bulletList', name: '无序列表 (Ctrl+Shift+8)', Icon: List, run: () => chain().toggleBulletList().run() },
     { id: 'orderedList', name: '编号列表 (Ctrl+Shift+7)', Icon: ListOrdered, run: () => chain().toggleOrderedList().run() },
@@ -115,12 +117,12 @@ export function FormatBar({ editor, menu, toggle, close, editLink, selectImage, 
       }}>{label}</button>)}
     </div>}</MotionLayer>
     <MotionLayer>{menu === 'paragraph' && <div className="popover above paragraph-menu" onMouseDown={event => event.preventDefault()}>
-      {[0, 1, 2, 3].map(level => <button key={level} className="menu-row" data-current={(state.heading ?? 0) === level}
+      {([0, ...headingLevels] as const).map(level => <button key={level} className="menu-row" data-current={(state.heading ?? 0) === level}
         onClick={() => {
           if (level === 0) chain().setParagraph().run()
-          else chain().setHeading({ level: level as 1 | 2 | 3 }).run()
+          else chain().setHeading({ level }).run()
           close()
-        }}>{['正文', '一级标题', '二级标题', '三级标题'][level]}</button>)}
+        }}>{['正文', '一级标题', '二级标题', '三级标题', '四级标题', '五级标题', '六级标题'][level]}</button>)}
     </div>}</MotionLayer>
     <MotionLayer>{menu === 'more' && <div className="popover above more-menu" onMouseDown={event => event.preventDefault()}>
       {items.map(item => <button key={item.id} data-format-option={item.id} className="menu-row" disabled={item.disabled}

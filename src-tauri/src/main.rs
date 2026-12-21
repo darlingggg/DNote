@@ -267,6 +267,18 @@ async fn add_image(app: AppHandle, id: String, payload: String) -> Result<String
 }
 
 #[tauri::command]
+async fn clipboard_image(window: WebviewWindow, path: String) -> Result<String> {
+    if !window.label().starts_with("note-") {
+        return Err("请在便签中复制图片".into());
+    }
+    let store = window.state::<Store>();
+    let root = store.root.read().unwrap();
+    let (file, mime) = store::attachment_path(&root, &path).ok_or("便签图片地址无效")?;
+    let bytes = fs::read(file).map_err(err)?;
+    Ok(format!("data:{mime};base64,{}", STANDARD.encode(bytes)))
+}
+
+#[tauri::command]
 fn open_link(app: AppHandle, url: String) -> Result<()> {
     let parsed = tauri::Url::parse(&url).map_err(err)?;
     if !matches!(parsed.scheme(), "https" | "http" | "mailto") {
@@ -829,6 +841,7 @@ fn main() {
             app_action,
             open_tray_note,
             add_image,
+            clipboard_image,
             open_link,
             open_data_folder,
             choose_data_folder,

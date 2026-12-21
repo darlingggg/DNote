@@ -177,10 +177,13 @@ svg { flex: none; width: 16px; height: 16px; stroke-width: 1.8; }
 .tiptap > :last-child { margin-bottom: 0; }
 .tiptap p { margin: 0 0 .46em; }
 .tiptap p.is-editor-empty:first-child::before { content: attr(data-placeholder); color: currentColor; opacity: .37; float: left; height: 0; pointer-events: none; }
-.tiptap h1, .tiptap h2, .tiptap h3 { line-height: 1.28; margin: .75em 0 .32em; }
+.tiptap :is(h1, h2, h3, h4, h5, h6) { line-height: 1.28; margin: .75em 0 .32em; }
 .tiptap h1 { font-size: 1.56em; }
 .tiptap h2 { font-size: 1.3em; }
 .tiptap h3 { font-size: 1.12em; }
+.tiptap h4 { font-size: 1em; }
+.tiptap h5 { font-size: .93em; }
+.tiptap h6 { font-size: .86em; }
 .tiptap ul, .tiptap ol { margin: .4em 0 .6em; padding-left: 1.52em; }
 .tiptap li p { margin: 0; }
 .tiptap li + li { margin-top: .14em; }

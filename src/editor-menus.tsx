@@ -2,8 +2,8 @@ import { useLayoutEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { posToDOMRect, type Editor } from '@tiptap/core'
 import { autoUpdate, computePosition, flip, hide, offset, shift, size } from '@floating-ui/dom'
-import { CodeXml, Heading1, Heading2, Heading3, ImagePlus, Link2, List, ListChecks, ListOrdered, Minus, Quote, Search, Table2, Text } from 'lucide-react'
-import { slashKey } from './editor'
+import { CodeXml, Heading1, Heading2, Heading3, Heading4, Heading5, Heading6, ImagePlus, Link2, List, ListChecks, ListOrdered, Minus, Quote, Search, Table2, Text } from 'lucide-react'
+import { headingLevels, slashKey } from './editor'
 
 export function AtSelection({ editor, from, to, below, children }: {
   editor: Editor; from: number; to: number; below?: boolean; children: ReactNode
@@ -48,9 +48,9 @@ export function InsertMenu({ editor, manual, query, close, editLink, selectImage
     { name: '图片', keywords: 'image photo', Icon: ImagePlus, run: () => { chain().run(); selectImage() } },
     { name: '表格', keywords: 'table', Icon: Table2, run: () => chain().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run() },
     { name: '链接', keywords: 'link url', Icon: Link2, run: () => { chain().run(); editLink() } },
-    ...([1, 2, 3] as const).map(level => ({
-      name: ['一级标题', '二级标题', '三级标题'][level - 1], keywords: 'heading h' + level,
-      Icon: [Heading1, Heading2, Heading3][level - 1], run: () => chain().setHeading({ level }).run(),
+    ...headingLevels.map(level => ({
+      name: ['一级标题', '二级标题', '三级标题', '四级标题', '五级标题', '六级标题'][level - 1], keywords: 'heading h' + level,
+      Icon: [Heading1, Heading2, Heading3, Heading4, Heading5, Heading6][level - 1], run: () => chain().setHeading({ level }).run(),
     })),
     { name: '正文', keywords: 'paragraph text', Icon: Text, run: () => chain().clearNodes().run() },
     { name: '无序列表', keywords: 'bullet list', Icon: List, run: () => chain().toggleBulletList().run() },
