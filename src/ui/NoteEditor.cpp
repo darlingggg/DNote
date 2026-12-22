@@ -5888,6 +5888,29 @@ void NoteEditor::insertPastedLink(const QString &label, const QString &href)
     cursor.endEditBlock();
 }
 
+void NoteEditor::loadMarkdown(const QString &markdown)
+{
+    m_imageCursor = QTextCursor();
+    clearImageSelection();
+    m_appliedFontFamily.clear();
+    if (markdown.trimmed().isEmpty()) {
+        m_legacyLayout = false;
+        runCleanDocumentTransaction([this] { clear(); });
+        return;
+    }
+    runCleanDocumentTransaction([this, &markdown] {
+        clear();
+        QTextCursor cursor = textCursor();
+        cursor.movePosition(QTextCursor::Start);
+        setTextCursor(cursor);
+        insertMarkdownText(markdown);
+    });
+    applyTodoVisibility();
+    refreshTablePalette();
+    document()->clearUndoRedoStacks();
+    document()->setModified(false);
+}
+
 void NoteEditor::replaceSelectionWithMarkdown(const QString &markdown)
 {
     QTextCursor cursor = textCursor();
@@ -5934,8 +5957,12 @@ void NoteEditor::insertMarkdownText(const QString &text)
             }
         }
 
-        if (!first && !(reuseCursorBlock && cursor.block().text().isEmpty()))
-            cursor.insertBlock();
+        if (!first && !(reuseCursorBlock && cursor.block().text().isEmpty())) {
+            // Start each Markdown block with a neutral character format so a
+            // link/underline from the previous line does not leak into the
+            // next paragraph or list item's block format.
+            cursor.insertBlock(QTextBlockFormat(), QTextCharFormat());
+        }
         reuseCursorBlock = false;
         first = false;
 
@@ -5978,6 +6005,10 @@ void NoteEditor::insertMarkdownText(const QString &text)
             content.clear();
         }
 
+        // Link/underline formats from the previous line must not leak into the
+        // next list item or paragraph through the cursor's current format.
+        QTextCharFormat neutral;
+        cursor.setCharFormat(neutral);
         applyMarkdownBlock(cursor, kind, m_baseFontPointSize);
 
         QTextCharFormat base;

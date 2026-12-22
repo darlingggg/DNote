@@ -56,6 +56,16 @@ signals:
     void archiveRequested();
 
     /**
+     * @brief Requests choosing Markdown files to import.
+     */
+    void importMarkdownRequested();
+
+    /**
+     * @brief Requests choosing notes and a directory to export.
+     */
+    void exportMarkdownRequested();
+
+    /**
      * @brief Requests showing the About dialog.
      */
     void aboutRequested();

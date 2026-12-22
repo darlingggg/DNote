@@ -31,6 +31,8 @@ bool TrayController::start()
     QAction *showAll = m_menu->addAction(QStringLiteral("显示所有便签"));
     QAction *hideAll = m_menu->addAction(QStringLiteral("隐藏所有便签"));
     QAction *archive = m_menu->addAction(QStringLiteral("已归档的便签"));
+    QAction *importMarkdown = m_menu->addAction(QStringLiteral("导入 Markdown…"));
+    QAction *exportMarkdown = m_menu->addAction(QStringLiteral("导出 Markdown…"));
     m_menu->addSeparator();
     QAction *about = m_menu->addAction(QStringLiteral("关于 DNote"));
     QAction *quit = m_menu->addAction(QStringLiteral("退出"));
@@ -40,6 +42,8 @@ bool TrayController::start()
     connect(showAll, &QAction::triggered, this, &TrayController::showAllRequested);
     connect(hideAll, &QAction::triggered, this, &TrayController::hideAllRequested);
     connect(archive, &QAction::triggered, this, &TrayController::archiveRequested);
+    connect(importMarkdown, &QAction::triggered, this, &TrayController::importMarkdownRequested);
+    connect(exportMarkdown, &QAction::triggered, this, &TrayController::exportMarkdownRequested);
     connect(about, &QAction::triggered, this, &TrayController::aboutRequested);
     connect(quit, &QAction::triggered, this, &TrayController::quitRequested);
 

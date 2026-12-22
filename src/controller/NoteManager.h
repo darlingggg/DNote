@@ -16,6 +16,8 @@ class PreferencesWindow;
 class ReminderScheduler;
 class Settings;
 class Toast;
+class TransferProgressDialog;
+class QTimer;
 
 /**
  * @brief Owns note lifetime, windows, archive, preferences and reminders.
@@ -69,6 +71,26 @@ public:
      * @brief Opens or raises preferences.
      */
     void showPreferences();
+
+    /**
+     * @brief Opens the Markdown import dialog and starts a batch import.
+     */
+    void showImportMarkdownDialog();
+
+    /**
+     * @brief Opens the note export selector and starts a batch export.
+     */
+    void showExportMarkdownDialog();
+
+    /**
+     * @brief Starts importing explicit Markdown file paths.
+     */
+    void importMarkdownFiles(const QStringList &filePaths);
+
+    /**
+     * @brief Starts exporting selected notes to a directory.
+     */
+    void exportNotesToDirectory(const QStringList &noteIds, const QString &directory);
 
     /**
      * @brief Flushes and closes all windows, then quits the application.
@@ -234,6 +256,25 @@ private:
     void onReminderDue(const QString &id);
     void onDragFinished(const QString &id, const QPoint &globalPosition);
 
+    enum class TransferDirection {
+        Import,
+        Export,
+    };
+    struct TransferJob
+    {
+        QString displayName;
+        QString sourcePath;
+        QString targetPath;
+        Note note;
+    };
+    void beginTransfer(TransferDirection direction, const QList<TransferJob> &jobs);
+    void onTransferTimer();
+    void runTransferJob(int index);
+    void finishTransfer();
+    void closeTransferDialog();
+    void openTransferResult();
+    void cancelTransfer();
+
     NoteStore *m_store = nullptr;
     Settings *m_settings = nullptr;
     AiController *m_aiController = nullptr;
@@ -246,4 +287,15 @@ private:
     ReminderScheduler *m_reminderScheduler = nullptr;
     QString m_lastArchivedId;
     bool m_quitting = false;
+
+    TransferDirection m_transferDirection = TransferDirection::Import;
+    QList<TransferJob> m_transferJobs;
+    QTimer *m_transferTimer = nullptr;
+    TransferProgressDialog *m_transferDialog = nullptr;
+    QString m_transferOutputDir;
+    QStringList m_lastImportIds;
+    int m_transferNext = 0;
+    int m_transferPendingRow = -1;
+    bool m_transferRunning = false;
+    bool m_transferCancelled = false;
 };

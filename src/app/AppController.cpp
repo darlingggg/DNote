@@ -54,6 +54,10 @@ void AppController::start()
     connect(m_tray, &TrayController::showAllRequested, m_manager, &NoteManager::showAll);
     connect(m_tray, &TrayController::hideAllRequested, m_manager, &NoteManager::hideAll);
     connect(m_tray, &TrayController::archiveRequested, m_manager, &NoteManager::showArchive);
+    connect(m_tray, &TrayController::importMarkdownRequested, m_manager,
+            &NoteManager::showImportMarkdownDialog);
+    connect(m_tray, &TrayController::exportMarkdownRequested, m_manager,
+            &NoteManager::showExportMarkdownDialog);
     connect(m_tray, &TrayController::aboutRequested, this, &AppController::showAbout);
     connect(m_tray, &TrayController::quitRequested, m_manager, &NoteManager::quit);
     if (!m_tray->start())

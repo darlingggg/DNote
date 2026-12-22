@@ -3,6 +3,8 @@
 #include "AiController.h"
 #include "ArchiveWindow.h"
 #include "DockRail.h"
+#include "ExportSelectionDialog.h"
+#include "MarkdownTransfer.h"
 #include "Notification.h"
 #include "NoteStore.h"
 #include "NoteWindow.h"
@@ -11,6 +13,7 @@
 #include "Settings.h"
 #include "Theme.h"
 #include "Toast.h"
+#include "TransferProgressDialog.h"
 #include "util/Paths.h"
 
 #include <QApplication>
@@ -20,11 +23,17 @@
 #include <QDesktopServices>
 #include <QDir>
 #include <QFile>
+#include <QFileDialog>
+#include <QFileInfo>
 #include <QGuiApplication>
 #include <QImage>
 #include <QMessageBox>
+#include <QDialog>
 #include <QPointer>
 #include <QScreen>
+#include <QSet>
+#include <QStandardPaths>
+#include <QTimer>
 #include <QUuid>
 #include <QUrl>
 
@@ -67,6 +76,12 @@ NoteManager::~NoteManager()
 {
     if (m_aiController)
         m_aiController->cancelAll();
+    if (m_transferTimer)
+        m_transferTimer->stop();
+    if (m_transferDialog) {
+        delete m_transferDialog;
+        m_transferDialog = nullptr;
+    }
     for (DockRail *rail : m_dockRails) {
         rail->hide();
         delete rail;
@@ -703,6 +718,284 @@ void NoteManager::showPreferences()
     m_preferencesWindow->show();
     m_preferencesWindow->raise();
     m_preferencesWindow->activateWindow();
+}
+
+void NoteManager::showImportMarkdownDialog()
+{
+    if (m_transferDialog) {
+        m_transferDialog->raise();
+        m_transferDialog->activateWindow();
+        return;
+    }
+    const QString directory = QStandardPaths::writableLocation(
+        QStandardPaths::DocumentsLocation);
+    const QStringList files = QFileDialog::getOpenFileNames(
+        nullptr, QStringLiteral("导入 Markdown"), directory,
+        QStringLiteral("Markdown 文件 (*.md *.markdown);;所有文件 (*)"));
+    if (!files.isEmpty())
+        importMarkdownFiles(files);
+}
+
+void NoteManager::showExportMarkdownDialog()
+{
+    if (m_transferDialog) {
+        m_transferDialog->raise();
+        m_transferDialog->activateWindow();
+        return;
+    }
+    if (m_notes.isEmpty()) {
+        QMessageBox::information(nullptr, QStringLiteral("导出便签"),
+                                 QStringLiteral("当前没有可导出的便签。"));
+        return;
+    }
+    QList<Note> selectable = m_notes;
+    std::sort(selectable.begin(), selectable.end(), [](const Note &left, const Note &right) {
+        if (left.updatedAt != right.updatedAt)
+            return left.updatedAt > right.updatedAt;
+        return left.id < right.id;
+    });
+    ExportSelectionDialog selection(selectable);
+    if (selection.exec() != QDialog::Accepted)
+        return;
+    const QStringList noteIds = selection.selectedNoteIds();
+    if (noteIds.isEmpty())
+        return;
+    const QString directory = QStandardPaths::writableLocation(
+        QStandardPaths::DocumentsLocation);
+    const QString outputDir = QFileDialog::getExistingDirectory(
+        nullptr, QStringLiteral("选择 Markdown 导出目录"), directory);
+    if (outputDir.isEmpty())
+        return;
+    exportNotesToDirectory(noteIds, outputDir);
+}
+
+void NoteManager::importMarkdownFiles(const QStringList &filePaths)
+{
+    if (filePaths.isEmpty())
+        return;
+    if (m_transferDialog) {
+        m_transferDialog->raise();
+        m_transferDialog->activateWindow();
+        return;
+    }
+    QList<TransferJob> jobs;
+    for (const QString &path : filePaths) {
+        TransferJob job;
+        job.sourcePath = path;
+        job.displayName = QFileInfo(path).fileName();
+        if (job.displayName.isEmpty())
+            job.displayName = path;
+        jobs.append(job);
+    }
+    beginTransfer(TransferDirection::Import, jobs);
+}
+
+void NoteManager::exportNotesToDirectory(const QStringList &noteIds, const QString &directory)
+{
+    if (noteIds.isEmpty() || directory.isEmpty())
+        return;
+    if (m_transferDialog) {
+        m_transferDialog->raise();
+        m_transferDialog->activateWindow();
+        return;
+    }
+    if (!QDir().mkpath(directory)) {
+        QMessageBox::warning(nullptr, QStringLiteral("导出失败"),
+                             QStringLiteral("无法创建导出目录：%1").arg(directory));
+        return;
+    }
+    QSet<QString> usedNames;
+    QList<TransferJob> jobs;
+    for (const QString &id : noteIds) {
+        const Note *note = findNote(id);
+        if (!note)
+            continue;
+        TransferJob job;
+        job.note = *note;
+        job.targetPath = MarkdownTransfer::exportTargetPath(*note, directory, &usedNames);
+        job.displayName = QFileInfo(job.targetPath).fileName();
+        jobs.append(job);
+    }
+    if (jobs.isEmpty())
+        return;
+    m_transferOutputDir = directory;
+    beginTransfer(TransferDirection::Export, jobs);
+}
+
+void NoteManager::beginTransfer(TransferDirection direction, const QList<TransferJob> &jobs)
+{
+    if (jobs.isEmpty())
+        return;
+    if (m_transferDialog) {
+        if (m_transferTimer)
+            m_transferTimer->stop();
+        closeTransferDialog();
+    }
+    if (!m_transferTimer) {
+        m_transferTimer = new QTimer(this);
+        m_transferTimer->setSingleShot(true);
+        connect(m_transferTimer, &QTimer::timeout, this, &NoteManager::onTransferTimer);
+    }
+    m_transferDirection = direction;
+    m_transferJobs = jobs;
+    m_transferNext = 0;
+    m_transferPendingRow = -1;
+    m_transferRunning = true;
+    m_transferCancelled = false;
+    m_lastImportIds.clear();
+
+    QStringList names;
+    for (const TransferJob &job : jobs)
+        names.append(job.displayName);
+    auto *dialog = new TransferProgressDialog(
+        direction == TransferDirection::Import
+            ? TransferProgressDialog::Kind::Import
+            : TransferProgressDialog::Kind::Export,
+        names);
+    m_transferDialog = dialog;
+    connect(dialog, &TransferProgressDialog::closeRequested, this, [this, dialog] {
+        if (m_transferDialog != dialog)
+            return;
+        cancelTransfer();
+    });
+    connect(dialog, &TransferProgressDialog::viewRequested, this, [this, dialog] {
+        if (m_transferDialog != dialog)
+            return;
+        openTransferResult();
+        if (m_transferTimer)
+            m_transferTimer->stop();
+        m_transferRunning = false;
+        m_transferPendingRow = -1;
+        closeTransferDialog();
+    });
+    dialog->show();
+    dialog->raise();
+    dialog->activateWindow();
+    m_transferTimer->start(0);
+}
+
+void NoteManager::onTransferTimer()
+{
+    if (m_transferCancelled || !m_transferDialog || !m_transferRunning)
+        return;
+    if (m_transferPendingRow >= 0) {
+        runTransferJob(m_transferPendingRow);
+        return;
+    }
+    if (m_transferNext >= m_transferJobs.size()) {
+        finishTransfer();
+        return;
+    }
+    const int row = m_transferNext;
+    m_transferPendingRow = row;
+    m_transferDialog->setStatus(row, TransferProgressDialog::Status::Processing);
+    m_transferTimer->start(0);
+}
+
+void NoteManager::runTransferJob(int index)
+{
+    m_transferPendingRow = -1;
+    if (index < 0 || index >= m_transferJobs.size())
+        return;
+    const TransferJob &job = m_transferJobs.at(index);
+    bool succeeded = false;
+    QString error;
+    if (m_transferDirection == TransferDirection::Import) {
+        const QString noteId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        Note note;
+        if (MarkdownTransfer::importFile(job.sourcePath, noteId, m_store, &note, &error)) {
+            note.id = noteId;
+            note.color = NoteColor::Yellow;
+            note.pinned = true;
+            note.hidden = false;
+            note.archived = false;
+            note.dockEdge = DockEdge::None;
+            note.dockScreen.clear();
+            note.createdAt = QDateTime::currentDateTime();
+            note.updatedAt = note.createdAt;
+            note.geometry = nextGeometry();
+            QString saveError;
+            if (m_store->save(note, &saveError)) {
+                succeeded = true;
+                m_notes.append(note);
+                m_lastImportIds.append(note.id);
+                createWindow(m_notes.last());
+            } else {
+                error = saveError.isEmpty() ? QStringLiteral("保存便签失败") : saveError;
+                QString cleanupError;
+                m_store->remove(note, &cleanupError);
+            }
+        }
+    } else {
+        succeeded = MarkdownTransfer::exportNote(job.note, job.targetPath, &error);
+    }
+    if (m_transferDialog) {
+        m_transferDialog->setStatus(index,
+                                   succeeded ? TransferProgressDialog::Status::Success
+                                             : TransferProgressDialog::Status::Failed,
+                                   error);
+    }
+    m_transferNext = index + 1;
+    if (m_transferTimer)
+        m_transferTimer->start(0);
+}
+
+void NoteManager::finishTransfer()
+{
+    m_transferRunning = false;
+    m_transferPendingRow = -1;
+    if (m_transferDialog)
+        m_transferDialog->finish();
+    if (m_transferDirection == TransferDirection::Import) {
+        updateCounts();
+        updateReminders();
+    }
+}
+
+void NoteManager::closeTransferDialog()
+{
+    if (!m_transferDialog)
+        return;
+    TransferProgressDialog *dialog = m_transferDialog;
+    m_transferDialog = nullptr;
+    dialog->hide();
+    dialog->deleteLater();
+}
+
+void NoteManager::openTransferResult()
+{
+    if (m_transferDirection == TransferDirection::Import) {
+        for (const QString &id : m_lastImportIds) {
+            Note *note = findNote(id);
+            if (!note)
+                continue;
+            NoteWindow *window = m_windows.value(id);
+            if (!window)
+                window = createWindow(*note);
+            if (!window)
+                continue;
+            window->show();
+            window->raise();
+            window->activateWindow();
+        }
+    } else if (!m_transferOutputDir.isEmpty()) {
+        QDesktopServices::openUrl(QUrl::fromLocalFile(m_transferOutputDir));
+    }
+}
+
+void NoteManager::cancelTransfer()
+{
+    m_transferCancelled = true;
+    m_transferRunning = false;
+    m_transferPendingRow = -1;
+    if (m_transferTimer)
+        m_transferTimer->stop();
+    m_transferJobs.clear();
+    closeTransferDialog();
+    if (m_transferDirection == TransferDirection::Import && !m_lastImportIds.isEmpty()) {
+        updateCounts();
+        updateReminders();
+    }
 }
 
 bool NoteManager::saveNote(Note &note)

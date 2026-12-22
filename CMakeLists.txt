@@ -64,6 +64,7 @@ add_executable(DNote
     src/app/StatusNotifierItem.cpp
     src/app/TrayController.cpp
     src/controller/AiController.cpp
+    src/controller/MarkdownTransfer.cpp
     src/controller/NoteManager.cpp
     src/platform/X11Window.cpp
     src/platform/X11Hotkey.cpp
@@ -72,6 +73,7 @@ add_executable(DNote
     src/ui/ColorDot.cpp
     src/ui/DockRail.cpp
     src/ui/EditorToolBar.cpp
+    src/ui/ExportSelectionDialog.cpp
     src/ui/IconButton.cpp
     src/ui/IconFactory.cpp
     src/ui/NoteEditor.cpp
@@ -83,6 +85,7 @@ add_executable(DNote
     src/ui/SlashMenu.cpp
     src/ui/Theme.cpp
     src/ui/Toast.cpp
+    src/ui/TransferProgressDialog.cpp
 )
 target_link_libraries(DNote PRIVATE
     dnote_model
@@ -124,6 +127,21 @@ target_link_libraries(tst_ai PRIVATE dnote_ai Qt6::Test)
 target_include_directories(tst_ai PRIVATE ${DNOTE_INCLUDE_DIRS})
 add_test(NAME tst_ai COMMAND tst_ai)
 
+add_executable(tst_transfer tests/tst_transfer.cpp
+    resources/dnote.qrc
+    src/controller/MarkdownTransfer.cpp
+    src/ui/ExportSelectionDialog.cpp
+    src/ui/IconFactory.cpp
+    src/ui/NoteEditor.cpp
+    src/ui/SlashMenu.cpp
+    src/ui/Theme.cpp
+    src/ui/TransferProgressDialog.cpp
+)
+target_link_libraries(tst_transfer PRIVATE dnote_model Qt6::Widgets Qt6::Svg Qt6::Test)
+target_include_directories(tst_transfer PRIVATE ${DNOTE_INCLUDE_DIRS})
+add_test(NAME tst_transfer COMMAND tst_transfer)
+set_tests_properties(tst_transfer PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
 add_executable(tst_editor tests/tst_editor.cpp
     resources/dnote.qrc
     src/ui/IconFactory.cpp
@@ -147,6 +165,7 @@ add_executable(tst_notemanager tests/tst_notemanager.cpp
     resources/dnote.qrc
     src/app/Notification.cpp
     src/controller/AiController.cpp
+    src/controller/MarkdownTransfer.cpp
     src/controller/NoteManager.cpp
     src/platform/X11Window.cpp
     src/ui/AiResultPopup.cpp
@@ -154,6 +173,7 @@ add_executable(tst_notemanager tests/tst_notemanager.cpp
     src/ui/ColorDot.cpp
     src/ui/DockRail.cpp
     src/ui/EditorToolBar.cpp
+    src/ui/ExportSelectionDialog.cpp
     src/ui/IconButton.cpp
     src/ui/IconFactory.cpp
     src/ui/NoteEditor.cpp
@@ -165,6 +185,7 @@ add_executable(tst_notemanager tests/tst_notemanager.cpp
     src/ui/SlashMenu.cpp
     src/ui/Theme.cpp
     src/ui/Toast.cpp
+    src/ui/TransferProgressDialog.cpp
 )
 target_link_libraries(tst_notemanager PRIVATE
     dnote_model

@@ -127,6 +127,11 @@ public:
     void replaceSelectionWithMarkdown(const QString &markdown);
 
     /**
+     * @brief Replaces the whole document with Markdown converted to rich text.
+     */
+    void loadMarkdown(const QString &markdown);
+
+    /**
      * @brief Shows/hides scrollbars for focus mode.
      */
     void setChromeVisible(bool visible);

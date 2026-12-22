@@ -14,14 +14,17 @@
 #include "Settings.h"
 #include "Theme.h"
 #include "Toast.h"
+#include "TransferProgressDialog.h"
 #include "controller/AiController.h"
 #include "mockhttpserver.h"
 
 #include <QApplication>
 #include <QClipboard>
 #include <QComboBox>
+#include <QDateTime>
 #include <QEvent>
 #include <QFile>
+#include <QFileInfo>
 #include <QHBoxLayout>
 #include <QImage>
 #include <QJsonDocument>
@@ -31,6 +34,7 @@
 #include <QLayout>
 #include <QLineEdit>
 #include <QMouseEvent>
+#include <QPointer>
 #include <QPushButton>
 #include <QScreen>
 #include <QSignalSpy>
@@ -38,6 +42,7 @@
 #include <QTextBlock>
 #include <QTextCursor>
 #include <QTextDocument>
+#include <QToolButton>
 #include <QUuid>
 
 class TestNoteManager : public QObject
@@ -1392,6 +1397,184 @@ private slots:
         QApplication::processEvents();
         QVERIFY(!popup->isVisible());
         QCOMPARE(editor->toPlainText(), QStringLiteral("待翻译"));
+    }
+
+    void markdownImportBatchMarksResultAndOpensImportedNote()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        NoteStore store(directory.path() + QStringLiteral("/data"));
+        Settings settings(directory.path() + QStringLiteral("/DNote.conf"));
+        settings.setFirstRun(false);
+        Note seed;
+        seed.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        seed.createdAt = QDateTime::currentDateTime();
+        seed.updatedAt = seed.createdAt;
+        seed.contentHtml = QStringLiteral("<p>原有便签</p>");
+        seed.plainText = QStringLiteral("原有便签");
+        QVERIFY(store.save(seed));
+
+        NoteManager manager(&store, &settings);
+        manager.load();
+        const int initialCount = manager.notes().size();
+
+        const QString goodPath = directory.path() + QStringLiteral("/good.md");
+        QFile goodFile(goodPath);
+        QVERIFY(goodFile.open(QIODevice::WriteOnly));
+        goodFile.write(QStringLiteral("# 导入测试\n\n导入正文").toUtf8());
+        goodFile.close();
+        const QString missingPath = directory.path() + QStringLiteral("/missing.md");
+
+        manager.importMarkdownFiles({goodPath, missingPath});
+        QPointer<TransferProgressDialog> dialog;
+        for (QWidget *widget : QApplication::topLevelWidgets()) {
+            if (auto *candidate = qobject_cast<TransferProgressDialog *>(widget);
+                candidate && candidate->isVisible()) {
+                dialog = candidate;
+                break;
+            }
+        }
+        QVERIFY(dialog);
+        QTRY_VERIFY_WITH_TIMEOUT(dialog->isFinished(), 3000);
+        QCOMPARE(dialog->count(), 2);
+        QCOMPARE(dialog->statusAt(0), TransferProgressDialog::Status::Success);
+        QCOMPARE(dialog->statusAt(1), TransferProgressDialog::Status::Failed);
+        QCOMPARE(dialog->statusTextAt(1), QStringLiteral("导入失败"));
+        QCOMPARE(dialog->footerText(), QStringLiteral("导入完成（成功 1，失败 1）"));
+        QVERIFY(dialog->isViewButtonVisible());
+        QCOMPARE(manager.notes().size(), initialCount + 1);
+        QString importedId;
+        for (const Note &note : manager.notes()) {
+            if (note.plainText.contains(QStringLiteral("导入测试"))) {
+                importedId = note.id;
+                break;
+            }
+        }
+        QVERIFY(!importedId.isEmpty());
+        QVERIFY(visibleWindowFor(importedId));
+        QCOMPARE(store.loadAll().size(), initialCount + 1);
+
+        auto *viewButton =
+            dialog->findChild<QPushButton *>(QStringLiteral("transferViewButton"));
+        QVERIFY(viewButton);
+        viewButton->click();
+        QApplication::processEvents();
+        QTRY_VERIFY(!dialog || !dialog->isVisible());
+    }
+
+    void markdownTransferCanCloseFinishedDialogAndRunAgain()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        NoteStore store(directory.path() + QStringLiteral("/data"));
+        Settings settings(directory.path() + QStringLiteral("/DNote.conf"));
+        settings.setFirstRun(false);
+        Note seed;
+        seed.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        seed.createdAt = QDateTime::currentDateTime();
+        seed.updatedAt = seed.createdAt;
+        seed.contentHtml = QStringLiteral("<p>seed</p>");
+        seed.plainText = QStringLiteral("seed");
+        QVERIFY(store.save(seed));
+        NoteManager manager(&store, &settings);
+        manager.load();
+        const QString mdPath = directory.path() + QStringLiteral("/one.md");
+        QFile file(mdPath);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(QStringLiteral("# 第一篇\n\n正文").toUtf8());
+        file.close();
+
+        manager.importMarkdownFiles({mdPath});
+        QPointer<TransferProgressDialog> first;
+        for (QWidget *widget : QApplication::topLevelWidgets()) {
+            if (auto *candidate = qobject_cast<TransferProgressDialog *>(widget);
+                candidate && candidate->isVisible()) {
+                first = candidate;
+                break;
+            }
+        }
+        QVERIFY(first);
+        QTRY_VERIFY_WITH_TIMEOUT(first->isFinished(), 3000);
+        QCOMPARE(first->statusAt(0), TransferProgressDialog::Status::Success);
+        // Window-manager close (Alt+F4) must go through closeEvent/cancel path.
+        first->close();
+        QApplication::processEvents();
+        QTRY_VERIFY(!first || !first->isVisible());
+
+        manager.importMarkdownFiles({mdPath});
+        QPointer<TransferProgressDialog> second;
+        for (QWidget *widget : QApplication::topLevelWidgets()) {
+            if (auto *candidate = qobject_cast<TransferProgressDialog *>(widget);
+                candidate && candidate->isVisible()) {
+                second = candidate;
+                break;
+            }
+        }
+        QVERIFY(second);
+        QTRY_VERIFY_WITH_TIMEOUT(second->isFinished(), 3000);
+        QCOMPARE(second->statusAt(0), TransferProgressDialog::Status::Success);
+        second->close();
+        QApplication::processEvents();
+        QTRY_VERIFY(!second || !second->isVisible());
+    }
+
+    void markdownExportBatchWritesMarkdownAndMarksFailure()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        NoteStore store(directory.path() + QStringLiteral("/data"));
+        Settings settings(directory.path() + QStringLiteral("/DNote.conf"));
+        settings.setFirstRun(false);
+        Note good;
+        good.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        good.createdAt = QDateTime::currentDateTime();
+        good.updatedAt = good.createdAt;
+        good.contentHtml = QStringLiteral("<h1>导出标题</h1><p>导出正文</p>");
+        good.plainText = QStringLiteral("导出标题\n导出正文");
+        QVERIFY(store.save(good));
+        Note bad;
+        bad.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        bad.createdAt = QDateTime::currentDateTime();
+        bad.updatedAt = bad.createdAt;
+        bad.contentHtml = QStringLiteral(
+            "<p><img src=\"file:///nonexistent-dnote-image.png\"></p>");
+        bad.plainText = QStringLiteral("坏便签");
+        QVERIFY(store.save(bad));
+
+        NoteManager manager(&store, &settings);
+        manager.load();
+        const QString outputDir = directory.path() + QStringLiteral("/export");
+        manager.exportNotesToDirectory({good.id, bad.id}, outputDir);
+        QPointer<TransferProgressDialog> dialog;
+        for (QWidget *widget : QApplication::topLevelWidgets()) {
+            if (auto *candidate = qobject_cast<TransferProgressDialog *>(widget);
+                candidate && candidate->isVisible()) {
+                dialog = candidate;
+                break;
+            }
+        }
+        QVERIFY(dialog);
+        QTRY_VERIFY_WITH_TIMEOUT(dialog->isFinished(), 3000);
+        QCOMPARE(dialog->count(), 2);
+        QCOMPARE(dialog->statusAt(0), TransferProgressDialog::Status::Success);
+        QCOMPARE(dialog->statusAt(1), TransferProgressDialog::Status::Failed);
+        QCOMPARE(dialog->statusTextAt(1), QStringLiteral("导出失败"));
+        QCOMPARE(dialog->footerText(), QStringLiteral("导出完成（成功 1，失败 1）"));
+        QVERIFY(dialog->isViewButtonVisible());
+        const QString exported = outputDir + QStringLiteral("/导出标题.md");
+        QVERIFY(QFileInfo::exists(exported));
+        QFile file(exported);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const QString markdown = QString::fromUtf8(file.readAll());
+        QVERIFY(markdown.contains(QStringLiteral("# 导出标题")));
+        QVERIFY(markdown.contains(QStringLiteral("导出正文")));
+
+        auto *closeButton =
+            dialog->findChild<QToolButton *>(QStringLiteral("transferCloseButton"));
+        QVERIFY(closeButton);
+        closeButton->click();
+        QApplication::processEvents();
+        QTRY_VERIFY(!dialog || !dialog->isVisible());
     }
 };
 

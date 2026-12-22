@@ -42,5 +42,6 @@
     <file>icons/lucide/underline.svg</file>
     <file>icons/lucide/undo-2.svg</file>
     <file>icons/lucide/x.svg</file>
+    <file>icons/ui/file-markdown.svg</file>
   </qresource>
 </RCC>
