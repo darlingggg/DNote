@@ -8,8 +8,8 @@ use std::{
 };
 
 use tauri::{
-    AppHandle, Emitter, EventTarget, Manager, Monitor, PhysicalPosition, WebviewUrl, WebviewWindow,
-    WebviewWindowBuilder,
+    AppHandle, Emitter, EventTarget, Manager, Monitor, PhysicalPosition, PhysicalRect,
+    PhysicalSize, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
 };
 
 use crate::store::{err, Bounds, Edge, Note, Result, Store};
@@ -18,7 +18,10 @@ const WIDTH: f64 = 380.0;
 const HEIGHT: f64 = 276.0;
 const MIN_WIDTH: f64 = 236.0;
 const MIN_HEIGHT: f64 = 176.0;
-const TAB_THICKNESS: f64 = 28.0;
+const TOP_RAIL_HEIGHT: f64 = 28.0;
+const TOP_TAB_WIDTH: f64 = 28.0;
+// The side rail includes 4 logical pixels of border and padding on each side.
+const SIDE_RAIL_WIDTH: f64 = 26.0;
 const SIDE_TAB_HEIGHT: f64 = 32.0;
 const DELETE_ZONE: &str = "delete-zone";
 const DELETE_ZONE_WIDTH: f64 = 960.0;
@@ -30,7 +33,7 @@ pub struct Desktop {
     taskbar_window: Mutex<Option<String>>,
     dragging: Mutex<Option<String>>,
     delete_zone_ready: AtomicBool,
-    docks: Mutex<BTreeMap<String, DockGroup>>,
+    docks: Mutex<BTreeMap<String, DockPlacement>>,
     presenting: Mutex<BTreeMap<String, (Edge, Option<Bounds>)>>,
     preview: Mutex<Option<(String, DockPreview)>>,
 }
@@ -300,8 +303,16 @@ pub struct DockGroup {
 struct DockPlacement {
     group: DockGroup,
     position: PhysicalPosition<i32>,
-    size: (f64, f64),
-    scale: f64,
+    size: PhysicalSize<u32>,
+    monitor: Monitor,
+}
+
+impl DockPlacement {
+    fn matches_window(&self, window: &WebviewWindow) -> Result<bool> {
+        Ok(window.outer_position().map_err(err)? == self.position
+            && window.inner_size().map_err(err)? == self.size
+            && window.scale_factor().map_err(err)? == self.monitor.scale_factor())
+    }
 }
 
 #[tauri::command]
@@ -312,7 +323,7 @@ pub fn dock_layout(window: WebviewWindow) -> Option<DockGroup> {
         .lock()
         .unwrap()
         .get(window.label())
-        .cloned()
+        .map(|placement| placement.group.clone())
 }
 
 #[tauri::command]
@@ -412,8 +423,9 @@ fn update_preview(
     let gap = (8.0 * scale).round() as i32;
     let width = (preview_width * scale).round() as i32;
     let height = (preview_height * scale).round() as i32;
-    let center_x = origin.x + (x * scale).round() as i32;
-    let center_y = origin.y + (y * scale).round() as i32;
+    let rail_scale = window.scale_factor().map_err(err)?;
+    let center_x = origin.x + (x * rail_scale).round() as i32;
+    let center_y = origin.y + (y * rail_scale).round() as i32;
     let (x, y) = match group.edge {
         Edge::Left => (origin.x + size.width as i32 + gap, center_y - height / 2),
         Edge::Right => (origin.x - width - gap, center_y - height / 2),
@@ -431,10 +443,12 @@ fn update_preview(
         note,
         edge: group.edge,
     };
+    let position = PhysicalPosition::new(x, y);
+    let size = PhysicalSize::new(width as u32, height as u32);
     *desktop.preview.lock().unwrap() = Some((window.label().into(), content.clone()));
 
     if let Some(preview) = app.get_webview_window(LABEL) {
-        set_window_bounds(&preview, x, y, preview_width, preview_height, scale)?;
+        set_dock_bounds(&preview, position, size, scale)?;
         preview
             .emit_to(
                 EventTarget::webview_window(LABEL),
@@ -459,7 +473,7 @@ fn update_preview(
             .build()
             .map_err(err)?;
         preview.set_ignore_cursor_events(true).map_err(err)?;
-        set_window_bounds(&preview, x, y, preview_width, preview_height, scale)?;
+        set_dock_bounds(&preview, position, size, scale)?;
     }
     Ok(())
 }
@@ -538,7 +552,7 @@ fn dock_placements(app: &AppHandle) -> Result<BTreeMap<String, DockPlacement>> {
                 DockGroup {
                     edge,
                     tab_length: if edge == Edge::Top {
-                        TAB_THICKNESS
+                        TOP_TAB_WIDTH
                     } else {
                         SIDE_TAB_HEIGHT
                     },
@@ -551,66 +565,94 @@ fn dock_placements(app: &AppHandle) -> Result<BTreeMap<String, DockPlacement>> {
     Ok(groups
         .into_iter()
         .map(|(label, (monitor, group))| {
-            let area = monitor.work_area();
-            let scale = monitor.scale_factor();
-            let top = group.edge == Edge::Top;
-            let available = if top {
-                area.size.width
-            } else {
-                area.size.height
-            };
-            let length = (8.0 + group.notes.len() as f64 * (group.tab_length + 3.0) - 3.0)
-                .min((available as f64 / scale - 20.0).max(group.tab_length + 8.0));
-            let thickness = (TAB_THICKNESS * scale).round() as i32;
-            let center = ((available as f64 - length * scale) / 2.0).max(0.0).round() as i32;
-            let position = match group.edge {
-                Edge::Top => PhysicalPosition::new(area.position.x + center, area.position.y + 2),
-                Edge::Left => PhysicalPosition::new(area.position.x + 2, area.position.y + center),
-                Edge::Right => PhysicalPosition::new(
-                    area.position.x + area.size.width as i32 - thickness - 2,
-                    area.position.y + center,
-                ),
-            };
-            let size = if top {
-                (length, TAB_THICKNESS)
-            } else {
-                (TAB_THICKNESS, length)
-            };
+            let (position, size) = dock_bounds(
+                group.edge,
+                group.tab_length,
+                group.notes.len(),
+                monitor.work_area(),
+                monitor.scale_factor(),
+            );
             (
                 label,
                 DockPlacement {
                     group,
                     position,
                     size,
-                    scale,
+                    monitor,
                 },
             )
         })
         .collect())
 }
 
+fn dock_bounds(
+    edge: Edge,
+    tab_length: f64,
+    count: usize,
+    area: &PhysicalRect<i32, u32>,
+    scale: f64,
+) -> (PhysicalPosition<i32>, PhysicalSize<u32>) {
+    let available = if edge == Edge::Top {
+        area.size.width
+    } else {
+        area.size.height
+    };
+    let length = (8.0 + count as f64 * (tab_length + 3.0) - 3.0)
+        .min((available as f64 / scale - 20.0).max(tab_length + 8.0));
+    let length = (length * scale).ceil() as u32;
+    let thickness = if edge == Edge::Top {
+        TOP_RAIL_HEIGHT
+    } else {
+        SIDE_RAIL_WIDTH
+    };
+    let thickness = (thickness * scale).round() as u32;
+    let center = (available.saturating_sub(length) / 2) as i32;
+    match edge {
+        Edge::Top => (
+            PhysicalPosition::new(area.position.x + center, area.position.y + 2),
+            PhysicalSize::new(length, thickness),
+        ),
+        Edge::Left => (
+            PhysicalPosition::new(area.position.x + 2, area.position.y + center),
+            PhysicalSize::new(thickness, length),
+        ),
+        Edge::Right => (
+            PhysicalPosition::new(
+                area.position.x + area.size.width as i32 - thickness as i32 - 2,
+                area.position.y + center,
+            ),
+            PhysicalSize::new(thickness, length),
+        ),
+    }
+}
+
 fn sync_docks(app: &AppHandle) -> Result<()> {
     let placements = dock_placements(app)?;
     let desktop = app.state::<Desktop>();
-    let previous = desktop.docks.lock().unwrap().clone();
-    for label in previous
+    let removed: Vec<_> = desktop
+        .docks
+        .lock()
+        .unwrap()
         .keys()
         .filter(|label| !placements.contains_key(*label))
-    {
-        desktop.docks.lock().unwrap().remove(label);
-        if let Some(window) = app.get_webview_window(label) {
+        .cloned()
+        .collect();
+    for label in removed {
+        desktop.docks.lock().unwrap().remove(&label);
+        if let Some(window) = app.get_webview_window(&label) {
+            update_preview(window.clone(), None, None)?;
             window.hide().map_err(err)?;
         }
     }
     for (label, placement) in placements {
-        let changed = previous.get(&label) != Some(&placement.group);
+        let scale = placement.monitor.scale_factor();
         let window = if let Some(window) = app.get_webview_window(&label) {
             window
         } else {
+            let size = placement.size.to_logical::<f64>(scale);
             WebviewWindowBuilder::new(app, &label, WebviewUrl::App("index.html".into()))
                 .title("DNote 便签 · 收纳")
-                .inner_size(placement.size.0, placement.size.1)
-                .min_inner_size(placement.size.0, placement.size.1)
+                .inner_size(size.width, size.height)
                 .decorations(false)
                 .transparent(true)
                 .shadow(false)
@@ -624,38 +666,19 @@ fn sync_docks(app: &AppHandle) -> Result<()> {
                 .build()
                 .map_err(err)?
         };
-        let (width, height) = placement.size;
-        let size = window.inner_size().map_err(err)?;
-        let position = window.outer_position().map_err(err)?;
-        if changed
-            || position != placement.position
-            || size.width != (width * placement.scale).round() as u32
-            || size.height != (height * placement.scale).round() as u32
-        {
-            window
-                .set_min_size(Some(tauri::LogicalSize::new(width, height)))
-                .map_err(err)?;
-            set_window_bounds(
-                &window,
-                placement.position.x,
-                placement.position.y,
-                width,
-                height,
-                placement.scale,
-            )?;
+        if !placement.matches_window(&window)? {
+            update_preview(window.clone(), None, None)?;
+            set_dock_bounds(&window, placement.position, placement.size, scale)?;
         }
-        if changed {
-            desktop
-                .docks
-                .lock()
-                .unwrap()
-                .insert(label.clone(), placement.group.clone());
+        let group = placement.group.clone();
+        let previous = desktop
+            .docks
+            .lock()
+            .unwrap()
+            .insert(label.clone(), placement);
+        if previous.is_none_or(|previous| previous.group != group) {
             window
-                .emit_to(
-                    EventTarget::webview_window(&label),
-                    "dock-layout",
-                    placement.group,
-                )
+                .emit_to(EventTarget::webview_window(&label), "dock-layout", group)
                 .map_err(err)?;
         }
     }
@@ -726,23 +749,70 @@ fn set_window_bounds(
     height: f64,
     scale: f64,
 ) -> Result<()> {
+    set_physical_window_bounds(
+        window,
+        PhysicalPosition::new(x, y),
+        tauri::LogicalSize::new(width, height).to_physical(scale),
+        false,
+    )
+}
+
+#[cfg(windows)]
+fn set_dock_bounds(
+    window: &WebviewWindow,
+    position: PhysicalPosition<i32>,
+    size: PhysicalSize<u32>,
+    scale: f64,
+) -> Result<()> {
+    let dpi_changes = window.scale_factor().map_err(err)? != scale
+        && window.outer_position().map_err(err)? != position;
+    set_physical_window_bounds(window, position, size, dpi_changes)
+}
+
+#[cfg(windows)]
+fn set_physical_window_bounds(
+    window: &WebviewWindow,
+    position: PhysicalPosition<i32>,
+    size: PhysicalSize<u32>,
+    move_first: bool,
+) -> Result<()> {
     use windows::Win32::{
         Foundation::HWND,
-        UI::WindowsAndMessaging::{SetWindowPos, SWP_NOACTIVATE, SWP_NOOWNERZORDER, SWP_NOZORDER},
+        UI::WindowsAndMessaging::{
+            SetWindowPos, SWP_NOACTIVATE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER,
+        },
     };
     let hwnd = HWND(window.hwnd().map_err(err)?.0);
+    let flags = SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOZORDER;
+    let PhysicalPosition { x, y } = position;
     unsafe {
+        // A cross-DPI move can synchronously apply the WM_DPICHANGED suggested rectangle.
+        // Let that finish before setting the final size in the destination monitor's pixels.
+        if move_first {
+            SetWindowPos(hwnd, None, x, y, 0, 0, flags | SWP_NOSIZE).map_err(err)?;
+        }
         SetWindowPos(
             hwnd,
             None,
             x,
             y,
-            (width * scale).round() as i32,
-            (height * scale).round() as i32,
-            SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOZORDER,
+            size.width as i32,
+            size.height as i32,
+            flags,
         )
     }
     .map_err(err)
+}
+
+#[cfg(not(windows))]
+fn set_dock_bounds(
+    window: &WebviewWindow,
+    position: PhysicalPosition<i32>,
+    size: PhysicalSize<u32>,
+    _scale: f64,
+) -> Result<()> {
+    window.set_position(position).map_err(err)?;
+    window.set_size(size).map_err(err)
 }
 
 #[cfg(not(windows))]
@@ -875,6 +945,35 @@ impl DeleteZone {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn side_dock_keeps_its_logical_width_and_fits_both_tabs_at_each_scale() {
+        let area = PhysicalRect {
+            position: PhysicalPosition::new(-1920, 80),
+            size: PhysicalSize::new(1920, 1040),
+        };
+        for (scale, width, height) in [(1.0, 26, 75), (1.25, 33, 94), (1.5, 39, 113)] {
+            let (left, size) = dock_bounds(Edge::Left, SIDE_TAB_HEIGHT, 2, &area, scale);
+            let (right, right_size) = dock_bounds(Edge::Right, SIDE_TAB_HEIGHT, 2, &area, scale);
+            assert_eq!(size, PhysicalSize::new(width, height));
+            assert_eq!(right_size, size);
+            assert_eq!(left.x, -1918);
+            assert_eq!(right.x + width as i32, -2);
+            assert_eq!(left.y, 80 + (1040 - height as i32) / 2);
+            assert_eq!(right.y, left.y);
+        }
+    }
+
+    #[test]
+    fn top_dock_with_many_tabs_stays_inside_the_monitor_work_area() {
+        let area = PhysicalRect {
+            position: PhysicalPosition::new(1920, -1024),
+            size: PhysicalSize::new(1280, 984),
+        };
+        let (position, size) = dock_bounds(Edge::Top, TOP_TAB_WIDTH, 100, &area, 1.5);
+        assert_eq!(size, PhysicalSize::new(1250, 42));
+        assert_eq!(position, PhysicalPosition::new(1935, -1022));
+    }
 
     #[test]
     fn delete_zone_checks_the_note_bottom_and_horizontal_center() {
@@ -1145,6 +1244,36 @@ pub fn sample_windows(app: &AppHandle) {
     });
     sync_taskbar(app, recent);
     let desktop = app.state::<Desktop>();
+    let dock_geometry_changed = desktop
+        .docks
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|(label, placement)| {
+            let Some(window) = app.get_webview_window(label) else {
+                return true;
+            };
+            if !placement.matches_window(&window).unwrap_or(false) {
+                return true;
+            }
+            window
+                .current_monitor()
+                .ok()
+                .flatten()
+                .is_none_or(|monitor| {
+                    let area = monitor.work_area();
+                    let previous = placement.monitor.work_area();
+                    monitor.position() != placement.monitor.position()
+                        || monitor.scale_factor() != placement.monitor.scale_factor()
+                        || area.position != previous.position
+                        || area.size != previous.size
+                })
+        });
+    if dock_geometry_changed {
+        if let Err(error) = sync_docks(app) {
+            let _ = app.emit("app-error", error);
+        }
+    }
     let dragging = desktop.dragging.lock().unwrap().clone();
     let mut updates = Vec::new();
     for (id, last_bounds, edge) in notes {

@@ -406,6 +406,10 @@ svg { flex: none; width: 16px; height: 16px; stroke-width: 1.8; }
 .dock-tab:active { transform: scale(.9); }
 .dock-tab:focus-visible { outline-offset: -2px; }
 .dock-task-count { color: var(--ink, #25252a); font-size: 8px; font-weight: 750; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.dock-rail:not([data-edge="top"]) .dock-task-count[data-compact="true"] {
+  font-size: 7px;
+  letter-spacing: -.2px;
+}
 .dock-preview {
   display: flex;
   align-items: center;
