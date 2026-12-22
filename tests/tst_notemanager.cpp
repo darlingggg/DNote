@@ -1902,6 +1902,17 @@ private slots:
         QApplication::processEvents();
         auto *edit = window.findChild<QLineEdit *>(QStringLiteral("recallQuestionEdit"));
         QVERIFY(edit);
+        RecallSource source;
+        source.index = 2;
+        source.title = QStringLiteral("来源标题");
+        source.snippet = QStringLiteral("来源摘要");
+        window.showAnswer(QStringLiteral("回答 [2]"), {source});
+        bool foundNumberedSource = false;
+        for (QLabel *label : window.findChildren<QLabel *>()) {
+            if (label->text() == QStringLiteral("[2] 来源标题"))
+                foundNumberedSource = true;
+        }
+        QVERIFY(foundNumberedSource);
         QSignalSpy submitted(&window, &RecallWindow::questionSubmitted);
         QSignalSpy cancelled(&window, &RecallWindow::cancelRequested);
         window.setQuestionText(QString(1500, QLatin1Char('a')));

@@ -27,6 +27,7 @@ bool isStopSingleCjk(const QString &token)
         QChar(0x7684), QChar(0x4e86), QChar(0x548c), QChar(0x662f), QChar(0x5728), // 的了和是在
         QChar(0x6709), QChar(0x5c31), QChar(0x4e0d), QChar(0x4e5f), QChar(0x90fd), // 有就不也都
         QChar(0x5f88), QChar(0x8fd9), QChar(0x90a3),                                 // 很这那
+        QChar(0x4e8b), QChar(0x8bb2), QChar(0x8bf4), QChar(0x770b),                 // 事讲说看
     };
     return token.size() == 1 && isCjk(token.at(0)) && stops.contains(token.at(0));
 }
@@ -548,11 +549,34 @@ MemoryQuery parseMemoryQuery(const QString &question, const QDate &today)
         QStringLiteral("说的是"), QStringLiteral("说的"), QStringLiteral("提到的"),
         QStringLiteral("提到"), QStringLiteral("文章"), QStringLiteral("便签"),
         QStringLiteral("笔记"), QStringLiteral("内容"), QStringLiteral("事情"),
-        QStringLiteral("事儿"), QStringLiteral("东西"), QStringLiteral("是什么"),
-        QStringLiteral("什么"), QStringLiteral("回忆"), QStringLiteral("搜索"),
+        QStringLiteral("事儿"), QStringLiteral("东西"), QStringLiteral("是什么来着"),
+        QStringLiteral("是什么"), QStringLiteral("什么"), QStringLiteral("回忆"),
+        QStringLiteral("搜索"), QStringLiteral("来着"), QStringLiteral("以及"),
+        QStringLiteral("相关记录"), QStringLiteral("有关记录"),
+        QStringLiteral("相关便签"), QStringLiteral("有关便签"),
+        QStringLiteral("相关内容"), QStringLiteral("有关内容"),
     };
-    for (const QString &filler : fillers)
+    QStringList orderedFillers = fillers;
+    std::sort(orderedFillers.begin(), orderedFillers.end(),
+              [](const QString &a, const QString &b) { return a.size() > b.size(); });
+    for (const QString &filler : orderedFillers)
         working.replace(filler, QStringLiteral(" "));
+    // Strip only conversational wrappers around the real query terms; avoid
+    // globally deleting characters such as 的/和 so words like 过程/在线 stay.
+    static const QRegularExpression recordPrefix(QStringLiteral(
+        "^\\s*记录(?:的|过|了)?(?=[\\s和与跟及]|[A-Za-z0-9]|$)"));
+    working.replace(recordPrefix, QStringLiteral(" "));
+    static const QRegularExpression relatedLatinConnector(QStringLiteral(
+        "(?:和|与|跟|同)\\s*([A-Za-z0-9_.+#-]{2,})\\s*"
+        "(?:相关|有关)(?:的)?(?:记录|便签|内容|资料)?"));
+    working.replace(relatedLatinConnector, QStringLiteral(" \\1 "));
+    static const QRegularExpression relatedLatinSuffix(QStringLiteral(
+        "([A-Za-z0-9_.+#-]{2,})\\s*(?:相关|有关)(?:的)?(?:记录|便签|内容|资料)?"));
+    working.replace(relatedLatinSuffix, QStringLiteral(" \\1 "));
+    static const QRegularExpression relatedCjk(QStringLiteral(
+        "([\\x{4e00}-\\x{9fff}]{2,}?)\\s*(?:相关|有关)(?![系数联性度于])"
+        "(?:的)?(?:记录|便签|内容|资料)?"));
+    working.replace(relatedCjk, QStringLiteral(" \\1 "));
     static const QRegularExpression particles(QStringLiteral("[吗呢啊吧嘛]"));
     working.replace(particles, QStringLiteral(" "));
     static const QRegularExpression punctuation(

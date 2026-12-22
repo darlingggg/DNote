@@ -68,7 +68,7 @@ cmake --build build-deb --target package
 sudo apt install ./build-deb/dnote_<版本>_<架构>.deb
 ```
 
-生成的 deb 固定输出到 `build-deb/dnote_<版本>_<架构>.deb`（当前 amd64 为 `build-deb/dnote_0.6.46_amd64.deb`）。
+生成的 deb 固定输出到 `build-deb/dnote_<版本>_<架构>.deb`（当前 amd64 为 `build-deb/dnote_0.6.47_amd64.deb`）。
 
 安装后可从应用菜单启动 DNote，或直接执行 `DNote`。
 

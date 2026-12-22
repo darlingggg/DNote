@@ -16,6 +16,7 @@ struct MemorySearchHit;
  */
 struct RecallSource
 {
+    int index = 0;   ///< Original 1-based source number used in the answer.
     QString noteId;  ///< Source note UUID.
     QString title;   ///< Note title derived from its plain text.
     QString date;    ///< Event date or note creation date, YYYY-MM-DD.

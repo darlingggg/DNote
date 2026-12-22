@@ -225,6 +225,46 @@ private slots:
             parseMemoryQuery(QStringLiteral("2026年12月21日 C++ 笔记"), today);
         QVERIFY(cppQuery.keywords.contains(QStringLiteral("C++")));
         QVERIFY(memorySearchTokens(cppQuery.searchText).contains(QStringLiteral("c++")));
+
+        const MemoryQuery genericQuestion =
+            parseMemoryQuery(QStringLiteral("之前记录的和dtk相关的内容是什么来着"), today);
+        QCOMPARE(genericQuestion.searchText, QStringLiteral("dtk"));
+        const QStringList genericTokens = memorySearchTokens(genericQuestion.searchText);
+        QVERIFY(genericTokens.contains(QStringLiteral("dtk")));
+        QVERIFY(!genericTokens.contains(QStringLiteral("记录")));
+        QVERIFY(!genericTokens.contains(QStringLiteral("相关")));
+        QVERIFY(!genericTokens.contains(QStringLiteral("来着")));
+        QVERIFY(!genericTokens.contains(QStringLiteral("的和")));
+
+        // Common content words containing stop-looking characters stay intact.
+        const QStringList intactWords = {
+            QStringLiteral("过程"), QStringLiteral("在线会议"), QStringLiteral("现在"),
+            QStringLiteral("了解"), QStringLiteral("参与"), QStringLiteral("和平"),
+            QStringLiteral("有效"), QStringLiteral("有事"), QStringLiteral("记录仪的用法"),
+            QStringLiteral("相关系数"), QStringLiteral("计算相关系数"),
+        };
+        for (const QString &word : intactWords) {
+            const MemoryQuery parsed = parseMemoryQuery(word, today);
+            QCOMPARE(memorySearchTokens(parsed.searchText), memorySearchTokens(word));
+        }
+
+        // Topic words ending before 相关/有关 keep the topic and drop 相关.
+        const QList<QPair<QString, QString>> relatedCases = {
+            {QStringLiteral("同事相关的内容是什么来着"), QStringLiteral("同事")},
+            {QStringLiteral("和同事相关的内容是什么来着"), QStringLiteral("同事")},
+            {QStringLiteral("同学相关的记录"), QStringLiteral("同学")},
+            {QStringLiteral("和平相关的内容"), QStringLiteral("和平")},
+            {QStringLiteral("与会相关的记录"), QStringLiteral("与会")},
+            {QStringLiteral("杭州相关内容是什么来着"), QStringLiteral("杭州")},
+        };
+        for (const auto &entry : relatedCases) {
+            const MemoryQuery parsed = parseMemoryQuery(entry.first, today);
+            const QStringList tokens = memorySearchTokens(parsed.searchText);
+            QVERIFY2(tokens.contains(entry.second),
+                     qPrintable(entry.first + QStringLiteral(" -> ") + parsed.searchText));
+            QVERIFY2(!tokens.contains(QStringLiteral("相关")),
+                     qPrintable(entry.first + QStringLiteral(" -> ") + parsed.searchText));
+        }
     }
 
     void storeSearchFiltersDateAndSearchesFullTextFallback()
@@ -405,11 +445,125 @@ private slots:
         QVERIFY(answer.contains(QStringLiteral("SQLite")));
         const QList<RecallSource> sources = recall.sources();
         QCOMPARE(sources.size(), 1);
+        QCOMPARE(sources.first().index, 1);
         QCOMPARE(sources.first().noteId, note.id);
         QCOMPARE(sources.first().title, QStringLiteral("SQLite 存储迁移讨论"));
         QCOMPARE(sources.first().date, QStringLiteral("2026-12-21"));
         QVERIFY(sources.first().snippet.contains(QStringLiteral("SQLite")));
         QCOMPARE(store.memoryCount(), 1);
+    }
+
+    void searchIgnoresConversationalFillersForUnrelatedNotes()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        NoteStore notes(directory.path());
+        Note dtk = makeNote(QStringLiteral("DTK 控件库"));
+        Note okr = makeNote(QStringLiteral("OKR 进展"));
+        Note git = makeNote(QStringLiteral("git skills"));
+        QVERIFY(notes.save(dtk));
+        QVERIFY(notes.save(okr));
+        QVERIFY(notes.save(git));
+        MemoryStore store(notes.databasePath());
+        addMemory(&store, dtk.id, dtk.plainText,
+                  makeEpisode(QStringLiteral("dtkwidget 是 Qt 之上封装的 DDE 风格控件库"),
+                              QStringLiteral("2026-12-22"),
+                              {QStringLiteral("dtk"), QStringLiteral("dtkwidget")}));
+        addMemory(&store, okr.id, okr.plainText,
+                  makeEpisode(QStringLiteral("记录了本周 OKR 进展、任务与 Bug 修复情况"),
+                              QStringLiteral("2026-12-11")));
+        addMemory(&store, git.id, git.plainText,
+                  makeEpisode(QStringLiteral("便签主题为 git skills，未记录具体技能或操作细节"),
+                              QStringLiteral("2026-12-18")));
+
+        const MemoryQuery query = parseMemoryQuery(
+            QStringLiteral("之前记录的和dtk相关的内容是什么来着"), QDate(2026, 12, 22));
+        const QList<MemorySearchHit> hits = store.searchMemories(query);
+        QCOMPARE(hits.size(), 1);
+        QCOMPARE(hits.first().memory.noteId, dtk.id);
+    }
+
+    void recallFiltersSourcesByCitationsAndPromptForbidsUnrelated()
+    {
+        MockHttpServer server;
+        QVERIFY(server.listen());
+        QStringList userPrompts;
+        QString systemPrompt;
+        QString reply = QStringLiteral("第二条记录提到了 dtk [2]。");
+        server.responder = [&](const QByteArray &body) {
+            const QJsonObject request = requestJson(body);
+            systemPrompt = messageContent(request, 0);
+            userPrompts.append(messageContent(request, 1));
+            return MockResponse{200, apiSuccessBody(reply).toUtf8(), QByteArray(), 0};
+        };
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const QString configPath = directory.path() + QStringLiteral("/opencode.json");
+        const QString selectionPath = directory.path() + QStringLiteral("/ai.json");
+        writeProviderConfig(configPath, server.port());
+        writeSelection(selectionPath);
+
+        NoteStore notes(directory.path() + QStringLiteral("/data"));
+        Note first = makeNote(QStringLiteral("第一条记录"));
+        Note second = makeNote(QStringLiteral("第二条记录"));
+        QVERIFY(notes.save(first));
+        QVERIFY(notes.save(second));
+        MemoryStore store(notes.databasePath());
+        MemoryItem firstMemory = makeEpisode(QStringLiteral("第一条记录"), QStringLiteral("2026-12-22"));
+        firstMemory.title = QStringLiteral("dtk 摘要");
+        firstMemory.keywords = {QStringLiteral("dtk")};
+        addMemory(&store, first.id, first.plainText, firstMemory);
+        MemoryItem secondMemory = makeEpisode(QStringLiteral("dtk 第二条记录"),
+                                              QStringLiteral("2026-12-22"));
+        secondMemory.title = QStringLiteral("普通摘要");
+        addMemory(&store, second.id, second.plainText, secondMemory);
+
+        MemoryRecall recall(&store);
+        recall.setOpenCodeConfigPath(configPath);
+        recall.setSelectionStorePath(selectionPath);
+        QSignalSpy finishedSpy(&recall, &MemoryRecall::finished);
+        QSignalSpy failedSpy(&recall, &MemoryRecall::failed);
+        recall.ask(QStringLiteral("dtk"));
+        QTRY_COMPARE_WITH_TIMEOUT(finishedSpy.count(), 1, 3000);
+        QCOMPARE(failedSpy.count(), 0);
+        QVERIFY(systemPrompt.contains(QStringLiteral("不要提及、列举或引用无关便签")));
+        QVERIFY(userPrompts.first().contains(QStringLiteral("dtk 摘要")));
+        QVERIFY(userPrompts.first().contains(QStringLiteral("普通摘要")));
+        QList<RecallSource> sources = recall.sources();
+        QCOMPARE(sources.size(), 1);
+        QCOMPARE(sources.first().index, 2);
+        QCOMPARE(sources.first().noteId, second.id);
+
+        // Multiple citations keep all cited sources in original order.
+        reply = QStringLiteral("两条记录都提到了 dtk [1][2]。");
+        recall.ask(QStringLiteral("dtk"));
+        QTRY_COMPARE_WITH_TIMEOUT(finishedSpy.count(), 2, 3000);
+        sources = recall.sources();
+        QCOMPARE(sources.size(), 2);
+        QCOMPARE(sources.at(0).index, 1);
+        QCOMPARE(sources.at(0).noteId, first.id);
+        QCOMPARE(sources.at(1).index, 2);
+        QCOMPARE(sources.at(1).noteId, second.id);
+
+        // A model answer without citations falls back to the top source only.
+        reply = QStringLiteral("我在便签里找到了 dtk 的记录。");
+        recall.ask(QStringLiteral("dtk"));
+        QTRY_COMPARE_WITH_TIMEOUT(finishedSpy.count(), 3, 3000);
+        sources = recall.sources();
+        QCOMPARE(sources.size(), 1);
+        QCOMPARE(sources.first().index, 1);
+        QCOMPARE(sources.first().noteId, first.id);
+
+        // An explicit not-found answer clears the source list.
+        reply = QStringLiteral("我记得的便签里没有找到相关内容。");
+        recall.ask(QStringLiteral("dtk"));
+        QTRY_COMPARE_WITH_TIMEOUT(finishedSpy.count(), 4, 3000);
+        QVERIFY(recall.sources().isEmpty());
+
+        reply = QStringLiteral("未找到与 dtk 相关的记录。");
+        recall.ask(QStringLiteral("dtk"));
+        QTRY_COMPARE_WITH_TIMEOUT(finishedSpy.count(), 5, 3000);
+        QVERIFY(recall.sources().isEmpty());
     }
 
     void recallPlansQueryOnlyWhenLocalSearchFindsNothing()

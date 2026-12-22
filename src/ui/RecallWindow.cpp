@@ -272,7 +272,8 @@ void RecallWindow::addSourceCard(const RecallSource &source, int index)
     layout->setSpacing(10);
     auto *texts = new QVBoxLayout;
     texts->setSpacing(3);
-    auto *title = new QLabel(QStringLiteral("[%1] %2").arg(index + 1).arg(source.title), frame);
+    const int number = source.index > 0 ? source.index : index + 1;
+    auto *title = new QLabel(QStringLiteral("[%1] %2").arg(number).arg(source.title), frame);
     title->setTextFormat(Qt::PlainText);
     title->setStyleSheet(QStringLiteral("color: #2B2B2B; font-size: 13px; font-weight: 600;"));
     title->setWordWrap(true);
