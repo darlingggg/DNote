@@ -723,6 +723,100 @@ private slots:
             QVERIFY(QFile::setPermissions(path,
                                           QFileDevice::ReadOwner | QFileDevice::WriteOwner));
     }
+    void archiveEmptyNoteDeletesWithoutEnteringArchive()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        NoteStore store(directory.path());
+        Settings settings(directory.path() + QStringLiteral("/DNote.conf"));
+        settings.setFirstRun(false);
+        Note empty;
+        empty.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        empty.createdAt = QDateTime::currentDateTime();
+        empty.updatedAt = empty.createdAt;
+        QVERIFY(store.save(empty));
+
+        NoteManager manager(&store, &settings);
+        manager.load();
+        QCOMPARE(manager.notes().size(), 1);
+        QVERIFY(visibleWindowFor(empty.id));
+
+        manager.archiveNote(empty.id);
+        QCOMPARE(manager.notes().size(), 0);
+        QCOMPARE(manager.archivedCount(), 0);
+        QVERIFY(store.loadAll().isEmpty());
+        QApplication::processEvents();
+        QVERIFY(!visibleWindowFor(empty.id));
+    }
+
+    void archiveNoteIgnoresStaleAttachmentWhenContentEmpty()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        NoteStore store(directory.path());
+        Settings settings(directory.path() + QStringLiteral("/DNote.conf"));
+        settings.setFirstRun(false);
+        Note empty;
+        empty.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        empty.createdAt = QDateTime::currentDateTime();
+        empty.updatedAt = empty.createdAt;
+        // Simulate an image removed in the editor before closeWindow cleanup.
+        empty.attachments = {directory.path() + QStringLiteral("/stale.png")};
+        QVERIFY(store.save(empty));
+
+        NoteManager manager(&store, &settings);
+        manager.load();
+        manager.archiveNote(empty.id);
+        QCOMPARE(manager.notes().size(), 0);
+        QCOMPARE(manager.archivedCount(), 0);
+        QVERIFY(store.loadAll().isEmpty());
+    }
+
+    void archiveUsesLatestFlushedEditorContent()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        NoteStore store(directory.path());
+        Settings settings(directory.path() + QStringLiteral("/DNote.conf"));
+        settings.setFirstRun(false);
+        Note filled;
+        filled.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        filled.createdAt = QDateTime::currentDateTime();
+        filled.updatedAt = filled.createdAt;
+        filled.contentHtml = QStringLiteral("<p>临时内容</p>");
+        filled.plainText = QStringLiteral("临时内容");
+        QVERIFY(store.save(filled));
+
+        NoteManager manager(&store, &settings);
+        manager.load();
+        NoteWindow *window = visibleWindowFor(filled.id);
+        QVERIFY(window);
+        NoteEditor *editor = window->findChild<NoteEditor *>();
+        QVERIFY(editor);
+        // Clear in the editor and archive before the 500 ms save timer fires:
+        // the flushed snapshot is empty, so the note must be deleted.
+        editor->clear();
+        manager.archiveNote(filled.id);
+        QCOMPARE(manager.notes().size(), 0);
+        QVERIFY(store.loadAll().isEmpty());
+
+        // A brand-new empty note with unsaved typing must be archived, not lost.
+        manager.createNote();
+        QCOMPARE(manager.notes().size(), 1);
+        const QString id = manager.notes().first().id;
+        NoteWindow *newWindow = visibleWindowFor(id);
+        QVERIFY(newWindow);
+        NoteEditor *newEditor = newWindow->findChild<NoteEditor *>();
+        QVERIFY(newEditor);
+        newEditor->insertPlainText(QStringLiteral("刚刚输入"));
+        manager.archiveNote(id);
+        QCOMPARE(manager.archivedCount(), 1);
+        const QList<Note> archived = store.loadAll();
+        QCOMPARE(archived.size(), 1);
+        QVERIFY(archived.first().archived);
+        QVERIFY(archived.first().plainText.contains(QStringLiteral("刚刚输入")));
+    }
+
     void emptyNotesSkipDeleteConfirmation()
     {
         Note empty;

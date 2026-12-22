@@ -103,7 +103,7 @@ public:
     void handleCommand(const QString &command);
 
     /**
-     * @brief Archives a note and shows the undo toast.
+     * @brief Archives a note and shows the undo toast; empty notes are deleted.
      */
     void archiveNote(const QString &id);
 

@@ -62,6 +62,18 @@ void applyNoteSnapshot(Note &stored, const Note &snapshot)
     stored.updatedAt = snapshot.updatedAt;
 }
 
+// Attachments are cleaned only after a window closes, so an empty document can
+// still list an attachment that the user just removed. Ignore that stale list
+// when deciding whether archiving should delete the note.
+bool hasEmptyArchiveContent(const Note &note)
+{
+    if (!note.plainText.trimmed().isEmpty())
+        return false;
+    const QString html = note.contentHtml.toLower();
+    return !html.contains(QStringLiteral("<img")) && !html.contains(QStringLiteral("<table"))
+        && !html.contains(QStringLiteral("<hr"));
+}
+
 } // namespace
 
 NoteManager::NoteManager(NoteStore *store, Settings *settings, QObject *parent)
@@ -387,8 +399,21 @@ void NoteManager::archiveNote(const QString &id)
         return;
     if (NoteWindow *window = m_windows.value(id))
         window->flushSave();
-    closeWindow(id);
     // Re-find: the window flush above may have rewritten the stored note.
+    note = findNote(id);
+    if (!note)
+        return;
+    // An empty note has no content worth archiving: remove it directly instead
+    // of letting blank entries accumulate in the archive list.
+    if (hasEmptyArchiveContent(*note)) {
+        if (!deleteNotePermanently(id)) {
+            QMessageBox::warning(m_windows.value(id), QStringLiteral("删除失败"),
+                                 QStringLiteral("便签文件无法删除，请检查磁盘权限或空间。"));
+        }
+        return;
+    }
+    closeWindow(id);
+    // Re-find again after closing the window, which may reconcile attachments.
     note = findNote(id);
     if (!note)
         return;
