@@ -125,6 +125,17 @@ void Settings::setFirstRun(bool firstRun)
     m_settings.sync();
 }
 
+bool Settings::memoryEnabled() const
+{
+    return m_settings.value(QStringLiteral("memory/enabled"), true).toBool();
+}
+
+void Settings::setMemoryEnabled(bool enabled)
+{
+    m_settings.setValue(QStringLiteral("memory/enabled"), enabled);
+    m_settings.sync();
+}
+
 void Settings::sync()
 {
     m_settings.sync();

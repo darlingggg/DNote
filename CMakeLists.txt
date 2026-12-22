@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(DNote VERSION 0.6.43 LANGUAGES CXX)
+project(DNote VERSION 0.6.44 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -39,6 +39,7 @@ add_library(dnote_model STATIC
     src/model/Note.cpp
     src/model/NoteStore.cpp
     src/model/Settings.cpp
+    src/model/SqliteConnection.cpp
     src/controller/ReminderScheduler.cpp
 )
 target_include_directories(dnote_model PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
@@ -52,6 +53,14 @@ add_library(dnote_ai STATIC
 )
 target_include_directories(dnote_ai PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(dnote_ai PUBLIC dnote_util Qt6::Core Qt6::Network)
+
+add_library(dnote_memory STATIC
+    src/memory/MemoryExtractor.cpp
+    src/memory/MemoryPrompts.cpp
+    src/memory/MemoryStore.cpp
+)
+target_include_directories(dnote_memory PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(dnote_memory PUBLIC dnote_model dnote_ai Qt6::Core Qt6::Network Qt6::Sql)
 
 add_executable(DNote
     resources/dnote.qrc
@@ -90,6 +99,7 @@ add_executable(DNote
 target_link_libraries(DNote PRIVATE
     dnote_model
     dnote_ai
+    dnote_memory
     Qt6::Widgets
     Qt6::Gui
     Qt6::Core
@@ -126,6 +136,11 @@ add_executable(tst_ai tests/tst_ai.cpp
 target_link_libraries(tst_ai PRIVATE dnote_ai Qt6::Test)
 target_include_directories(tst_ai PRIVATE ${DNOTE_INCLUDE_DIRS})
 add_test(NAME tst_ai COMMAND tst_ai)
+
+add_executable(tst_memory tests/tst_memory.cpp)
+target_link_libraries(tst_memory PRIVATE dnote_memory dnote_model dnote_ai Qt6::Test)
+target_include_directories(tst_memory PRIVATE ${DNOTE_INCLUDE_DIRS})
+add_test(NAME tst_memory COMMAND tst_memory)
 
 add_executable(tst_transfer tests/tst_transfer.cpp
     resources/dnote.qrc
@@ -190,6 +205,7 @@ add_executable(tst_notemanager tests/tst_notemanager.cpp
 target_link_libraries(tst_notemanager PRIVATE
     dnote_model
     dnote_ai
+    dnote_memory
     Qt6::Widgets
     Qt6::DBus
     Qt6::Svg

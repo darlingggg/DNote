@@ -331,6 +331,10 @@ void NoteWindow::connectSignals()
     m_aiExplainShortcut->setContext(Qt::WindowShortcut);
     connect(m_aiExplainShortcut, &QShortcut::activated, this,
             [this] { triggerAiAction(AiAction::TranslateExplain); });
+    m_saveShortcut = new QShortcut(QKeySequence(QStringLiteral("Ctrl+S")), this);
+    m_saveShortcut->setContext(Qt::WindowShortcut);
+    connect(m_saveShortcut, &QShortcut::activated, this,
+            [this] { emit manualSaveRequested(m_note.id); });
 
     m_aiPopup = new AiResultPopup(this);
     connect(m_aiPopup, &AiResultPopup::copyRequested, this, [this] {

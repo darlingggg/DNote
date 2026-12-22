@@ -130,6 +130,11 @@ signals:
     void saveRequested(const Note &note);
 
     /**
+     * @brief Emitted on Ctrl+S after the note is saved, requesting silent memory extraction.
+     */
+    void manualSaveRequested(const QString &noteId);
+
+    /**
      * @brief Requests creating another note.
      */
     void newNoteRequested();
@@ -393,6 +398,7 @@ private:
     AiResultPopup *m_aiPopup = nullptr;
     QShortcut *m_aiTranslateShortcut = nullptr;
     QShortcut *m_aiExplainShortcut = nullptr;
+    QShortcut *m_saveShortcut = nullptr;
     quint64 m_aiRequestId = 0;
     AiAction m_aiAction = AiAction::Translate;
     QTextCursor m_aiSelection;

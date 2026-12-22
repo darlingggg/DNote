@@ -107,6 +107,16 @@ public:
     void setFirstRun(bool firstRun);
 
     /**
+     * @brief Returns whether automatic note memory extraction is enabled.
+     */
+    bool memoryEnabled() const;
+
+    /**
+     * @brief Stores whether automatic note memory extraction is enabled.
+     */
+    void setMemoryEnabled(bool enabled);
+
+    /**
      * @brief Flushes pending settings changes.
      */
     void sync();

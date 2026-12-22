@@ -5,6 +5,8 @@
 #include "DockRail.h"
 #include "ExportSelectionDialog.h"
 #include "MarkdownTransfer.h"
+#include "memory/MemoryExtractor.h"
+#include "memory/MemoryStore.h"
 #include "Notification.h"
 #include "NoteStore.h"
 #include "NoteWindow.h"
@@ -81,13 +83,30 @@ NoteManager::NoteManager(NoteStore *store, Settings *settings, QObject *parent)
     , m_store(store)
     , m_settings(settings)
     , m_aiController(new AiController(this))
+    , m_memoryStore(new MemoryStore(m_store->databasePath()))
+    , m_memoryExtractor(new MemoryExtractor(m_memoryStore, this))
 {
+    connect(m_memoryExtractor, &MemoryExtractor::changed, this,
+            [this] { updateMemoryStatus(); });
+    connect(m_memoryExtractor, &MemoryExtractor::finished, this, [this] {
+        updateMemoryStatus();
+        if (m_quitWaitingForMemory) {
+            m_quitWaitingForMemory = false;
+            qApp->quit();
+        }
+    });
 }
 
 NoteManager::~NoteManager()
 {
     if (m_aiController)
         m_aiController->cancelAll();
+    if (m_memoryExtractor) {
+        disconnect(m_memoryExtractor, nullptr, this, nullptr);
+        m_memoryExtractor->cancelAll();
+    }
+    delete m_memoryStore;
+    m_memoryStore = nullptr;
     if (m_transferTimer)
         m_transferTimer->stop();
     if (m_transferDialog) {
@@ -336,6 +355,8 @@ NoteWindow *NoteManager::createWindow(Note &note)
         return saved;
     });
     connect(window, &NoteWindow::saveRequested, this, &NoteManager::onSaveRequested);
+    connect(window, &NoteWindow::manualSaveRequested, this,
+            &NoteManager::onManualSaveRequested);
     connect(window, &NoteWindow::hideRequested, this, &NoteManager::onHideRequested);
     connect(window, &NoteWindow::archiveRequested, this, &NoteManager::onArchiveRequested);
     connect(window, &NoteWindow::collapseRequested, this, &NoteManager::collapseNote);
@@ -376,6 +397,20 @@ void NoteManager::onSaveRequested(const Note &note)
         window->setSaveState(saved ? QStringLiteral("已保存") : QStringLiteral("保存失败"));
     updateCounts();
     updateReminders();
+}
+
+void NoteManager::onManualSaveRequested(const QString &id)
+{
+    NoteWindow *window = m_windows.value(id);
+    if (!window)
+        return;
+    window->flushSave();
+    if (!m_settings->memoryEnabled() || !m_memoryExtractor)
+        return;
+    const Note *note = findNote(id);
+    if (!note)
+        return;
+    m_memoryExtractor->extractNotes({*note});
 }
 
 void NoteManager::onHideRequested(const QString &id)
@@ -495,6 +530,8 @@ bool NoteManager::deleteNotePermanently(const QString &id)
         qWarning() << "DNote: delete failed:" << error;
         return false;
     }
+    if (m_memoryExtractor)
+        m_memoryExtractor->forgetNote(id);
     closeWindow(id, false);
     for (int i = 0; i < m_notes.size(); ++i) {
         if (m_notes.at(i).id == id) {
@@ -693,6 +730,15 @@ void NoteManager::showPreferences()
                 });
         connect(m_preferencesWindow, &PreferencesWindow::visibilityChanged, this,
                 &NoteManager::preferencesVisibilityChanged);
+        connect(m_preferencesWindow, &PreferencesWindow::memoryEnabledChanged, this,
+                [this](bool enabled) {
+                    m_settings->setMemoryEnabled(enabled);
+                    if (!enabled && m_memoryExtractor)
+                        m_memoryExtractor->cancelAll();
+                    updateMemoryStatus();
+                });
+        connect(m_preferencesWindow, &PreferencesWindow::organizeMemoryRequested, this,
+                &NoteManager::organizeMemories);
     }
     m_preferencesWindow->setShortcuts(m_settings->newShortcut(),
                                       m_settings->showAllShortcut(),
@@ -702,6 +748,8 @@ void NoteManager::showPreferences()
     m_preferencesWindow->setDataCounts(activeCount(), archivedCount());
     m_preferencesWindow->setAiShortcuts(m_settings->aiTranslateShortcut(),
                                         m_settings->aiExplainShortcut());
+    m_preferencesWindow->setMemoryEnabled(m_settings->memoryEnabled());
+    updateMemoryStatus();
 
     QString aiError;
     const QList<OpenCodeProvider> providers = m_aiController->availableProviders(&aiError);
@@ -1258,8 +1306,11 @@ void NoteManager::updateCounts()
 {
     const int active = activeCount();
     const int archived = archivedCount();
-    if (m_preferencesWindow)
+    if (m_preferencesWindow) {
         m_preferencesWindow->setDataCounts(active, archived);
+        if (m_preferencesWindow->isVisible())
+            updateMemoryStatus();
+    }
     emit dataCountsChanged(active, archived);
 }
 
@@ -1311,7 +1362,34 @@ void NoteManager::quit()
     // Every window is closed, so no undo stack can restore a deleted image.
     for (Note &note : m_notes)
         reconcileAttachments(note);
+    if (m_settings->memoryEnabled() && m_memoryExtractor && m_memoryStore
+        && !m_memoryStore->pendingNotes(m_notes).isEmpty()) {
+        m_quitWaitingForMemory = true;
+        m_memoryExtractor->extractNotes(m_notes);
+        return;
+    }
+    if (m_memoryExtractor)
+        m_memoryExtractor->cancelAll();
     qApp->quit();
+}
+
+void NoteManager::organizeMemories()
+{
+    if (!m_settings->memoryEnabled() || !m_memoryExtractor)
+        return;
+    for (NoteWindow *window : m_windows)
+        window->flushSave();
+    m_memoryExtractor->extractNotes(m_notes);
+    updateMemoryStatus();
+}
+
+void NoteManager::updateMemoryStatus()
+{
+    if (!m_preferencesWindow || !m_memoryStore)
+        return;
+    const MemoryStats stats = m_memoryStore->stats(m_notes);
+    m_preferencesWindow->setMemoryStatus(stats.extractedNotes, stats.pendingNotes,
+                                         stats.lastError);
 }
 
 void NoteManager::handleCommand(const QString &command)

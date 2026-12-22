@@ -10,6 +10,8 @@
 class AiController;
 class ArchiveWindow;
 class DockRail;
+class MemoryExtractor;
+class MemoryStore;
 class NoteStore;
 class NoteWindow;
 class PreferencesWindow;
@@ -166,6 +168,11 @@ public:
      */
     AiController *aiController() const { return m_aiController; }
 
+    /**
+     * @brief Returns the silent memory extractor used for Ctrl+S and exit.
+     */
+    MemoryExtractor *memoryExtractor() const { return m_memoryExtractor; }
+
 signals:
     /**
      * @brief Emitted when shortcut preferences change.
@@ -251,10 +258,13 @@ private:
     void closeWindow(const QString &id, bool allowClose = true);
 
     void onSaveRequested(const Note &note);
+    void onManualSaveRequested(const QString &id);
     void onHideRequested(const QString &id);
     void onArchiveRequested(const QString &id);
     void onReminderDue(const QString &id);
     void onDragFinished(const QString &id, const QPoint &globalPosition);
+    void organizeMemories();
+    void updateMemoryStatus();
 
     enum class TransferDirection {
         Import,
@@ -278,6 +288,8 @@ private:
     NoteStore *m_store = nullptr;
     Settings *m_settings = nullptr;
     AiController *m_aiController = nullptr;
+    MemoryStore *m_memoryStore = nullptr;
+    MemoryExtractor *m_memoryExtractor = nullptr;
     QList<Note> m_notes;
     QHash<QString, NoteWindow *> m_windows;
     QHash<QString, DockRail *> m_dockRails;
@@ -287,6 +299,7 @@ private:
     ReminderScheduler *m_reminderScheduler = nullptr;
     QString m_lastArchivedId;
     bool m_quitting = false;
+    bool m_quitWaitingForMemory = false;
 
     TransferDirection m_transferDirection = TransferDirection::Import;
     QList<TransferJob> m_transferJobs;

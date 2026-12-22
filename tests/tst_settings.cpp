@@ -88,6 +88,21 @@ private slots:
         QVERIFY(reloaded.defaultFontFamily().isEmpty());
     }
 
+    void memoryEnabledSetting()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const QString path = directory.path() + QStringLiteral("/DNote.conf");
+        Settings settings(path);
+        QVERIFY(settings.memoryEnabled());
+        settings.setMemoryEnabled(false);
+        QVERIFY(!settings.memoryEnabled());
+        Settings reloaded(path);
+        QVERIFY(!reloaded.memoryEnabled());
+        reloaded.setMemoryEnabled(true);
+        QVERIFY(Settings(path).memoryEnabled());
+    }
+
     void aiShortcutSettings()
     {
         QTemporaryDir directory;

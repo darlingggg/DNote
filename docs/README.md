@@ -17,6 +17,7 @@ DNote 是 macOS 便签工具 [DSticky](https://juejin.cn/post/768555982403431633
 - 编辑/查看双模式：默认查看，点击正文进入编辑，Esc 或失焦退出；失焦后保留顶栏，只隐藏底部编辑工具栏、滚动条和提醒标签。
 - 顶部“更多”菜单可调每张便签的背景透明度和正文字号；右键图片可调整宽度、替换或删除。
 - AI 助手：便签中左键划词后按 `Alt+4` 翻译（中英互译）、`Alt+5` 翻译讲解（英文句型结构、一词多义、固定搭配与易错点，中文给出英文表达），翻译结果可复制或替换选区，讲解结果可复制/关闭；仅当前激活便签响应，可在“偏好设置 → AI”修改快捷键和选择 OpenCode provider/model。结果在小浮层中预览，替换后单步可撤销；结果窗口可拖动、可拖拽边缘或右下角调整大小；API Key 实时只读自 `~/.config/opencode/opencode.json`，不由 DNote 保存。
+- AI 记忆：在本地 SQLite 中保存从便签提炼的记忆（摘要、事实、偏好、实体与事件时间）；按 `Ctrl+S` 保存当前便签后、或真正退出应用时静默批量抽取有变化的便签（无数量上限、无进度弹窗），只对 `plainText` 哈希变化的便签重新请求模型，抽取时会把待整理便签纯文本发送到 OpenCode 所选 provider；可离线保留待整理状态，下次继续。可在“偏好设置 → AI”关闭自动整理、查看已整理/待整理数量、手动“立即整理”。
 - 待办支持 Tab/Shift+Tab 缩进；拖拽靠近屏幕边缘自动吸附。
 - 自动保存（500ms 防抖，失焦/关闭前 flush），底部显示保存状态；收起便签只更新内存状态，不写磁盘。
 - 提醒：15 分钟后、1 小时后、明天 9 点、自定义时间；到点重新显示便签并发送系统通知。
@@ -24,7 +25,7 @@ DNote 是 macOS 便签工具 [DSticky](https://juejin.cn/post/768555982403431633
 - 边缘条：点击顶栏收纳按钮或把便签拖到屏幕边缘都会收纳；边缘条本身可拖动，松手吸附最近屏幕边缘；悬停收纳标签会显示与 Win 分支一致的预览卡片（纸色竖条 + 两行正文摘要），随标签位置展开并限制在屏幕工作区内，离开、拖动或点击时隐藏。
 - DDE 托盘 SNI 菜单：偏好设置、新建、显示/隐藏全部、归档、关于、退出。
 - 单实例：再次启动通过本地 socket 发送命令，不重复开进程；支持 `--new`、`--show-all`、`--hide-all`、`--toggle`、`--archive`、`--preferences`、`--quit`。
-- 偏好设置：快捷键（Alt+1/2/3）、默认正文字体（默认显示“JetBrains Mono（内置）”，可恢复内置字体）、边缘收纳、数据目录与数量、AI 页（OpenCode provider/model 与划词翻译/翻译讲解快捷键）。
+- 偏好设置：快捷键（Alt+1/2/3）、默认正文字体（默认显示“JetBrains Mono（内置）”，可恢复内置字体）、边缘收纳、数据目录与数量、AI 页（OpenCode provider/model、划词翻译/翻译讲解快捷键、便签记忆开关与整理状态）。
 - 本地优先：无账号、无云同步、无广告/统计。
 
 ## 构建与运行
@@ -66,13 +67,13 @@ cmake --build build-deb --target package
 sudo apt install ./build-deb/dnote_<版本>_<架构>.deb
 ```
 
-生成的 deb 固定输出到 `build-deb/dnote_<版本>_<架构>.deb`（当前 amd64 为 `build-deb/dnote_0.6.43_amd64.deb`）。
+生成的 deb 固定输出到 `build-deb/dnote_<版本>_<架构>.deb`（当前 amd64 为 `build-deb/dnote_0.6.44_amd64.deb`）。
 
 安装后可从应用菜单启动 DNote，或直接执行 `DNote`。
 
 ## 数据位置
 
-- 便签数据库：`~/.local/share/DNote/dnote.db`
+- 便签数据库：`~/.local/share/DNote/dnote.db`（含便签、`note_processing` 抽取状态与 `memories` 记忆表）
 - 附件：`~/.local/share/DNote/attachments/<id>/`
 - 旧版 JSON 迁移备份：`~/.local/share/DNote/backup/notes-<时间戳>/`
 - 设置：`~/.config/DNote/DNote.conf`

@@ -39,6 +39,16 @@ public:
               const QString &baseUrl, const QString &apiKey, const QString &model);
 
     /**
+     * @brief Starts one chat completion with a caller-provided system prompt.
+     *
+     * Uses the same validation, timeout, cancellation and response limits as
+     * send(), but reports through rawFinished/rawFailed so background tasks do
+     * not share the user-facing action signal contract.
+     */
+    void sendRaw(quint64 requestId, const QString &systemPrompt, const QString &text,
+                 const QString &baseUrl, const QString &apiKey, const QString &model);
+
+    /**
      * @brief Cancels one in-flight request.
      */
     void cancel(quint64 requestId);
@@ -59,18 +69,30 @@ signals:
      */
     void failed(quint64 requestId, AiAction action, AiError error, const QString &message);
 
+    /**
+     * @brief Emitted when a sendRaw() request returned content.
+     */
+    void rawFinished(quint64 requestId, const QString &markdown);
+
+    /**
+     * @brief Emitted when a sendRaw() request failed or was cancelled.
+     */
+    void rawFailed(quint64 requestId, AiError error, const QString &message);
+
 private:
     struct Pending
     {
         AiAction action = AiAction::TranslateExplain;
+        bool raw = false;
         bool cancelled = false;
         bool timedOut = false;
         bool tooLarge = false;
     };
 
+    void sendInternal(quint64 requestId, AiAction action, bool raw,
+                      const QString &systemPrompt, const QString &text,
+                      const QString &baseUrl, const QString &apiKey, const QString &model);
     void onReplyFinished(QNetworkReply *reply);
-    void deferFailure(quint64 requestId, AiAction action, AiError error,
-                      const QString &message);
 
     QNetworkAccessManager *m_manager = nullptr;
     QHash<quint64, Pending> m_pending;

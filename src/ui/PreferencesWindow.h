@@ -69,6 +69,16 @@ public:
      */
     void setAiStatusMessage(const QString &message);
 
+    /**
+     * @brief Updates the automatic memory checkbox without emitting.
+     */
+    void setMemoryEnabled(bool enabled);
+
+    /**
+     * @brief Updates memory coverage counts and the latest pending error.
+     */
+    void setMemoryStatus(int extractedNotes, int pendingNotes, const QString &lastError);
+
 signals:
     /**
      * @brief Emitted when any shortcut editor changes.
@@ -107,6 +117,16 @@ signals:
      * @brief Emitted when the selected OpenCode provider/model changes.
      */
     void aiSelectionChanged(const QString &provider, const QString &model);
+
+    /**
+     * @brief Emitted when automatic note memory extraction is toggled.
+     */
+    void memoryEnabledChanged(bool enabled);
+
+    /**
+     * @brief Emitted when the user asks to extract all pending memories now.
+     */
+    void organizeMemoryRequested();
 
     /**
      * @brief Emitted when the preferences window is shown or hidden.
@@ -183,6 +203,9 @@ private:
     QComboBox *m_aiProviderCombo = nullptr;
     QComboBox *m_aiModelCombo = nullptr;
     QLabel *m_aiStatusLabel = nullptr;
+    QCheckBox *m_memoryCheckbox = nullptr;
+    QLabel *m_memoryStatusLabel = nullptr;
+    QPushButton *m_organizeMemoryButton = nullptr;
     QList<OpenCodeProvider> m_aiProviders;
     QCheckBox *m_dockCheckbox = nullptr;
     QLabel *m_countsLabel = nullptr;

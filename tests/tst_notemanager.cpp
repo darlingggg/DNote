@@ -16,9 +16,12 @@
 #include "Toast.h"
 #include "TransferProgressDialog.h"
 #include "controller/AiController.h"
+#include "memory/MemoryExtractor.h"
+#include "memory/MemoryStore.h"
 #include "mockhttpserver.h"
 
 #include <QApplication>
+#include <QCheckBox>
 #include <QClipboard>
 #include <QComboBox>
 #include <QDateTime>
@@ -1669,6 +1672,183 @@ private slots:
         closeButton->click();
         QApplication::processEvents();
         QTRY_VERIFY(!dialog || !dialog->isVisible());
+    }
+
+    void preferencesAiShowsMemoryControls()
+    {
+        PreferencesWindow preferences;
+        auto *checkbox =
+            preferences.findChild<QCheckBox *>(QStringLiteral("memoryEnabledCheckbox"));
+        auto *status =
+            preferences.findChild<QLabel *>(QStringLiteral("memoryStatusLabel"));
+        auto *button =
+            preferences.findChild<QPushButton *>(QStringLiteral("organizeMemoryButton"));
+        QVERIFY(checkbox);
+        QVERIFY(status);
+        QVERIFY(button);
+        QVERIFY(checkbox->isChecked());
+        QVERIFY(button->isEnabled());
+
+        QSignalSpy toggleSpy(&preferences, &PreferencesWindow::memoryEnabledChanged);
+        checkbox->setChecked(false);
+        QCOMPARE(toggleSpy.count(), 1);
+        QCOMPARE(toggleSpy.takeFirst().at(0).toBool(), false);
+        QVERIFY(!button->isEnabled());
+
+        preferences.setMemoryEnabled(true);
+        QVERIFY(checkbox->isChecked());
+        QVERIFY(button->isEnabled());
+        QCOMPARE(toggleSpy.count(), 0);
+
+        preferences.setMemoryStatus(3, 2, QStringLiteral("网络不可用"));
+        QVERIFY(status->text().contains(QStringLiteral("已整理 3 篇")));
+        QVERIFY(status->text().contains(QStringLiteral("待整理 2 篇")));
+        QVERIFY(status->text().contains(QStringLiteral("网络不可用")));
+
+        QSignalSpy organizeSpy(&preferences, &PreferencesWindow::organizeMemoryRequested);
+        button->click();
+        QCOMPARE(organizeSpy.count(), 1);
+    }
+
+    void memoryExtractsOnCtrlSAndExitSilently()
+    {
+        MockHttpServer server;
+        QVERIFY(server.listen());
+        server.responder = [](const QByteArray &body) {
+            const QJsonObject request = QJsonDocument::fromJson(body).object();
+            const QJsonArray messages = request.value(QStringLiteral("messages")).toArray();
+            const QString user = messages.at(1).toObject()
+                                     .value(QStringLiteral("content")).toString();
+            const QJsonObject payload = QJsonDocument::fromJson(user.toUtf8()).object();
+            QJsonArray results;
+            for (const QJsonValue &value : payload.value(QStringLiteral("notes")).toArray()) {
+                const QString key = value.toObject()
+                                        .value(QStringLiteral("note_id")).toString();
+                QJsonArray memories;
+                memories.append(QJsonObject{{QStringLiteral("kind"), QStringLiteral("fact")},
+                                            {QStringLiteral("title"), QStringLiteral("事实")},
+                                            {QStringLiteral("content"), QStringLiteral("内容")}});
+                results.append(QJsonObject{
+                    {QStringLiteral("note_id"), key},
+                    {QStringLiteral("summary"), QStringLiteral("摘要")},
+                    {QStringLiteral("event_time"), QJsonValue()},
+                    {QStringLiteral("keywords"), QJsonArray{QStringLiteral("关键词")}},
+                    {QStringLiteral("memories"), memories}});
+            }
+            const QString content = QString::fromUtf8(
+                QJsonDocument(QJsonObject{{QStringLiteral("notes"), results}})
+                    .toJson(QJsonDocument::Compact));
+            return MockResponse{200, apiSuccessBody(content).toUtf8(), QByteArray(), 0};
+        };
+
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const QString configPath = directory.path() + QStringLiteral("/opencode.json");
+        const QString selectionPath = directory.path() + QStringLiteral("/ai.json");
+        QJsonObject options;
+        options.insert(QStringLiteral("baseURL"),
+                       QStringLiteral("http://127.0.0.1:%1/v1").arg(server.port()));
+        options.insert(QStringLiteral("apiKey"), QStringLiteral("test-key"));
+        QJsonObject provider;
+        provider.insert(QStringLiteral("name"), QStringLiteral("Good"));
+        provider.insert(QStringLiteral("npm"), QStringLiteral("@ai-sdk/openai-compatible"));
+        provider.insert(QStringLiteral("options"), options);
+        QJsonObject models;
+        models.insert(QStringLiteral("model-a"), QJsonObject());
+        provider.insert(QStringLiteral("models"), models);
+        QJsonObject config;
+        config.insert(QStringLiteral("provider"),
+                      QJsonObject{{QStringLiteral("good"), provider}});
+        QFile configFile(configPath);
+        QVERIFY(configFile.open(QIODevice::WriteOnly));
+        configFile.write(QJsonDocument(config).toJson(QJsonDocument::Compact));
+        configFile.close();
+
+        NoteStore store(directory.path() + QStringLiteral("/data"));
+        Settings settings(directory.path() + QStringLiteral("/DNote.conf"));
+        settings.setFirstRun(false);
+        Note first;
+        first.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        first.createdAt = QDateTime::currentDateTime();
+        first.updatedAt = first.createdAt;
+        first.contentHtml = QStringLiteral("<p>第一篇</p>");
+        first.plainText = QStringLiteral("第一篇");
+        QVERIFY(store.save(first));
+        Note second;
+        second.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        second.createdAt = QDateTime::currentDateTime();
+        second.updatedAt = second.createdAt;
+        second.contentHtml = QStringLiteral("<p>第二篇</p>");
+        second.plainText = QStringLiteral("第二篇");
+        QVERIFY(store.save(second));
+
+        NoteManager manager(&store, &settings);
+        manager.aiController()->setOpenCodeConfigPath(configPath);
+        manager.aiController()->setSelectionStorePath(selectionPath);
+        manager.memoryExtractor()->setOpenCodeConfigPath(configPath);
+        manager.memoryExtractor()->setSelectionStorePath(selectionPath);
+        QVERIFY(manager.aiController()->saveSelection(QStringLiteral("good"),
+                                                      QStringLiteral("model-a")));
+        manager.load();
+        NoteWindow *window = visibleWindowFor(first.id);
+        QVERIFY(window);
+        NoteEditor *editor = window->findChild<NoteEditor *>();
+        QVERIFY(editor);
+        window->activateWindow();
+        editor->setFocus();
+        QApplication::processEvents();
+        QSignalSpy finishedSpy(manager.memoryExtractor(), &MemoryExtractor::finished);
+
+        // Ctrl+S saves and silently extracts only the active note.
+        QTest::keyClick(editor, Qt::Key_S, Qt::ControlModifier);
+        QTRY_COMPARE_WITH_TIMEOUT(finishedSpy.count(), 1, 3000);
+        QCOMPARE(server.requests.size(), 1);
+        MemoryStore memoryStore(store.databasePath());
+        QVERIFY(!memoryStore.isNotePending(first));
+        QVERIFY(memoryStore.isNotePending(second));
+        QCOMPARE(memoryStore.loadMemories(first.id).size(), 2);
+        QVERIFY(!window->aiPopup()
+                    || !window->aiPopup()->isVisible());
+
+        // Repeating Ctrl+S without content changes does not send a request.
+        QTest::keyClick(editor, Qt::Key_S, Qt::ControlModifier);
+        QTRY_COMPARE_WITH_TIMEOUT(finishedSpy.count(), 2, 1000);
+        QCOMPARE(server.requests.size(), 1);
+
+        // Editing and pressing Ctrl+S extracts the latest saved text once more.
+        window->setEditing(true);
+        editor->setFocus();
+        QTest::keyClicks(editor, QStringLiteral(" updated"));
+        QTest::keyClick(editor, Qt::Key_S, Qt::ControlModifier);
+        QTRY_COMPARE_WITH_TIMEOUT(finishedSpy.count(), 3, 3000);
+        QCOMPARE(server.requests.size(), 2);
+        auto storedFirst = [&]() {
+            for (const Note &candidate : store.loadAll()) {
+                if (candidate.id == first.id)
+                    return candidate;
+            }
+            return Note();
+        };
+        QVERIFY(store.loadAll().first().plainText != first.plainText);
+        QVERIFY(!memoryStore.isNotePending(storedFirst()));
+
+        // Disabled memory still saves on Ctrl+S but sends no extraction request.
+        settings.setMemoryEnabled(false);
+        QTest::keyClicks(editor, QStringLiteral(" again"));
+        QTest::keyClick(editor, Qt::Key_S, Qt::ControlModifier);
+        QApplication::processEvents();
+        QCOMPARE(server.requests.size(), 2);
+        QVERIFY(memoryStore.isNotePending(storedFirst()));
+
+        // Re-enable for exit: all dirty notes are extracted silently in batch.
+        settings.setMemoryEnabled(true);
+        const int finishedBeforeQuit = finishedSpy.count();
+        manager.quit();
+        QTRY_VERIFY_WITH_TIMEOUT(finishedSpy.count() > finishedBeforeQuit, 3000);
+        QTRY_VERIFY_WITH_TIMEOUT(store.loadAll().size() == 2, 1000);
+        QCOMPARE(server.requests.size(), 3);
+        QVERIFY(memoryStore.pendingNotes(store.loadAll()).isEmpty());
+        QVERIFY(!visibleWindowFor(first.id));
     }
 };
 

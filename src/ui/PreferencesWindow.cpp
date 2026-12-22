@@ -87,7 +87,7 @@ PreferencesWindow::PreferencesWindow(QWidget *parent)
 {
     setAttribute(Qt::WA_TranslucentBackground);
     setWindowTitle(QStringLiteral("偏好设置"));
-    resize(760, 560);
+    resize(760, 600);
     if (QScreen *screen = QGuiApplication::primaryScreen())
         move(screen->availableGeometry().center() - rect().center());
 
@@ -170,6 +170,7 @@ PreferencesWindow::PreferencesWindow(QWidget *parent)
     setDefaultFontFamily(QString());
     setAiShortcuts(QKeySequence(QStringLiteral("Alt+4")),
                    QKeySequence(QStringLiteral("Alt+5")));
+    setMemoryEnabled(true);
 }
 
 QWidget *PreferencesWindow::buildShortcutsPage()
@@ -358,7 +359,10 @@ QWidget *PreferencesWindow::buildDataPage()
     auto *texts = new QVBoxLayout;
     auto *title = new QLabel(QStringLiteral("数据保存在这台电脑"), card);
     title->setStyleSheet(QStringLiteral("color: #2B2B2B; font-size: 15px; font-weight: 600;"));
-    auto *desc = new QLabel(QStringLiteral("便签内容、图片、提醒和窗口位置不会上传到服务器。"), card);
+    auto *desc = new QLabel(
+        QStringLiteral("便签数据库保存在这台电脑；启用 AI 功能或便签记忆时，所选文本或便签正文会发送到 OpenCode 配置的 AI 提供方。"),
+        card);
+    desc->setWordWrap(true);
     desc->setStyleSheet(QStringLiteral("color: #7A7A7A; font-size: 11px;"));
     texts->addWidget(title);
     texts->addWidget(desc);
@@ -485,6 +489,35 @@ QWidget *PreferencesWindow::buildAiPage()
     hint->setStyleSheet(QStringLiteral("color: #7A7A7A; font-size: 11px;"));
     cardLayout->addWidget(hint);
 
+    auto *memoryLine = new QFrame(card);
+    memoryLine->setFrameShape(QFrame::HLine);
+    memoryLine->setStyleSheet(QStringLiteral("QFrame { color: rgba(0,0,0,0.07); }"));
+    cardLayout->addWidget(memoryLine);
+
+    m_memoryCheckbox = new QCheckBox(
+        QStringLiteral("自动整理便签记忆（Ctrl+S/退出静默抽取，正文发送给所选 AI 模型）"), card);
+    m_memoryCheckbox->setObjectName(QStringLiteral("memoryEnabledCheckbox"));
+    m_memoryCheckbox->setCursor(Qt::PointingHandCursor);
+    m_memoryCheckbox->setStyleSheet(QStringLiteral("color: #2B2B2B; font-size: 13px;"));
+    cardLayout->addWidget(m_memoryCheckbox);
+
+    auto *memoryRow = new QHBoxLayout;
+    m_memoryStatusLabel = new QLabel(QStringLiteral("已整理 0 篇 · 待整理 0 篇"), card);
+    m_memoryStatusLabel->setObjectName(QStringLiteral("memoryStatusLabel"));
+    m_memoryStatusLabel->setWordWrap(true);
+    m_memoryStatusLabel->setStyleSheet(QStringLiteral("color: #7A7A7A; font-size: 11px;"));
+    memoryRow->addWidget(m_memoryStatusLabel, 1);
+    m_organizeMemoryButton = new QPushButton(QStringLiteral("立即整理"), card);
+    m_organizeMemoryButton->setObjectName(QStringLiteral("organizeMemoryButton"));
+    m_organizeMemoryButton->setCursor(Qt::PointingHandCursor);
+    m_organizeMemoryButton->setStyleSheet(QStringLiteral(
+        "QPushButton { border: 1px solid rgba(0,0,0,0.10); background: #FDFDFC; border-radius: 7px; "
+        "padding: 6px 12px; color: #2B2B2B; }"
+        "QPushButton:hover { background: rgba(0,0,0,0.04); }"
+        "QPushButton:disabled { color: #B0B0B0; }"));
+    memoryRow->addWidget(m_organizeMemoryButton);
+    cardLayout->addLayout(memoryRow);
+
     layout->addWidget(card);
     layout->addStretch(1);
 
@@ -507,6 +540,13 @@ QWidget *PreferencesWindow::buildAiPage()
             &PreferencesWindow::emitAiShortcuts);
     connect(m_aiExplainEdit, &QKeySequenceEdit::keySequenceChanged, this,
             &PreferencesWindow::emitAiShortcuts);
+    connect(m_memoryCheckbox, &QCheckBox::toggled, this, [this](bool enabled) {
+        if (m_organizeMemoryButton)
+            m_organizeMemoryButton->setEnabled(enabled);
+        emit memoryEnabledChanged(enabled);
+    });
+    connect(m_organizeMemoryButton, &QPushButton::clicked, this,
+            &PreferencesWindow::organizeMemoryRequested);
     return page;
 }
 
@@ -639,6 +679,33 @@ void PreferencesWindow::setAiStatusMessage(const QString &message)
 {
     if (m_aiStatusLabel)
         m_aiStatusLabel->setText(message);
+}
+
+void PreferencesWindow::setMemoryEnabled(bool enabled)
+{
+    if (m_memoryCheckbox) {
+        const QSignalBlocker blocker(m_memoryCheckbox);
+        m_memoryCheckbox->setChecked(enabled);
+    }
+    if (m_organizeMemoryButton)
+        m_organizeMemoryButton->setEnabled(enabled);
+}
+
+void PreferencesWindow::setMemoryStatus(int extractedNotes, int pendingNotes,
+                                        const QString &lastError)
+{
+    if (!m_memoryStatusLabel)
+        return;
+    QString text = QStringLiteral("已整理 %1 篇 · 待整理 %2 篇")
+                       .arg(extractedNotes)
+                       .arg(pendingNotes);
+    if (!lastError.trimmed().isEmpty()) {
+        QString error = lastError.simplified();
+        if (error.size() > 120)
+            error = error.left(120) + QStringLiteral("…");
+        text += QStringLiteral("\n上次错误：%1").arg(error);
+    }
+    m_memoryStatusLabel->setText(text);
 }
 
 void PreferencesWindow::populateAiModels(const QString &providerId,
