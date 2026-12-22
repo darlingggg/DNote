@@ -384,6 +384,10 @@ svg { flex: none; width: 16px; height: 16px; stroke-width: 1.8; }
   transition: background-color 140ms var(--ease-out), transform 140ms var(--ease-out);
   animation: content-in 135ms var(--ease-out);
 }
+.dock-rail:not([data-edge="top"]) .dock-tab {
+  align-self: center;
+  width: 17px;
+}
 .dock-rail:not([data-edge="top"]) .dock-tab:first-child {
   border-top-left-radius: var(--end-radius);
   border-top-right-radius: var(--end-radius);

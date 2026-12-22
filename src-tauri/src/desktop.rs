@@ -21,7 +21,7 @@ const MIN_HEIGHT: f64 = 176.0;
 const TOP_RAIL_HEIGHT: f64 = 28.0;
 const TOP_TAB_WIDTH: f64 = 28.0;
 // The side rail includes 4 logical pixels of border and padding on each side.
-const SIDE_RAIL_WIDTH: f64 = 26.0;
+const SIDE_RAIL_WIDTH: f64 = 25.0;
 const SIDE_TAB_HEIGHT: f64 = 32.0;
 const DELETE_ZONE: &str = "delete-zone";
 const DELETE_ZONE_WIDTH: f64 = 960.0;
@@ -952,7 +952,7 @@ mod tests {
             position: PhysicalPosition::new(-1920, 80),
             size: PhysicalSize::new(1920, 1040),
         };
-        for (scale, width, height) in [(1.0, 26, 75), (1.25, 33, 94), (1.5, 39, 113)] {
+        for (scale, width, height) in [(1.0, 25, 75), (1.25, 31, 94), (1.5, 38, 113)] {
             let (left, size) = dock_bounds(Edge::Left, SIDE_TAB_HEIGHT, 2, &area, scale);
             let (right, right_size) = dock_bounds(Edge::Right, SIDE_TAB_HEIGHT, 2, &area, scale);
             assert_eq!(size, PhysicalSize::new(width, height));
