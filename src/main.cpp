@@ -32,9 +32,10 @@ int main(int argc, char *argv[])
     QCommandLineOption toggleOption(QStringLiteral("toggle"), QStringLiteral("Toggle all notes"));
     QCommandLineOption archiveOption(QStringLiteral("archive"), QStringLiteral("Open archive"));
     QCommandLineOption preferencesOption(QStringLiteral("preferences"), QStringLiteral("Open preferences"));
+    QCommandLineOption recallOption(QStringLiteral("recall"), QStringLiteral("Open memory recall"));
     QCommandLineOption quitOption(QStringLiteral("quit"), QStringLiteral("Quit the running instance"));
     parser.addOptions({smokeOption, newOption, showAllOption, hideAllOption, toggleOption,
-                       archiveOption, preferencesOption, quitOption});
+                       archiveOption, preferencesOption, recallOption, quitOption});
     parser.process(app);
 
     QString command;
@@ -50,6 +51,8 @@ int main(int argc, char *argv[])
         command = QStringLiteral("archive");
     else if (parser.isSet(preferencesOption))
         command = QStringLiteral("preferences");
+    else if (parser.isSet(recallOption))
+        command = QStringLiteral("recall");
     else if (parser.isSet(quitOption))
         command = QStringLiteral("quit");
 

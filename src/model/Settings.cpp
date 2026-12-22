@@ -83,6 +83,17 @@ void Settings::setAiExplainShortcut(const QKeySequence &sequence)
     writeShortcut(QStringLiteral("shortcuts/aiExplain"), sequence);
 }
 
+QKeySequence Settings::recallShortcut() const
+{
+    return readShortcut(QStringLiteral("shortcuts/recall"),
+                        QKeySequence(QStringLiteral("Ctrl+I")));
+}
+
+void Settings::setRecallShortcut(const QKeySequence &sequence)
+{
+    writeShortcut(QStringLiteral("shortcuts/recall"), sequence);
+}
+
 void Settings::restoreShortcutDefaults()
 {
     m_settings.remove(QStringLiteral("shortcuts"));

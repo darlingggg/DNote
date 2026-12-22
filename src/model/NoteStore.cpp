@@ -1,5 +1,6 @@
 #include "NoteStore.h"
 
+#include "MemoryFtsSchema.h"
 #include "SqliteConnection.h"
 #include "util/Paths.h"
 
@@ -24,7 +25,7 @@
 
 namespace {
 
-constexpr int SchemaVersion = 2;
+constexpr int SchemaVersion = 3;
 
 bool isValidNoteId(const QString &id)
 {
@@ -142,6 +143,16 @@ bool ensureMemorySchema(QSqlDatabase &db, QString *error)
 {
     for (const QString &sql : memorySchemaStatements()) {
         if (!execute(db, sql, QStringLiteral("无法创建记忆表"), error))
+            return false;
+    }
+    return true;
+}
+
+bool tryEnsureMemoryFts(QSqlDatabase &db)
+{
+    for (const QString &sql : memoryFtsSchemaStatements()) {
+        QSqlQuery query(db);
+        if (!query.exec(sql))
             return false;
     }
     return true;
@@ -383,9 +394,12 @@ bool ensureSchema(const NoteStore &store, QSqlDatabase &db, QString *error)
             if (!execute(db, metaSchemaSql(), QStringLiteral("无法创建元数据表"), error))
                 return false;
         }
-        return ensureMemorySchema(db, error);
+        if (!ensureMemorySchema(db, error))
+            return false;
+        tryEnsureMemoryFts(db);
+        return true;
     }
-    if (version == 1) {
+    if (version == 1 || version == 2) {
         QSqlQuery tableCheck(db);
         tableCheck.prepare(QStringLiteral(
             "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?"));
@@ -408,9 +422,13 @@ bool ensureSchema(const NoteStore &store, QSqlDatabase &db, QString *error)
                                .arg(db.lastError().text()));
             return false;
         }
-        if (!ensureMemorySchema(db, error)
-            || !execute(db, QStringLiteral("PRAGMA user_version = 2"),
-                        QStringLiteral("无法写入数据库版本"), error)) {
+        if (!ensureMemorySchema(db, error)) {
+            db.rollback();
+            return false;
+        }
+        tryEnsureMemoryFts(db);
+        if (!execute(db, QStringLiteral("PRAGMA user_version = 3"),
+                     QStringLiteral("无法写入数据库版本"), error)) {
             db.rollback();
             return false;
         }
@@ -440,6 +458,7 @@ bool ensureSchema(const NoteStore &store, QSqlDatabase &db, QString *error)
         db.rollback();
         return false;
     }
+    tryEnsureMemoryFts(db);
     for (const Note &note : legacyNotes) {
         if (!upsertNote(db, note, error)) {
             db.rollback();
@@ -459,7 +478,7 @@ bool ensureSchema(const NoteStore &store, QSqlDatabase &db, QString *error)
             return false;
         }
     }
-    if (!execute(db, QStringLiteral("PRAGMA user_version = 2"),
+    if (!execute(db, QStringLiteral("PRAGMA user_version = 3"),
                  QStringLiteral("无法写入数据库版本"), error)) {
         db.rollback();
         return false;

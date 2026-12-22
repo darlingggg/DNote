@@ -1,7 +1,6 @@
 #include "memory/MemoryExtractor.h"
 
 #include "ai/AiClient.h"
-#include "ai/AiSelectionStore.h"
 #include "ai/OpenCodeConfig.h"
 #include "memory/MemoryStore.h"
 
@@ -128,29 +127,15 @@ void MemoryExtractor::schedulePump()
 
 bool MemoryExtractor::resolveProvider(Provider *provider, QString *error) const
 {
-    AiSelection selection;
-    const QString selectionPath =
-        m_selectionPath.isEmpty() ? AiSelectionStore::defaultPath() : m_selectionPath;
-    if (!AiSelectionStore(selectionPath).load(&selection, error))
-        return false;
-    if (!selection.isValid()) {
-        if (error)
-            *error = QStringLiteral("请先在偏好设置 → AI 中选择 OpenCode provider 和模型");
-        return false;
-    }
-    const QString configPath = m_configPath.isEmpty() ? OpenCodeConfig::defaultPath()
-                                                      : m_configPath;
-    const QList<OpenCodeProvider> providers = OpenCodeConfig::load(configPath, error);
-    if (error && !error->isEmpty())
-        return false;
     OpenCodeProvider selected;
-    if (!OpenCodeConfig::findProvider(providers, selection.provider, selection.model,
-                                      &selected, error)) {
+    QString model;
+    if (!OpenCodeConfig::resolveSelectedProvider(m_configPath, m_selectionPath,
+                                                 &selected, &model, error)) {
         return false;
     }
     provider->baseUrl = selected.baseUrl;
     provider->apiKey = selected.apiKey;
-    provider->model = selection.model;
+    provider->model = model;
     return true;
 }
 

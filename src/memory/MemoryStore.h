@@ -1,11 +1,26 @@
 #pragma once
 
+#include "memory/MemoryQuery.h"
 #include "memory/MemoryTypes.h"
 #include "model/Note.h"
 
+#include <QDate>
+#include <QDateTime>
 #include <QHash>
 #include <QList>
 #include <QString>
+
+/**
+ * @brief One ranked memory search result together with its source note.
+ */
+struct MemorySearchHit
+{
+    MemoryItem memory;      ///< Matching memory record.
+    QString noteTitle;      ///< Source note title derived from its plain text.
+    QDateTime noteCreatedAt; ///< Source note creation time.
+    QString notePlainText;  ///< Current source note plain text.
+    double score = 0.0;     ///< Higher is more relevant.
+};
 
 /**
  * @brief Local SQLite store for note-processing state and distilled memories.
@@ -98,6 +113,19 @@ public:
      * @brief Returns the coverage and latest pending error for a note list.
      */
     MemoryStats stats(const QList<Note> &notes) const;
+
+    /**
+     * @brief Returns the total number of stored memory records.
+     */
+    int memoryCount() const;
+
+    /**
+     * @brief Searches memories by parsed keywords and optional date range.
+     *
+     * Uses the FTS5 index when available, otherwise scans memories locally.
+     * Empty queries return no results.
+     */
+    QList<MemorySearchHit> searchMemories(const MemoryQuery &query, int limit = 24) const;
 
 private:
     QString m_databasePath;

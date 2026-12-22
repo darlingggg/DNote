@@ -11,6 +11,7 @@
 #include "NoteTopBar.h"
 #include "NoteWindow.h"
 #include "PreferencesWindow.h"
+#include "RecallWindow.h"
 #include "Settings.h"
 #include "Theme.h"
 #include "Toast.h"
@@ -43,6 +44,7 @@
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTextBlock>
+#include <QTextBrowser>
 #include <QTextCursor>
 #include <QTextDocument>
 #include <QToolButton>
@@ -1849,6 +1851,257 @@ private slots:
         QCOMPARE(server.requests.size(), 3);
         QVERIFY(memoryStore.pendingNotes(store.loadAll()).isEmpty());
         QVERIFY(!visibleWindowFor(first.id));
+    }
+
+    void openNoteByIdShowsHiddenAndDockedNotes()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        NoteStore store(directory.path());
+        Settings settings(directory.path() + QStringLiteral("/DNote.conf"));
+        Note note;
+        note.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        note.createdAt = QDateTime::currentDateTime();
+        note.updatedAt = note.createdAt;
+        note.contentHtml = QStringLiteral("<p>便签</p>");
+        note.plainText = QStringLiteral("便签");
+        QVERIFY(store.save(note));
+        NoteManager manager(&store, &settings);
+        manager.load();
+        QVERIFY(visibleWindowFor(note.id));
+
+        manager.hideAll();
+        QVERIFY(!visibleWindowFor(note.id));
+        QVERIFY(manager.openNoteById(note.id));
+        QVERIFY(visibleWindowFor(note.id));
+        bool hidden = true;
+        for (const Note &candidate : manager.notes()) {
+            if (candidate.id == note.id)
+                hidden = candidate.hidden;
+        }
+        QVERIFY(!hidden);
+
+        QScreen *screen = QGuiApplication::primaryScreen();
+        QVERIFY(screen);
+        QVERIFY(manager.dockNote(note.id, DockEdge::Left, screen->name()));
+        QVERIFY(!visibleWindowFor(note.id));
+        QVERIFY(manager.openNoteById(note.id));
+        QVERIFY(visibleWindowFor(note.id));
+        QString dockEdge;
+        for (const Note &candidate : manager.notes()) {
+            if (candidate.id == note.id)
+                dockEdge = dockEdgeToKey(candidate.dockEdge);
+        }
+        QVERIFY(dockEdge.isEmpty());
+    }
+
+    void recallWindowSubmitsOnEnterAndCancelsOnEscape()
+    {
+        RecallWindow window;
+        window.show();
+        QApplication::processEvents();
+        auto *edit = window.findChild<QLineEdit *>(QStringLiteral("recallQuestionEdit"));
+        QVERIFY(edit);
+        QSignalSpy submitted(&window, &RecallWindow::questionSubmitted);
+        QSignalSpy cancelled(&window, &RecallWindow::cancelRequested);
+        window.setQuestionText(QString(1500, QLatin1Char('a')));
+        QCOMPARE(window.questionText().size(), 1000);
+        window.setQuestionText(QStringLiteral("还记得 SQLite 吗"));
+        edit->setFocus();
+        QTest::keyClick(edit, Qt::Key_Return);
+        QCOMPARE(submitted.count(), 1);
+        QCOMPARE(submitted.takeFirst().at(0).toString(), QStringLiteral("还记得 SQLite 吗"));
+        QVERIFY(window.isLoading());
+
+        QTest::keyClick(&window, Qt::Key_Escape);
+        QCOMPARE(cancelled.count(), 1);
+        QVERIFY(!window.isLoading());
+        QVERIFY(window.isVisible());
+        QTest::keyClick(&window, Qt::Key_Escape);
+        QVERIFY(!window.isVisible());
+    }
+
+    void preferencesRecallShortcutValidatesConflicts()
+    {
+        PreferencesWindow preferences;
+        preferences.setShortcuts(QKeySequence(QStringLiteral("Alt+1")),
+                                 QKeySequence(QStringLiteral("Alt+2")),
+                                 QKeySequence(QStringLiteral("Alt+3")));
+        preferences.setAiShortcuts(QKeySequence(QStringLiteral("Alt+4")),
+                                   QKeySequence(QStringLiteral("Alt+5")));
+        auto *recallEdit = preferences.findChild<QKeySequenceEdit *>(
+            QStringLiteral("recallShortcutEdit"));
+        auto *translateEdit = preferences.findChild<QKeySequenceEdit *>(
+            QStringLiteral("aiTranslateShortcutEdit"));
+        auto *newEdit = preferences.findChild<QKeySequenceEdit *>(
+            QStringLiteral("newShortcutEdit"));
+        QVERIFY(recallEdit);
+        QVERIFY(translateEdit);
+        QVERIFY(newEdit);
+        QCOMPARE(recallEdit->keySequence(), QKeySequence(QStringLiteral("Ctrl+I")));
+
+        QSignalSpy recallSpy(&preferences, &PreferencesWindow::recallShortcutChanged);
+        QSignalSpy aiSpy(&preferences, &PreferencesWindow::aiShortcutsChanged);
+
+        recallEdit->setKeySequence(QKeySequence(QStringLiteral("Alt+1")));
+        QCOMPARE(recallEdit->keySequence(), QKeySequence(QStringLiteral("Ctrl+I")));
+        QCOMPARE(recallSpy.count(), 0);
+        recallEdit->setKeySequence(QKeySequence(QStringLiteral("Alt+4")));
+        QCOMPARE(recallEdit->keySequence(), QKeySequence(QStringLiteral("Ctrl+I")));
+        QCOMPARE(recallSpy.count(), 0);
+        // Global shortcuts must not steal editor/window shortcuts, single keys,
+        // or lack a usable global modifier.
+        recallEdit->setKeySequence(QKeySequence(QStringLiteral("Ctrl+B")));
+        QCOMPARE(recallEdit->keySequence(), QKeySequence(QStringLiteral("Ctrl+I")));
+        QCOMPARE(recallSpy.count(), 0);
+        recallEdit->setKeySequence(QKeySequence(QStringLiteral("A")));
+        QCOMPARE(recallEdit->keySequence(), QKeySequence(QStringLiteral("Ctrl+I")));
+        QCOMPARE(recallSpy.count(), 0);
+        recallEdit->setKeySequence(QKeySequence(QStringLiteral("Delete")));
+        QCOMPARE(recallEdit->keySequence(), QKeySequence(QStringLiteral("Ctrl+I")));
+        QCOMPARE(recallSpy.count(), 0);
+        newEdit->setKeySequence(QKeySequence(QStringLiteral("Ctrl+B")));
+        QCOMPARE(newEdit->keySequence(), QKeySequence(QStringLiteral("Alt+1")));
+        newEdit->setKeySequence(QKeySequence(QStringLiteral("Ctrl+Shift+Z")));
+        QCOMPARE(newEdit->keySequence(), QKeySequence(QStringLiteral("Alt+1")));
+        newEdit->setKeySequence(QKeySequence(QStringLiteral("Space")));
+        QCOMPARE(newEdit->keySequence(), QKeySequence(QStringLiteral("Alt+1")));
+
+        recallEdit->setKeySequence(QKeySequence(QStringLiteral("Ctrl+J")));
+        QCOMPARE(recallSpy.count(), 1);
+        QCOMPARE(recallSpy.takeFirst().at(0).value<QKeySequence>(),
+                 QKeySequence(QStringLiteral("Ctrl+J")));
+
+        // AI shortcuts cannot reuse the accepted global recall shortcut or
+        // editor-local shortcuts.
+        translateEdit->setKeySequence(QKeySequence(QStringLiteral("Ctrl+J")));
+        QCOMPARE(translateEdit->keySequence(), QKeySequence(QStringLiteral("Alt+4")));
+        QCOMPARE(aiSpy.count(), 0);
+        translateEdit->setKeySequence(QKeySequence(QStringLiteral("Ctrl+B")));
+        QCOMPARE(translateEdit->keySequence(), QKeySequence(QStringLiteral("Alt+4")));
+        QCOMPARE(aiSpy.count(), 0);
+        translateEdit->setKeySequence(QKeySequence(QStringLiteral("A")));
+        QCOMPARE(translateEdit->keySequence(), QKeySequence(QStringLiteral("Alt+4")));
+        QCOMPARE(aiSpy.count(), 0);
+
+        // Clearing is allowed, and the restore button returns defaults.
+        recallEdit->setKeySequence(QKeySequence());
+        QCOMPARE(recallSpy.count(), 1);
+        QVERIFY(recallSpy.takeFirst().at(0).value<QKeySequence>().isEmpty());
+        QPushButton *restore = nullptr;
+        for (QPushButton *button : preferences.findChildren<QPushButton *>()) {
+            if (button->text() == QStringLiteral("恢复默认")) {
+                restore = button;
+                break;
+            }
+        }
+        QVERIFY(restore);
+        restore->click();
+        QCOMPARE(recallEdit->keySequence(), QKeySequence(QStringLiteral("Ctrl+I")));
+    }
+
+    void recallWindowAnswersAndRestoresArchivedNote()
+    {
+        MockHttpServer server;
+        QVERIFY(server.listen());
+        server.responder = [](const QByteArray &body) {
+            Q_UNUSED(body);
+            const QString answer = QStringLiteral("你记得 12 月 21 日的 SQLite 存储迁移讨论 [1]。");
+            return MockResponse{200, apiSuccessBody(answer).toUtf8(), QByteArray(), 0};
+        };
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const QString configPath = directory.path() + QStringLiteral("/opencode.json");
+        const QString selectionPath = directory.path() + QStringLiteral("/ai.json");
+        QJsonObject options;
+        options.insert(QStringLiteral("baseURL"),
+                       QStringLiteral("http://127.0.0.1:%1/v1").arg(server.port()));
+        options.insert(QStringLiteral("apiKey"), QStringLiteral("test-key"));
+        QJsonObject provider;
+        provider.insert(QStringLiteral("name"), QStringLiteral("Good"));
+        provider.insert(QStringLiteral("npm"), QStringLiteral("@ai-sdk/openai-compatible"));
+        provider.insert(QStringLiteral("options"), options);
+        provider.insert(QStringLiteral("models"),
+                        QJsonObject{{QStringLiteral("model-a"), QJsonObject()}});
+        QFile configFile(configPath);
+        QVERIFY(configFile.open(QIODevice::WriteOnly));
+        configFile.write(QJsonDocument(QJsonObject{
+            {QStringLiteral("provider"),
+             QJsonObject{{QStringLiteral("good"), provider}}}}).toJson(QJsonDocument::Compact));
+        configFile.close();
+
+        NoteStore store(directory.path() + QStringLiteral("/data"));
+        Settings settings(directory.path() + QStringLiteral("/DNote.conf"));
+        settings.setFirstRun(false);
+        Note note;
+        note.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        note.createdAt = QDateTime::fromString(QStringLiteral("2026-12-21T10:00:00"),
+                                               Qt::ISODate);
+        note.updatedAt = note.createdAt;
+        note.archived = true;
+        note.hidden = true;
+        note.contentHtml = QStringLiteral("<p>SQLite 存储迁移讨论</p>");
+        note.plainText = QStringLiteral("SQLite 存储迁移讨论");
+        QVERIFY(store.save(note));
+        MemoryStore memoryStore(store.databasePath());
+        MemoryItem memory;
+        memory.kind = MemoryKind::Episode;
+        memory.title = QStringLiteral("摘要");
+        memory.content = QStringLiteral("讨论 SQLite 存储迁移方案");
+        memory.eventTime = QStringLiteral("2026-12-21");
+        QString memoryError;
+        QVERIFY2(memoryStore.replaceNoteMemories(note.id,
+                                                 MemoryStore::contentHash(note.plainText),
+                                                 {memory}, QDateTime::currentDateTime(),
+                                                 kMemoryExtractorVersion, &memoryError),
+                 qPrintable(memoryError));
+
+        NoteManager manager(&store, &settings);
+        manager.aiController()->setOpenCodeConfigPath(configPath);
+        manager.aiController()->setSelectionStorePath(selectionPath);
+        QVERIFY(manager.aiController()->saveSelection(QStringLiteral("good"),
+                                                      QStringLiteral("model-a")));
+        manager.memoryRecall()->setOpenCodeConfigPath(configPath);
+        manager.memoryRecall()->setSelectionStorePath(selectionPath);
+        manager.load();
+        QVERIFY(!visibleWindowFor(note.id));
+
+        manager.handleCommand(QStringLiteral("recall"));
+        RecallWindow *recallWindow = nullptr;
+        for (QWidget *widget : QApplication::topLevelWidgets()) {
+            if (auto *candidate = qobject_cast<RecallWindow *>(widget);
+                candidate && candidate->isVisible()) {
+                recallWindow = candidate;
+                break;
+            }
+        }
+        QVERIFY(recallWindow);
+        recallWindow->setQuestionText(QStringLiteral("2026年12月21日 SQLite 存储迁移"));
+        auto *askButton = recallWindow->findChild<QPushButton *>(
+            QStringLiteral("recallAskButton"));
+        QVERIFY(askButton);
+        askButton->click();
+        auto *answerView = recallWindow->findChild<QTextBrowser *>(
+            QStringLiteral("recallAnswerView"));
+        QVERIFY(answerView);
+        QTRY_VERIFY_WITH_TIMEOUT(answerView->isVisible()
+                                     && answerView->toPlainText().contains(QStringLiteral("SQLite")),
+                                 3000);
+        QCOMPARE(server.requests.size(), 1);
+        auto *openButton = recallWindow->findChild<QPushButton *>(
+            QStringLiteral("recallOpenNoteButton"));
+        QVERIFY(openButton);
+        QCOMPARE(openButton->property("noteId").toString(), note.id);
+        openButton->click();
+        QApplication::processEvents();
+        QVERIFY(visibleWindowFor(note.id));
+        bool archived = true;
+        for (const Note &candidate : manager.notes()) {
+            if (candidate.id == note.id)
+                archived = candidate.archived;
+        }
+        QVERIFY(!archived);
+        QVERIFY(!recallWindow->isVisible());
     }
 };
 

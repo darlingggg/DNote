@@ -72,6 +72,16 @@ public:
     void setAiExplainShortcut(const QKeySequence &sequence);
 
     /**
+     * @brief Returns the global shortcut that opens the memory recall window.
+     */
+    QKeySequence recallShortcut() const;
+
+    /**
+     * @brief Stores the global shortcut that opens the memory recall window.
+     */
+    void setRecallShortcut(const QKeySequence &sequence);
+
+    /**
      * @brief Restores all shortcuts to their factory defaults.
      */
     void restoreShortcutDefaults();

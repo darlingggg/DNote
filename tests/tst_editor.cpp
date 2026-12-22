@@ -483,6 +483,22 @@ private slots:
         QCOMPARE(editor.document()->blockCount(), 3);
     }
 
+    // Ctrl+I is reserved for the global memory recall window, not italic.
+    void ctrlIIsNotItalicShortcut()
+    {
+        NoteEditor editor;
+        editor.loadHtml(QStringLiteral("<p>hello</p>"));
+        editor.setEditing(true);
+        editor.selectAll();
+        editor.setFocus();
+        QTest::keyClick(&editor, Qt::Key_I, Qt::ControlModifier);
+        QApplication::processEvents();
+        QVERIFY(!editor.italic());
+        QCOMPARE(editor.toPlainText(), QStringLiteral("hello"));
+        QTest::keyClick(&editor, Qt::Key_B, Qt::ControlModifier);
+        QVERIFY(editor.bold());
+    }
+
     // View mode must not change the document, not even through shortcuts.
     void viewModeIgnoresEditingKeys()
     {

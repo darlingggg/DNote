@@ -36,6 +36,11 @@ signals:
     void preferencesRequested();
 
     /**
+     * @brief Requests opening the memory recall window.
+     */
+    void recallRequested();
+
+    /**
      * @brief Requests creating a new note.
      */
     void newNoteRequested();

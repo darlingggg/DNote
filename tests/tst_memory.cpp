@@ -144,6 +144,10 @@ private slots:
                      qPrintable(query.lastError().text()));
             QVERIFY2(query.exec(QStringLiteral("DROP TABLE note_processing")),
                      qPrintable(query.lastError().text()));
+            QVERIFY2(query.exec(QStringLiteral("DROP TRIGGER IF EXISTS memories_fts_delete")),
+                     qPrintable(query.lastError().text()));
+            QVERIFY2(query.exec(QStringLiteral("DROP TABLE memories_fts")),
+                     qPrintable(query.lastError().text()));
             QVERIFY2(query.exec(QStringLiteral("PRAGMA user_version = 1")),
                      qPrintable(query.lastError().text()));
             db.close();
@@ -165,15 +169,16 @@ private slots:
             QSqlQuery query(db);
             QVERIFY(query.exec(QStringLiteral("PRAGMA user_version")));
             QVERIFY(query.next());
-            QCOMPARE(query.value(0).toInt(), 2);
+            QCOMPARE(query.value(0).toInt(), 3);
             query.finish();
             QVERIFY(query.exec(QStringLiteral(
                 "SELECT name FROM sqlite_master WHERE type='table' "
-                "AND name IN ('note_processing', 'memories') ORDER BY name")));
+                "AND name IN ('note_processing', 'memories', 'memories_fts') ORDER BY name")));
             QStringList tables;
             while (query.next())
                 tables.append(query.value(0).toString());
             QCOMPARE(tables, (QStringList{QStringLiteral("memories"),
+                                          QStringLiteral("memories_fts"),
                                           QStringLiteral("note_processing")}));
             db.close();
         }
@@ -221,6 +226,11 @@ private slots:
         QCOMPARE(loaded.at(0).sourceHash, firstHash);
         QCOMPARE(loaded.at(1).kind, MemoryKind::Fact);
 
+        const MemoryQuery query = parseMemoryQuery(QStringLiteral("2026年12月21日 摘要"),
+                                                   QDate(2026, 12, 22));
+        QCOMPARE(store.searchMemories(query).size(), 1);
+        QCOMPARE(store.searchMemories(query).first().memory.id, store.loadMemories(note.id).first().id);
+
         // Edit the note -> dirty again; replacing memories removes old derived rows.
         note.plainText = QStringLiteral("第二版内容");
         QVERIFY(notes.save(note));
@@ -235,6 +245,13 @@ private slots:
         const QList<MemoryItem> replaced = store.loadMemories(note.id);
         QCOMPARE(replaced.size(), 1);
         QCOMPARE(replaced.first().kind, MemoryKind::Preference);
+        QVERIFY(store.searchMemories(parseMemoryQuery(QStringLiteral("第一版"),
+                                                      QDate(2026, 12, 22)))
+                    .isEmpty());
+        QCOMPARE(store.searchMemories(parseMemoryQuery(QStringLiteral("第二版内容"),
+                                                       QDate(2026, 12, 22)))
+                     .size(),
+                 1);
 
         // A stale commit (DB text no longer matches sourceHash) is rejected.
         QString staleError;
@@ -263,11 +280,172 @@ private slots:
         QCOMPARE(rows.value(note.id).extractedHash, secondHash);
         QCOMPARE(rows.value(note.id).lastError, QStringLiteral("网络不可用"));
 
-        // Deleting the note cascades its processing state and memories.
+        // Deleting the note cascades its processing state, memories and FTS rows.
         QVERIFY(notes.remove(note, &error));
         QVERIFY(store.loadMemories(note.id).isEmpty());
         QVERIFY(store.processingRows().isEmpty());
         QCOMPARE(store.stats({}).memoryCount, 0);
+        QVERIFY(store.searchMemories(parseMemoryQuery(QStringLiteral("第二版内容"),
+                                                      QDate(2026, 12, 22)))
+                    .isEmpty());
+    }
+
+    void migratesV2ToV3BackfillsFtsAndFallsBackWhenFtsMissing()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        NoteStore notes(directory.path());
+        Note note = makeNote(QStringLiteral("讨论 SQLite 存储迁移方案"));
+        QVERIFY(notes.save(note));
+        MemoryStore store(notes.databasePath());
+        MemoryItem memory;
+        memory.kind = MemoryKind::Episode;
+        memory.title = QStringLiteral("SQLite 存储迁移");
+        memory.content = QStringLiteral("讨论了 SQLite 存储迁移方案");
+        memory.eventTime = QStringLiteral("2026-12-21");
+        memory.keywords = {QStringLiteral("SQLite"), QStringLiteral("存储迁移")};
+        const QDateTime now = QDateTime::currentDateTime();
+        QString error;
+        QVERIFY2(store.replaceNoteMemories(note.id, MemoryStore::contentHash(note.plainText),
+                                            {memory}, now, kMemoryExtractorVersion, &error),
+                 qPrintable(error));
+
+        const QString connectionName = QStringLiteral("dnote_test_v2_downgrade");
+        {
+            QSqlDatabase db = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"),
+                                                        connectionName);
+            db.setDatabaseName(notes.databasePath());
+            QVERIFY(db.open());
+            QSqlQuery query(db);
+            QVERIFY(query.exec(QStringLiteral("DROP TRIGGER memories_fts_delete")));
+            QVERIFY(query.exec(QStringLiteral("DROP TABLE memories_fts")));
+            QVERIFY(query.exec(QStringLiteral(
+                "DELETE FROM store_meta WHERE key = 'memory_fts_version'")));
+            QVERIFY(query.exec(QStringLiteral("PRAGMA user_version = 2")));
+            db.close();
+        }
+        QSqlDatabase::removeDatabase(connectionName);
+
+        NoteStore upgraded(directory.path());
+        QVERIFY(upgraded.loadAll(&error).size() == 1);
+        QVERIFY2(error.isEmpty(), qPrintable(error));
+        {
+            QSqlDatabase db = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"),
+                                                        connectionName);
+            db.setDatabaseName(upgraded.databasePath());
+            QVERIFY(db.open());
+            QSqlQuery query(db);
+            QVERIFY(query.exec(QStringLiteral("PRAGMA user_version")));
+            QVERIFY(query.next());
+            QCOMPARE(query.value(0).toInt(), 3);
+            query.finish();
+            QVERIFY(query.exec(QStringLiteral(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'memories_fts'")));
+            QVERIFY(query.next());
+            db.close();
+        }
+        QSqlDatabase::removeDatabase(connectionName);
+
+        MemoryStore migrated(upgraded.databasePath());
+        const MemoryQuery query =
+            parseMemoryQuery(QStringLiteral("2026年12月21日 SQLite 存储迁移"),
+                             QDate(2026, 12, 22));
+        const QList<MemorySearchHit> hits = migrated.searchMemories(query);
+        QCOMPARE(hits.size(), 1);
+        QCOMPARE(hits.first().memory.noteId, note.id);
+        QCOMPARE(hits.first().noteTitle, QStringLiteral("讨论 SQLite 存储迁移方案"));
+
+        // If FTS5 is unavailable/missing, local keyword scan still works.
+        {
+            QSqlDatabase db = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"),
+                                                        connectionName);
+            db.setDatabaseName(upgraded.databasePath());
+            QVERIFY(db.open());
+            QSqlQuery sql(db);
+            QVERIFY(sql.exec(QStringLiteral("DROP TRIGGER memories_fts_delete")));
+            QVERIFY(sql.exec(QStringLiteral("DROP TABLE memories_fts")));
+            db.close();
+        }
+        QSqlDatabase::removeDatabase(connectionName);
+        QCOMPARE(migrated.searchMemories(query).size(), 1);
+    }
+
+    void migratesOldFtsTokenizerOnVersionMismatch()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        NoteStore notes(directory.path());
+        Note cpp = makeNote(QStringLiteral("C++ 模板笔记"));
+        Note csharp = makeNote(QStringLiteral("C# 异步编程"));
+        QVERIFY(notes.save(cpp));
+        QVERIFY(notes.save(csharp));
+        MemoryStore store(notes.databasePath());
+        MemoryItem cppMemory;
+        cppMemory.kind = MemoryKind::Episode;
+        cppMemory.title = QStringLiteral("C++ 摘要");
+        cppMemory.content = QStringLiteral("记录 C++ 模板");
+        cppMemory.eventTime = QStringLiteral("2026-12-21");
+        MemoryItem csharpMemory;
+        csharpMemory.kind = MemoryKind::Episode;
+        csharpMemory.title = QStringLiteral("C# 摘要");
+        csharpMemory.content = QStringLiteral("记录 C# 异步");
+        csharpMemory.eventTime = QStringLiteral("2026-12-20");
+        QString error;
+        QVERIFY2(store.replaceNoteMemories(cpp.id, MemoryStore::contentHash(cpp.plainText),
+                                            {cppMemory}, QDateTime::currentDateTime(),
+                                            kMemoryExtractorVersion, &error),
+                 qPrintable(error));
+        QVERIFY2(store.replaceNoteMemories(csharp.id,
+                                            MemoryStore::contentHash(csharp.plainText),
+                                            {csharpMemory}, QDateTime::currentDateTime(),
+                                            kMemoryExtractorVersion, &error),
+                 qPrintable(error));
+
+        // Simulate a database created by an older build whose FTS table used
+        // plain unicode61 and whose stored index version is older.
+        const QString connectionName = QStringLiteral("dnote_test_old_fts");
+        {
+            QSqlDatabase db = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"),
+                                                        connectionName);
+            db.setDatabaseName(notes.databasePath());
+            QVERIFY(db.open());
+            QSqlQuery sql(db);
+            QVERIFY(sql.exec(QStringLiteral("DROP TRIGGER memories_fts_delete")));
+            QVERIFY(sql.exec(QStringLiteral("DROP TABLE memories_fts")));
+            QVERIFY(sql.exec(QStringLiteral(
+                "CREATE VIRTUAL TABLE memories_fts USING fts5("
+                "memory_id UNINDEXED, note_id UNINDEXED, title_tokens, content_tokens, "
+                "keywords_tokens, tokenize='unicode61')")));
+            QVERIFY(sql.exec(QStringLiteral(
+                "INSERT OR REPLACE INTO store_meta (key, value) "
+                "VALUES ('memory_fts_version', '2')")));
+            db.close();
+        }
+        QSqlDatabase::removeDatabase(connectionName);
+
+        MemoryStore migrated(notes.databasePath());
+        const QDate today(2026, 12, 22);
+        QList<MemorySearchHit> hits =
+            migrated.searchMemories(parseMemoryQuery(QStringLiteral("C++"), today));
+        QCOMPARE(hits.size(), 1);
+        QCOMPARE(hits.first().memory.noteId, cpp.id);
+        hits = migrated.searchMemories(parseMemoryQuery(QStringLiteral("C#"), today));
+        QCOMPARE(hits.size(), 1);
+        QCOMPARE(hits.first().memory.noteId, csharp.id);
+
+        {
+            QSqlDatabase db = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"),
+                                                        connectionName);
+            db.setDatabaseName(notes.databasePath());
+            QVERIFY(db.open());
+            QSqlQuery sql(db);
+            QVERIFY(sql.exec(QStringLiteral(
+                "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'memories_fts'")));
+            QVERIFY(sql.next());
+            QVERIFY(sql.value(0).toString().contains(QStringLiteral("tokenchars")));
+            db.close();
+        }
+        QSqlDatabase::removeDatabase(connectionName);
     }
 
     void promptsAndParserValidateModelOutput()

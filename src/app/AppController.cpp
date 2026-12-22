@@ -35,6 +35,11 @@ void AppController::start()
                 if (!m_preferencesVisible)
                     restartHotkeys();
             });
+    connect(m_manager, &NoteManager::recallShortcutChanged, this,
+            [this](const QKeySequence &) {
+                if (!m_preferencesVisible)
+                    restartHotkeys();
+            });
     connect(m_manager, &NoteManager::preferencesVisibilityChanged, this, [this](bool visible) {
         m_preferencesVisible = visible;
         if (!m_hotkey)
@@ -50,6 +55,7 @@ void AppController::start()
 
     m_tray = new TrayController(this);
     connect(m_tray, &TrayController::preferencesRequested, m_manager, &NoteManager::showPreferences);
+    connect(m_tray, &TrayController::recallRequested, m_manager, &NoteManager::showRecall);
     connect(m_tray, &TrayController::newNoteRequested, m_manager, [this] { m_manager->createNote(); });
     connect(m_tray, &TrayController::showAllRequested, m_manager, &NoteManager::showAll);
     connect(m_tray, &TrayController::hideAllRequested, m_manager, &NoteManager::hideAll);
@@ -78,6 +84,7 @@ void AppController::restartHotkeys()
     bindings.insert(QStringLiteral("new"), m_settings->newShortcut());
     bindings.insert(QStringLiteral("show-all"), m_settings->showAllShortcut());
     bindings.insert(QStringLiteral("hide-all"), m_settings->hideAllShortcut());
+    bindings.insert(QStringLiteral("recall"), m_settings->recallShortcut());
     m_hotkey->setBindings(bindings);
     m_hotkey->prepareStart();
     m_hotkey->start();

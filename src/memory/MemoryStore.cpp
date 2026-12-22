@@ -1,5 +1,6 @@
 #include "memory/MemoryStore.h"
 
+#include "model/MemoryFtsSchema.h"
 #include "model/SqliteConnection.h"
 
 #include <QCryptographicHash>
@@ -9,6 +10,7 @@
 #include <QSqlQuery>
 #include <QUuid>
 
+#include <algorithm>
 #include <memory>
 
 namespace {
@@ -55,6 +57,213 @@ QStringList parseKeywords(const QString &json)
 std::unique_ptr<SqliteConnection> openDatabase(const QString &databasePath, QString *error)
 {
     return std::make_unique<SqliteConnection>(databasePath, error);
+}
+
+constexpr auto kFtsMetaKey = "memory_fts_version";
+constexpr auto kFtsVersion = "3";
+
+QString safeLeftText(const QString &text, int limit)
+{
+    if (text.size() <= limit)
+        return text;
+    int end = limit;
+    if (end > 0 && text.at(end - 1).isHighSurrogate())
+        --end;
+    return text.left(end);
+}
+
+QString noteTitleFromPlainText(const QString &plainText)
+{
+    const QStringList lines = plainText.split(QLatin1Char('\n'));
+    for (const QString &line : lines) {
+        const QString trimmed = line.trimmed();
+        if (trimmed.isEmpty())
+            continue;
+        if (trimmed.size() > 80)
+            return safeLeftText(trimmed, 80) + QStringLiteral("…");
+        return trimmed;
+    }
+    return QStringLiteral("空白便签");
+}
+
+bool ftsTableExists(QSqlDatabase &db)
+{
+    QSqlQuery query(db);
+    return query.exec(QStringLiteral(
+               "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'memories_fts'"))
+        && query.next();
+}
+
+bool insertFtsRow(QSqlQuery &insert, const MemoryItem &item)
+{
+    insert.bindValue(0, item.id);
+    insert.bindValue(1, item.noteId);
+    insert.bindValue(2, memoryIndexTokenText(item.title));
+    insert.bindValue(3, memoryIndexTokenText(item.content));
+    insert.bindValue(4, memoryIndexTokenText(item.keywords.join(QLatin1Char(' '))));
+    return insert.exec();
+}
+
+bool ensureFtsIndex(QSqlDatabase &db)
+{
+    if (!ftsTableExists(db))
+        return false;
+    bool needsRebuild = true;
+    QSqlQuery meta(db);
+    meta.prepare(QStringLiteral("SELECT value FROM store_meta WHERE key = ?"));
+    meta.addBindValue(QString::fromLatin1(kFtsMetaKey));
+    if (meta.exec() && meta.next())
+        needsRebuild = meta.value(0).toString() != QLatin1String(kFtsVersion);
+    meta.finish();
+    if (!needsRebuild) {
+        QSqlQuery ftsCountQuery(db);
+        QSqlQuery memoryCountQuery(db);
+        if (ftsCountQuery.exec(QStringLiteral("SELECT COUNT(*) FROM memories_fts"))
+            && ftsCountQuery.next()
+            && memoryCountQuery.exec(QStringLiteral("SELECT COUNT(*) FROM memories"))
+            && memoryCountQuery.next()) {
+            needsRebuild =
+                ftsCountQuery.value(0).toInt() != memoryCountQuery.value(0).toInt();
+        }
+    }
+    if (!needsRebuild)
+        return true;
+    if (!db.transaction())
+        return false;
+    // Version mismatches may also carry an older tokenizer configuration, so
+    // replace the virtual table definition instead of only re-inserting rows.
+    const QStringList drops{
+        QStringLiteral("DROP TRIGGER IF EXISTS memories_fts_delete"),
+        QStringLiteral("DROP TABLE IF EXISTS memories_fts"),
+    };
+    for (const QString &sql : drops) {
+        QSqlQuery drop(db);
+        if (!drop.exec(sql)) {
+            db.rollback();
+            return false;
+        }
+    }
+    for (const QString &sql : memoryFtsSchemaStatements()) {
+        QSqlQuery ddl(db);
+        if (!ddl.exec(sql)) {
+            db.rollback();
+            return false;
+        }
+    }
+    QSqlQuery select(db);
+    if (!select.exec(QStringLiteral(
+            "SELECT id, note_id, title, content, keywords_json FROM memories"))) {
+        db.rollback();
+        return false;
+    }
+    QSqlQuery insert(db);
+    insert.prepare(QStringLiteral(
+        "INSERT INTO memories_fts (memory_id, note_id, title_tokens, content_tokens, "
+        "keywords_tokens) VALUES (?, ?, ?, ?, ?)"));
+    while (select.next()) {
+        MemoryItem item;
+        item.id = select.value(0).toString();
+        item.noteId = select.value(1).toString();
+        item.title = select.value(2).toString();
+        item.content = select.value(3).toString();
+        item.keywords = parseKeywords(select.value(4).toString());
+        if (!insertFtsRow(insert, item)) {
+            db.rollback();
+            return false;
+        }
+    }
+    QSqlQuery updateMeta(db);
+    updateMeta.prepare(QStringLiteral(
+        "INSERT OR REPLACE INTO store_meta (key, value) VALUES (?, ?)"));
+    updateMeta.addBindValue(QString::fromLatin1(kFtsMetaKey));
+    updateMeta.addBindValue(QString::fromLatin1(kFtsVersion));
+    if (!updateMeta.exec() || !db.commit()) {
+        db.rollback();
+        return false;
+    }
+    return true;
+}
+
+MemoryItem memoryFromQuery(const QSqlQuery &query, int offset)
+{
+    MemoryItem item;
+    item.id = query.value(offset + 0).toString();
+    item.noteId = query.value(offset + 1).toString();
+    item.kind = memoryKindFromKey(query.value(offset + 2).toString());
+    item.title = query.value(offset + 3).toString();
+    item.content = query.value(offset + 4).toString();
+    item.eventTime = query.value(offset + 5).toString();
+    item.keywords = parseKeywords(query.value(offset + 6).toString());
+    item.sourceHash = query.value(offset + 7).toString();
+    item.createdAt = parseDateTime(query.value(offset + 8).toString());
+    return item;
+}
+
+QString memoryDateExpression()
+{
+    return QStringLiteral(
+        "COALESCE(NULLIF(substr(m.event_time, 1, 10), ''), substr(n.created_at, 1, 10))");
+}
+
+QList<MemorySearchHit> scanMemoriesFallback(QSqlDatabase &db, const MemoryQuery &query,
+                                            const QStringList &tokens, int limit)
+{
+    QStringList columns{
+        QStringLiteral("m.id"), QStringLiteral("m.note_id"), QStringLiteral("m.kind"),
+        QStringLiteral("m.title"), QStringLiteral("m.content"), QStringLiteral("m.event_time"),
+        QStringLiteral("m.keywords_json"), QStringLiteral("m.source_hash"),
+        QStringLiteral("m.created_at"), QStringLiteral("n.plain_text"),
+        QStringLiteral("n.created_at")};
+    QString sql = QStringLiteral("SELECT %1 FROM memories m JOIN notes n ON n.id = m.note_id")
+                      .arg(columns.join(QStringLiteral(", ")));
+    if (query.hasDate()) {
+        sql += QStringLiteral(" WHERE %1 BETWEEN ? AND ?").arg(memoryDateExpression());
+    }
+    QSqlQuery rows(db);
+    rows.prepare(sql);
+    if (query.hasDate()) {
+        rows.addBindValue(query.from.toString(Qt::ISODate));
+        rows.addBindValue(query.to.toString(Qt::ISODate));
+    }
+    QList<MemorySearchHit> hits;
+    if (!rows.exec())
+        return hits;
+    while (rows.next()) {
+        MemorySearchHit hit;
+        hit.memory = memoryFromQuery(rows, 0);
+        hit.notePlainText = rows.value(9).toString();
+        hit.noteCreatedAt = parseDateTime(rows.value(10).toString());
+        hit.noteTitle = noteTitleFromPlainText(hit.notePlainText);
+        int matched = 0;
+        if (!tokens.isEmpty()) {
+            const QString haystack = (hit.memory.title + QLatin1Char(' ') + hit.memory.content
+                                      + QLatin1Char(' ') + hit.memory.keywords.join(QLatin1Char(' '))
+                                      + QLatin1Char(' ') + hit.notePlainText)
+                                         .toLower();
+            for (const QString &token : tokens) {
+                if (haystack.contains(token))
+                    ++matched;
+            }
+            if (matched == 0)
+                continue;
+            hit.score = static_cast<double>(matched) / static_cast<double>(tokens.size());
+        }
+        hits.append(hit);
+    }
+    std::sort(hits.begin(), hits.end(), [](const MemorySearchHit &a, const MemorySearchHit &b) {
+        if (a.score != b.score)
+            return a.score > b.score;
+        const QString aDate = a.memory.eventTime.isEmpty()
+            ? a.noteCreatedAt.toString(Qt::ISODate)
+            : a.memory.eventTime;
+        const QString bDate = b.memory.eventTime.isEmpty()
+            ? b.noteCreatedAt.toString(Qt::ISODate)
+            : b.memory.eventTime;
+        return aDate > bDate;
+    });
+    if (hits.size() > limit)
+        hits = hits.mid(0, limit);
+    return hits;
 }
 
 } // namespace
@@ -263,10 +472,30 @@ bool MemoryStore::replaceNoteMemories(const QString &noteId, const QString &sour
         return false;
     }
 
+    const bool hasFts = ftsTableExists(db);
+    QSqlQuery removeFts(db);
+    if (hasFts) {
+        removeFts.prepare(QStringLiteral("DELETE FROM memories_fts WHERE note_id = ?"));
+        removeFts.addBindValue(noteId);
+        if (!removeFts.exec()) {
+            setError(error, QStringLiteral("清理旧记忆索引失败: %1")
+                               .arg(removeFts.lastError().text()));
+            db.rollback();
+            return false;
+        }
+    }
+    QSqlQuery ftsInsert(db);
+    if (hasFts) {
+        ftsInsert.prepare(QStringLiteral(
+            "INSERT INTO memories_fts (memory_id, note_id, title_tokens, content_tokens, "
+            "keywords_tokens) VALUES (?, ?, ?, ?, ?)"));
+    }
+
     const QString timestamp = isoDateTime(extractedAt);
     for (MemoryItem item : memories) {
         if (item.id.trimmed().isEmpty())
             item.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        item.noteId = noteId;
         const QString source = item.sourceHash.isEmpty() ? sourceHash : item.sourceHash;
         QSqlQuery insert(db);
         insert.prepare(QStringLiteral(
@@ -283,6 +512,12 @@ bool MemoryStore::replaceNoteMemories(const QString &noteId, const QString &sour
         insert.addBindValue(timestamp);
         if (!insert.exec()) {
             setError(error, QStringLiteral("写入记忆失败: %1").arg(insert.lastError().text()));
+            db.rollback();
+            return false;
+        }
+        if (hasFts && !insertFtsRow(ftsInsert, item)) {
+            setError(error, QStringLiteral("写入记忆索引失败: %1")
+                               .arg(ftsInsert.lastError().text()));
             db.rollback();
             return false;
         }
@@ -400,20 +635,106 @@ QList<MemoryItem> MemoryStore::loadMemories(const QString &noteId, QString *erro
         setError(error, QStringLiteral("读取记忆失败: %1").arg(query.lastError().text()));
         return items;
     }
-    while (query.next()) {
-        MemoryItem item;
-        item.id = query.value(0).toString();
-        item.noteId = query.value(1).toString();
-        item.kind = memoryKindFromKey(query.value(2).toString());
-        item.title = query.value(3).toString();
-        item.content = query.value(4).toString();
-        item.eventTime = query.value(5).toString();
-        item.keywords = parseKeywords(query.value(6).toString());
-        item.sourceHash = query.value(7).toString();
-        item.createdAt = parseDateTime(query.value(8).toString());
-        items.append(item);
-    }
+    while (query.next())
+        items.append(memoryFromQuery(query, 0));
     return items;
+}
+
+int MemoryStore::memoryCount() const
+{
+    std::unique_ptr<SqliteConnection> connection = openDatabase(m_databasePath, nullptr);
+    if (!connection || !connection->isOpen())
+        return 0;
+    QSqlQuery query(connection->db());
+    if (!query.exec(QStringLiteral("SELECT COUNT(*) FROM memories")) || !query.next())
+        return 0;
+    return query.value(0).toInt();
+}
+
+QList<MemorySearchHit> MemoryStore::searchMemories(const MemoryQuery &query, int limit) const
+{
+    QList<MemorySearchHit> hits;
+    if (limit <= 0)
+        return hits;
+    const QStringList tokens = memorySearchTokens(query.searchText);
+    const bool keywordIntent = !query.searchText.trimmed().isEmpty();
+    if (tokens.isEmpty() && keywordIntent)
+        return hits;
+    if (tokens.isEmpty() && !query.hasDate())
+        return hits;
+    std::unique_ptr<SqliteConnection> connection = openDatabase(m_databasePath, nullptr);
+    if (!connection || !connection->isOpen())
+        return hits;
+    QSqlDatabase &db = connection->db();
+    const bool hasFts = ensureFtsIndex(db);
+
+    if (!tokens.isEmpty() && hasFts) {
+        QStringList quoted;
+        for (const QString &token : tokens) {
+            QString escaped = token;
+            escaped.replace(QLatin1Char('"'), QStringLiteral("\"\""));
+            quoted.append(QLatin1Char('"') + escaped + QLatin1Char('"'));
+        }
+        QString sql = QStringLiteral(
+            "SELECT m.id, m.note_id, m.kind, m.title, m.content, m.event_time, "
+            "m.keywords_json, m.source_hash, m.created_at, n.plain_text, n.created_at, "
+            "bm25(memories_fts, 0.0, 0.0, 3.0, 1.0, 2.0) AS rank "
+            "FROM memories_fts JOIN memories m ON m.id = memories_fts.memory_id "
+            "JOIN notes n ON n.id = m.note_id WHERE memories_fts MATCH ?");
+        if (query.hasDate())
+            sql += QStringLiteral(" AND %1 BETWEEN ? AND ?").arg(memoryDateExpression());
+        sql += QStringLiteral(" ORDER BY rank LIMIT ?");
+        QSqlQuery ftsQuery(db);
+        ftsQuery.prepare(sql);
+        ftsQuery.addBindValue(quoted.join(QStringLiteral(" OR ")));
+        if (query.hasDate()) {
+            ftsQuery.addBindValue(query.from.toString(Qt::ISODate));
+            ftsQuery.addBindValue(query.to.toString(Qt::ISODate));
+        }
+        ftsQuery.addBindValue(limit);
+        if (ftsQuery.exec()) {
+            while (ftsQuery.next()) {
+                MemorySearchHit hit;
+                hit.memory = memoryFromQuery(ftsQuery, 0);
+                hit.notePlainText = ftsQuery.value(9).toString();
+                hit.noteCreatedAt = parseDateTime(ftsQuery.value(10).toString());
+                hit.noteTitle = noteTitleFromPlainText(hit.notePlainText);
+                hit.score = -ftsQuery.value(11).toDouble();
+                hits.append(hit);
+            }
+            if (!hits.isEmpty())
+                return hits;
+        } else {
+            qWarning() << "DNote: memory FTS query failed:" << ftsQuery.lastError().text();
+        }
+    } else if (tokens.isEmpty() && !keywordIntent && query.hasDate()) {
+        QSqlQuery dateQuery(db);
+        dateQuery.prepare(QStringLiteral(
+            "SELECT m.id, m.note_id, m.kind, m.title, m.content, m.event_time, "
+            "m.keywords_json, m.source_hash, m.created_at, n.plain_text, n.created_at "
+            "FROM memories m JOIN notes n ON n.id = m.note_id WHERE %1 BETWEEN ? AND ? "
+            "ORDER BY %1 DESC, m.created_at DESC LIMIT ?").arg(memoryDateExpression()));
+        dateQuery.addBindValue(query.from.toString(Qt::ISODate));
+        dateQuery.addBindValue(query.to.toString(Qt::ISODate));
+        dateQuery.addBindValue(limit);
+        if (dateQuery.exec()) {
+            while (dateQuery.next()) {
+                MemorySearchHit hit;
+                hit.memory = memoryFromQuery(dateQuery, 0);
+                hit.notePlainText = dateQuery.value(9).toString();
+                hit.noteCreatedAt = parseDateTime(dateQuery.value(10).toString());
+                hit.noteTitle = noteTitleFromPlainText(hit.notePlainText);
+                hits.append(hit);
+            }
+        }
+        return hits;
+    }
+
+    // FTS unavailable or returned nothing: scan locally (including the source
+    // note text) so keywords that only appear in the original article still hit.
+    if (!tokens.isEmpty())
+        return scanMemoriesFallback(db, query, tokens, limit);
+    return hits;
 }
 
 MemoryStats MemoryStore::stats(const QList<Note> &notes) const

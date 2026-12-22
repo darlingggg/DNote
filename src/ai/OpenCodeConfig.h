@@ -42,6 +42,19 @@ public:
                              OpenCodeProvider *provider, QString *error = nullptr);
 
     /**
+     * @brief Resolves the selected OpenCode provider/model for a request.
+     * @param configPath opencode.json path; empty uses the default path.
+     * @param selectionPath ai.json path; empty uses the default path.
+     * @param provider Output provider including base URL and API key.
+     * @param model Output selected model id.
+     * @param error Optional output for the failure reason.
+     */
+    static bool resolveSelectedProvider(const QString &configPath,
+                                        const QString &selectionPath,
+                                        OpenCodeProvider *provider, QString *model,
+                                        QString *error = nullptr);
+
+    /**
      * @brief Validates a base URL and builds the chat completions endpoint.
      */
     static QString chatCompletionsUrl(const QString &baseUrl, QString *error = nullptr);

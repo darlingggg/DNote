@@ -103,6 +103,19 @@ private slots:
         QVERIFY(Settings(path).memoryEnabled());
     }
 
+    void recallShortcutSettings()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const QString path = directory.path() + QStringLiteral("/DNote.conf");
+        Settings settings(path);
+        QCOMPARE(settings.recallShortcut(), QKeySequence(QStringLiteral("Ctrl+I")));
+        settings.setRecallShortcut(QKeySequence(QStringLiteral("Ctrl+J")));
+        QCOMPARE(Settings(path).recallShortcut(), QKeySequence(QStringLiteral("Ctrl+J")));
+        settings.restoreShortcutDefaults();
+        QCOMPARE(Settings(path).recallShortcut(), QKeySequence(QStringLiteral("Ctrl+I")));
+    }
+
     void aiShortcutSettings()
     {
         QTemporaryDir directory;

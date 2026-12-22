@@ -33,6 +33,11 @@ public:
                       const QKeySequence &hideAllShortcut);
 
     /**
+     * @brief Populates the global memory recall shortcut editor.
+     */
+    void setRecallShortcut(const QKeySequence &shortcut);
+
+    /**
      * @brief Updates the active/archived counts on the data page.
      */
     void setDataCounts(int active, int archived);
@@ -91,6 +96,11 @@ signals:
      * @brief Emitted when the user asks to restore defaults.
      */
     void restoreDefaultsRequested();
+
+    /**
+     * @brief Emitted when the global memory recall shortcut changes.
+     */
+    void recallShortcutChanged(const QKeySequence &shortcut);
 
     /**
      * @brief Emitted when the user asks to open the data directory.
@@ -181,6 +191,11 @@ private:
     void emitAiShortcuts();
 
     /**
+     * @brief Emits the current global memory recall shortcut.
+     */
+    void emitRecallShortcut();
+
+    /**
      * @brief Fills model choices for the selected provider.
      */
     void populateAiModels(const QString &providerId, const QString &preferredModel);
@@ -198,6 +213,7 @@ private:
     QKeySequenceEdit *m_newEdit = nullptr;
     QKeySequenceEdit *m_showAllEdit = nullptr;
     QKeySequenceEdit *m_hideAllEdit = nullptr;
+    QKeySequenceEdit *m_recallEdit = nullptr;
     QKeySequenceEdit *m_aiTranslateEdit = nullptr;
     QKeySequenceEdit *m_aiExplainEdit = nullptr;
     QComboBox *m_aiProviderCombo = nullptr;
@@ -215,6 +231,7 @@ private:
     QKeySequence m_acceptedNew;
     QKeySequence m_acceptedShowAll;
     QKeySequence m_acceptedHideAll;
+    QKeySequence m_acceptedRecall;
     QKeySequence m_acceptedAiTranslate;
     QKeySequence m_acceptedAiExplain;
     bool m_updating = false;

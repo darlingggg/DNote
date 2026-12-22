@@ -11,10 +11,12 @@ class AiController;
 class ArchiveWindow;
 class DockRail;
 class MemoryExtractor;
+class MemoryRecall;
 class MemoryStore;
 class NoteStore;
 class NoteWindow;
 class PreferencesWindow;
+class RecallWindow;
 class ReminderScheduler;
 class Settings;
 class Toast;
@@ -75,6 +77,11 @@ public:
     void showPreferences();
 
     /**
+     * @brief Opens or raises the memory recall window and focuses its input.
+     */
+    void showRecall();
+
+    /**
      * @brief Opens the Markdown import dialog and starts a batch import.
      */
     void showImportMarkdownDialog();
@@ -113,6 +120,11 @@ public:
      * @brief Restores an archived note and opens its window.
      */
     void restoreNote(const QString &id);
+
+    /**
+     * @brief Shows, restores or expands a note by ID and hides the recall window.
+     */
+    bool openNoteById(const QString &id);
 
     /**
      * @brief Permanently deletes a note without asking for confirmation.
@@ -173,6 +185,11 @@ public:
      */
     MemoryExtractor *memoryExtractor() const { return m_memoryExtractor; }
 
+    /**
+     * @brief Returns the memory recall controller used by the recall window.
+     */
+    MemoryRecall *memoryRecall() const { return m_memoryRecall; }
+
 signals:
     /**
      * @brief Emitted when shortcut preferences change.
@@ -180,6 +197,11 @@ signals:
     void shortcutsChanged(const QKeySequence &newShortcut,
                           const QKeySequence &showAllShortcut,
                           const QKeySequence &hideAllShortcut);
+
+    /**
+     * @brief Emitted when the global recall shortcut changes.
+     */
+    void recallShortcutChanged(const QKeySequence &shortcut);
 
     /**
      * @brief Emitted when active/archived counts change.
@@ -265,6 +287,7 @@ private:
     void onDragFinished(const QString &id, const QPoint &globalPosition);
     void organizeMemories();
     void updateMemoryStatus();
+    void onRecallQuestion(const QString &question);
 
     enum class TransferDirection {
         Import,
@@ -290,6 +313,8 @@ private:
     AiController *m_aiController = nullptr;
     MemoryStore *m_memoryStore = nullptr;
     MemoryExtractor *m_memoryExtractor = nullptr;
+    MemoryRecall *m_memoryRecall = nullptr;
+    RecallWindow *m_recallWindow = nullptr;
     QList<Note> m_notes;
     QHash<QString, NoteWindow *> m_windows;
     QHash<QString, DockRail *> m_dockRails;

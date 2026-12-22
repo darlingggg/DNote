@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(DNote VERSION 0.6.44 LANGUAGES CXX)
+project(DNote VERSION 0.6.46 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -57,6 +57,8 @@ target_link_libraries(dnote_ai PUBLIC dnote_util Qt6::Core Qt6::Network)
 add_library(dnote_memory STATIC
     src/memory/MemoryExtractor.cpp
     src/memory/MemoryPrompts.cpp
+    src/memory/MemoryQuery.cpp
+    src/memory/MemoryRecall.cpp
     src/memory/MemoryStore.cpp
 )
 target_include_directories(dnote_memory PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
@@ -90,6 +92,7 @@ add_executable(DNote
     src/ui/NoteWindow.cpp
     src/ui/OverlayWindow.cpp
     src/ui/PreferencesWindow.cpp
+    src/ui/RecallWindow.cpp
     src/ui/ReminderPopup.cpp
     src/ui/SlashMenu.cpp
     src/ui/Theme.cpp
@@ -141,6 +144,11 @@ add_executable(tst_memory tests/tst_memory.cpp)
 target_link_libraries(tst_memory PRIVATE dnote_memory dnote_model dnote_ai Qt6::Test)
 target_include_directories(tst_memory PRIVATE ${DNOTE_INCLUDE_DIRS})
 add_test(NAME tst_memory COMMAND tst_memory)
+
+add_executable(tst_memory_recall tests/tst_memory_recall.cpp)
+target_link_libraries(tst_memory_recall PRIVATE dnote_memory dnote_model dnote_ai Qt6::Test)
+target_include_directories(tst_memory_recall PRIVATE ${DNOTE_INCLUDE_DIRS})
+add_test(NAME tst_memory_recall COMMAND tst_memory_recall)
 
 add_executable(tst_transfer tests/tst_transfer.cpp
     resources/dnote.qrc
@@ -196,6 +204,7 @@ add_executable(tst_notemanager tests/tst_notemanager.cpp
     src/ui/NoteWindow.cpp
     src/ui/OverlayWindow.cpp
     src/ui/PreferencesWindow.cpp
+    src/ui/RecallWindow.cpp
     src/ui/ReminderPopup.cpp
     src/ui/SlashMenu.cpp
     src/ui/Theme.cpp

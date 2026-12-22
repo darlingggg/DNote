@@ -66,7 +66,7 @@ void EditorToolBar::buildUi()
         return addButton(type, tip, action, checkable);
     };
     add(IconType::Bold, QStringLiteral("加粗  Ctrl+B"), Action::Bold, true);
-    add(IconType::Italic, QStringLiteral("斜体  Ctrl+I"), Action::Italic, true);
+    add(IconType::Italic, QStringLiteral("斜体"), Action::Italic, true);
     add(IconType::BulletList, QStringLiteral("无序列表"), Action::BulletList, true);
     add(IconType::Todo, QStringLiteral("待办清单  Ctrl+Shift+9"), Action::Todo, true);
 
