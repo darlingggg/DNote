@@ -42,7 +42,6 @@ export function DockRail() {
     {layout.notes.map(note => {
       const { done, total } = note.tasks
       const fraction = `${done}/${total}`
-      const count = fraction.length <= 4 ? fraction : `${Math.floor(done * 100 / total)}%`
       const label = note.preview ? `展开便签 · ${note.preview}` : '展开空白便签'
       return <button key={note.id} className="dock-tab" data-color={note.color}
       style={{ ...customColorStyle(note.customColor), flexBasis: layout.tabLength }} disabled={opening === note.id}
@@ -57,7 +56,9 @@ export function DockRail() {
         setError('')
         void invoke('expand_note', { id: note.id }).catch(value => setError(errorText(value)))
           .finally(() => setOpening(current => current === note.id ? undefined : current))
-      }}>{total > 0 && <span className="dock-task-count" data-compact={count.length > 3} aria-hidden="true">{count}</span>}</button>
+      }}>{total > 0 && <span className="dock-tab-progress" aria-hidden="true">
+        <span style={{ height: `${done / total * 100}%` }} />
+      </span>}</button>
     })}
   </div>
 }

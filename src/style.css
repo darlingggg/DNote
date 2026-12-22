@@ -372,6 +372,8 @@ svg { flex: none; width: 16px; height: 16px; stroke-width: 1.8; }
 }
 .dock-rail[data-edge="top"] { flex-direction: row; }
 .dock-tab {
+  display: grid;
+  place-items: center;
   padding: 0;
   flex: 0 0 28px;
   min-width: 0;
@@ -405,11 +407,22 @@ svg { flex: none; width: 16px; height: 16px; stroke-width: 1.8; }
 .dock-tab:hover, .dock-tab:focus-visible { background: color-mix(in srgb, var(--dock-color) 75%, white); }
 .dock-tab:active { transform: scale(.9); }
 .dock-tab:focus-visible { outline-offset: -2px; }
-.dock-task-count { color: var(--ink, #25252a); font-size: 8px; font-weight: 750; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.dock-rail:not([data-edge="top"]) .dock-task-count[data-compact="true"] {
-  font-size: 7px;
-  letter-spacing: -.2px;
+.dock-tab-progress {
+  position: relative;
+  overflow: hidden;
+  width: 3px;
+  height: 16px;
+  border-radius: 3px;
+  color: var(--ink, #25252a);
+  background: color-mix(in srgb, currentColor 26%, transparent);
 }
+.dock-tab-progress > span {
+  position: absolute;
+  inset: auto 0 0;
+  border-radius: inherit;
+  background: currentColor;
+}
+.dock-rail[data-edge="top"] .dock-tab-progress { transform: rotate(90deg); }
 .dock-preview {
   display: flex;
   align-items: center;
