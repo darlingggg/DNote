@@ -19,6 +19,7 @@
 #include <QPainter>
 #include <QPalette>
 #include <QPixmap>
+#include <QScrollBar>
 #include <QTemporaryDir>
 #include <QTextBlock>
 #include <QTextBlockFormat>
@@ -2560,6 +2561,120 @@ private slots:
 
         editor.undo();
         QCOMPARE(editor.toPlainText(), QStringLiteral("☐ a"));
+    }
+
+    void enterKeepsCursorVisibleInLongDocument()
+    {
+        NoteEditor editor;
+        editor.resize(420, 220);
+        editor.show();
+        editor.setEditing(true);
+        editor.setFocus();
+        QApplication::processEvents();
+        QStringList lines;
+        for (int i = 0; i < 40; ++i)
+            lines.append(QStringLiteral("Line %1 of a long note").arg(i));
+        editor.setPlainText(lines.join(QLatin1Char('\n')));
+        QApplication::processEvents();
+
+        QScrollBar *bar = editor.verticalScrollBar();
+        QVERIFY(bar->maximum() > 0);
+        QTextCursor middle(editor.document()->findBlockByNumber(20));
+        editor.setTextCursor(middle);
+        editor.ensureCursorVisible();
+        QApplication::processEvents();
+        QVERIFY(bar->value() > 0);
+
+        QTest::keyClick(&editor, Qt::Key_Return);
+        QApplication::processEvents();
+        QVERIFY2(bar->value() > 0, qPrintable(QString::number(bar->value())));
+        QVERIFY(editor.viewport()->rect().contains(editor.cursorRect().center()));
+
+        // Second Enter on the new empty plain paragraph uses the manual block path.
+        QTest::keyClick(&editor, Qt::Key_Return);
+        QApplication::processEvents();
+        QVERIFY(bar->value() > 0);
+        QVERIFY(editor.viewport()->rect().contains(editor.cursorRect().center()));
+
+        QTextCursor end(editor.document());
+        end.movePosition(QTextCursor::End);
+        editor.setTextCursor(end);
+        editor.ensureCursorVisible();
+        QApplication::processEvents();
+        QVERIFY(bar->value() > 0);
+        QTest::keyClick(&editor, Qt::Key_Return);
+        QApplication::processEvents();
+        QVERIFY(bar->value() > 0);
+        QVERIFY(editor.viewport()->rect().contains(editor.cursorRect().center()));
+    }
+
+    void chromeVisibilityKeepsViewportWidthAndWrapping()
+    {
+        const QString longText = [] {
+            QString text;
+            for (int i = 0; i < 30; ++i) {
+                text += QStringLiteral(
+                            "这是一个比较长的中文段落，用来验证隐藏和显示滚动条时不会改变视口宽度或重新换行。第%1段。\n")
+                            .arg(i);
+            }
+            return text;
+        }();
+        auto layoutSignature = [](const NoteEditor &editor) {
+            QStringList signature;
+            for (QTextBlock block = editor.document()->firstBlock(); block.isValid();
+                 block = block.next()) {
+                QStringList lineWidths;
+                if (block.layout()) {
+                    for (int i = 0; i < block.layout()->lineCount(); ++i)
+                        lineWidths.append(QString::number(block.layout()->lineAt(i).width(), 'f', 2));
+                }
+                signature.append(QStringLiteral("%1:%2").arg(block.layout()
+                                                                 ? block.layout()->lineCount()
+                                                                 : 0)
+                                     .arg(lineWidths.join(QLatin1Char(','))));
+            }
+            return signature;
+        };
+
+        NoteEditor editor;
+        editor.resize(500, 320);
+        editor.show();
+        editor.setEditing(true);
+        editor.setFocus();
+        editor.setPlainText(longText);
+        QApplication::processEvents();
+        QVERIFY(editor.verticalScrollBar()->isVisible());
+        const int activeWidth = editor.viewport()->width();
+        const QStringList activeLayout = layoutSignature(editor);
+
+        editor.setChromeVisible(false);
+        QApplication::processEvents();
+        QVERIFY(!editor.verticalScrollBar()->isVisible());
+        QCOMPARE(editor.viewport()->width(), activeWidth);
+        QCOMPARE(layoutSignature(editor), activeLayout);
+
+        editor.setChromeVisible(true);
+        QApplication::processEvents();
+        QVERIFY(editor.verticalScrollBar()->isVisible());
+        QCOMPARE(editor.viewport()->width(), activeWidth);
+        QCOMPARE(layoutSignature(editor), activeLayout);
+
+        // Content loaded while chrome is hidden must also keep its width when
+        // editing becomes visible later.
+        NoteEditor lazy;
+        lazy.resize(500, 320);
+        lazy.show();
+        lazy.setChromeVisible(false);
+        lazy.setPlainText(longText);
+        QApplication::processEvents();
+        QVERIFY(lazy.verticalScrollBar()->maximum() > 0);
+        const int hiddenWidth = lazy.viewport()->width();
+        const QStringList hiddenLayout = layoutSignature(lazy);
+        lazy.setChromeVisible(true);
+        QApplication::processEvents();
+        QVERIFY(lazy.verticalScrollBar()->isVisible());
+        QCOMPARE(lazy.viewport()->width(), hiddenWidth);
+        QCOMPARE(layoutSignature(lazy), hiddenLayout);
     }
 
     static QTextCursor findImageCursor(NoteEditor &editor)
