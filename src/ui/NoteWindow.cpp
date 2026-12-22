@@ -327,10 +327,10 @@ void NoteWindow::connectSignals()
     m_aiTranslateShortcut->setContext(Qt::WindowShortcut);
     connect(m_aiTranslateShortcut, &QShortcut::activated, this,
             [this] { triggerAiAction(AiAction::Translate); });
-    m_aiSummarizeShortcut = new QShortcut(QKeySequence(QStringLiteral("Alt+5")), this);
-    m_aiSummarizeShortcut->setContext(Qt::WindowShortcut);
-    connect(m_aiSummarizeShortcut, &QShortcut::activated, this,
-            [this] { triggerAiAction(AiAction::Summarize); });
+    m_aiExplainShortcut = new QShortcut(QKeySequence(QStringLiteral("Alt+5")), this);
+    m_aiExplainShortcut->setContext(Qt::WindowShortcut);
+    connect(m_aiExplainShortcut, &QShortcut::activated, this,
+            [this] { triggerAiAction(AiAction::TranslateExplain); });
 
     m_aiPopup = new AiResultPopup(this);
     connect(m_aiPopup, &AiResultPopup::copyRequested, this, [this] {
@@ -338,6 +338,7 @@ void NoteWindow::connectSignals()
             return;
         QApplication::clipboard()->setText(m_aiResultMarkdown);
         closeAiPopup();
+        restoreNoteFocus();
     });
     connect(m_aiPopup, &AiResultPopup::replaceRequested, this, &NoteWindow::applyAiResult);
     connect(m_aiPopup, &AiResultPopup::cancelRequested, this, [this] {
@@ -345,6 +346,7 @@ void NoteWindow::connectSignals()
             cancelAiRequest();
         else
             closeAiPopup();
+        restoreNoteFocus();
     });
 }
 
@@ -360,12 +362,12 @@ void NoteWindow::setAiController(AiController *controller)
 }
 
 void NoteWindow::setAiShortcuts(const QKeySequence &translateShortcut,
-                                const QKeySequence &summarizeShortcut)
+                                const QKeySequence &explainShortcut)
 {
     if (m_aiTranslateShortcut)
         m_aiTranslateShortcut->setKey(translateShortcut);
-    if (m_aiSummarizeShortcut)
-        m_aiSummarizeShortcut->setKey(summarizeShortcut);
+    if (m_aiExplainShortcut)
+        m_aiExplainShortcut->setKey(explainShortcut);
 }
 
 void NoteWindow::showAiPopupAtSelection()
@@ -377,10 +379,13 @@ void NoteWindow::showAiPopupAtSelection()
     const QRect cursorRect = m_editor->cursorRect(anchorCursor);
     const QPoint globalAnchor =
         m_editor->viewport()->mapToGlobal(cursorRect.bottomLeft());
-    const QPoint localAnchor = mapFromGlobal(globalAnchor);
-    const QRect bounds = rect().adjusted(Theme::ShadowMargin, Theme::ShadowMargin,
-                                         -Theme::ShadowMargin, -Theme::ShadowMargin);
-    m_aiPopup->placeNear(localAnchor, bounds);
+    QScreen *screen = QGuiApplication::screenAt(globalAnchor);
+    if (!screen && windowHandle())
+        screen = windowHandle()->screen();
+    if (!screen)
+        screen = QGuiApplication::primaryScreen();
+    const QRect bounds = screen ? screen->availableGeometry() : QRect();
+    m_aiPopup->placeNear(globalAnchor, bounds);
     m_aiPopup->show();
     m_aiPopup->raise();
 }
@@ -402,6 +407,17 @@ void NoteWindow::cancelAiRequest()
         m_aiController->cancel(requestId);
     }
     closeAiPopup();
+}
+
+void NoteWindow::restoreNoteFocus()
+{
+    if (!isVisible() || isMinimized())
+        return;
+    if (!isActiveWindow())
+        activateWindow();
+    raise();
+    if (m_editor)
+        m_editor->setFocus();
 }
 
 void NoteWindow::triggerAiAction(AiAction action)
@@ -426,7 +442,7 @@ void NoteWindow::triggerAiAction(AiAction action)
     if (!selection.hasSelection()) {
         showHint(action == AiAction::Translate
                      ? QStringLiteral("请先选中要翻译的文本")
-                     : QStringLiteral("请先选中要总结的文本"));
+                     : QStringLiteral("请先选中要翻译或讲解的文本"));
         return;
     }
     const QString selectedText = normalizedSelectionText(selection);
@@ -457,7 +473,6 @@ void NoteWindow::onAiFinished(quint64 requestId, AiAction action, const QString 
     if (!m_aiPopup)
         return;
     m_aiPopup->showResult(action, markdown);
-    showAiPopupAtSelection();
 }
 
 void NoteWindow::onAiFailed(quint64 requestId, AiAction action, AiError error,
@@ -472,12 +487,13 @@ void NoteWindow::onAiFailed(quint64 requestId, AiAction action, AiError error,
     if (!m_aiPopup)
         return;
     m_aiPopup->showError(action, message);
-    showAiPopupAtSelection();
 }
 
 void NoteWindow::applyAiResult()
 {
     if (!m_editor || !m_aiPopup)
+        return;
+    if (m_aiAction == AiAction::TranslateExplain)
         return;
     if (m_aiResultMarkdown.trimmed().isEmpty())
         return;
@@ -495,6 +511,7 @@ void NoteWindow::applyAiResult()
     m_editor->replaceSelectionWithMarkdown(m_aiResultMarkdown);
     closeAiPopup();
     scheduleSave();
+    restoreNoteFocus();
 }
 
 void NoteWindow::setNote(const Note &note)
@@ -735,6 +752,7 @@ bool NoteWindow::eventFilter(QObject *watched, QEvent *event)
         auto *keyEvent = static_cast<QKeyEvent *>(event);
         if (keyEvent->key() == Qt::Key_Escape) {
             cancelAiRequest();
+            restoreNoteFocus();
             keyEvent->accept();
             return true;
         }
@@ -756,6 +774,7 @@ void NoteWindow::keyPressEvent(QKeyEvent *event)
     if (event->key() == Qt::Key_Escape
         && m_aiPopup && m_aiPopup->isVisible()) {
         cancelAiRequest();
+        restoreNoteFocus();
         event->accept();
         return;
     }
@@ -869,12 +888,23 @@ void NoteWindow::changeEvent(QEvent *event)
 {
     QWidget::changeEvent(event);
     if (event->type() == QEvent::ActivationChange) {
+        const QWidget *activeWindow = QApplication::activeWindow();
+        // Some platforms/WMs ignore WindowDoesNotAcceptFocus and assign
+        // activation to the transient popup (even while it is being hidden).
+        // Keep the owning note logically active so editing/chrome survive.
+        if (m_aiPopup && activeWindow == m_aiPopup) {
+            m_active = true;
+            update();
+            return;
+        }
         m_active = isActiveWindow();
         if (m_active) {
             raise();
             setChromeVisible(true);
             emit windowActivated(m_note.id);
         } else {
+            if (m_aiPopup && m_aiPopup->isVisible())
+                cancelAiRequest();
             if (m_editing)
                 setEditing(false);
             if (!underMouse())

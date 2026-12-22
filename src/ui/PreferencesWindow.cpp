@@ -474,8 +474,8 @@ QWidget *PreferencesWindow::buildAiPage()
     };
     addShortcutRow(QStringLiteral("翻译选中文本"), QStringLiteral("aiTranslateShortcutEdit"),
                    &m_aiTranslateEdit);
-    addShortcutRow(QStringLiteral("总结选中文本"), QStringLiteral("aiSummarizeShortcutEdit"),
-                   &m_aiSummarizeEdit);
+    addShortcutRow(QStringLiteral("翻译讲解选中文本"), QStringLiteral("aiExplainShortcutEdit"),
+                   &m_aiExplainEdit);
 
     auto *hint = new QLabel(
         QStringLiteral("选中文本后按快捷键触发；快捷键只在当前激活的便签窗口生效。"
@@ -505,7 +505,7 @@ QWidget *PreferencesWindow::buildAiPage()
             });
     connect(m_aiTranslateEdit, &QKeySequenceEdit::keySequenceChanged, this,
             &PreferencesWindow::emitAiShortcuts);
-    connect(m_aiSummarizeEdit, &QKeySequenceEdit::keySequenceChanged, this,
+    connect(m_aiExplainEdit, &QKeySequenceEdit::keySequenceChanged, this,
             &PreferencesWindow::emitAiShortcuts);
     return page;
 }
@@ -560,7 +560,7 @@ void PreferencesWindow::emitShortcuts()
     // One combination can drive only one action: a second XGrabKey on the same
     // key fails silently, so reject the change instead of losing an action.
     QKeySequenceEdit *conflict = nullptr;
-    const QList<QKeySequence> aiShortcuts{m_acceptedAiTranslate, m_acceptedAiSummarize};
+    const QList<QKeySequence> aiShortcuts{m_acceptedAiTranslate, m_acceptedAiExplain};
     if (!newShortcut.isEmpty()
         && (newShortcut == showAll || newShortcut == hideAll
             || aiShortcuts.contains(newShortcut)))
@@ -584,15 +584,15 @@ void PreferencesWindow::emitShortcuts()
 }
 
 void PreferencesWindow::setAiShortcuts(const QKeySequence &translateShortcut,
-                                       const QKeySequence &summarizeShortcut)
+                                       const QKeySequence &explainShortcut)
 {
     m_updating = true;
     if (m_aiTranslateEdit)
         m_aiTranslateEdit->setKeySequence(translateShortcut);
-    if (m_aiSummarizeEdit)
-        m_aiSummarizeEdit->setKeySequence(summarizeShortcut);
+    if (m_aiExplainEdit)
+        m_aiExplainEdit->setKeySequence(explainShortcut);
     m_acceptedAiTranslate = translateShortcut;
-    m_acceptedAiSummarize = summarizeShortcut;
+    m_acceptedAiExplain = explainShortcut;
     m_updating = false;
 }
 
@@ -673,29 +673,29 @@ void PreferencesWindow::emitAiSelection()
 
 void PreferencesWindow::emitAiShortcuts()
 {
-    if (m_updating || !m_aiTranslateEdit || !m_aiSummarizeEdit)
+    if (m_updating || !m_aiTranslateEdit || !m_aiExplainEdit)
         return;
     const QKeySequence translate = m_aiTranslateEdit->keySequence();
-    const QKeySequence summarize = m_aiSummarizeEdit->keySequence();
+    const QKeySequence explain = m_aiExplainEdit->keySequence();
     const QList<QKeySequence> globalShortcuts{m_acceptedNew, m_acceptedShowAll,
                                               m_acceptedHideAll};
     const bool translateConflict = !translate.isEmpty()
-        && (translate == summarize || globalShortcuts.contains(translate));
-    const bool summarizeConflict = !summarize.isEmpty()
-        && (summarize == translate || globalShortcuts.contains(summarize));
-    if (translateConflict || summarizeConflict) {
-        QKeySequenceEdit *focus = translateConflict ? m_aiTranslateEdit : m_aiSummarizeEdit;
+        && (translate == explain || globalShortcuts.contains(translate));
+    const bool explainConflict = !explain.isEmpty()
+        && (explain == translate || globalShortcuts.contains(explain));
+    if (translateConflict || explainConflict) {
+        QKeySequenceEdit *focus = translateConflict ? m_aiTranslateEdit : m_aiExplainEdit;
         m_updating = true;
         m_aiTranslateEdit->setKeySequence(m_acceptedAiTranslate);
-        m_aiSummarizeEdit->setKeySequence(m_acceptedAiSummarize);
+        m_aiExplainEdit->setKeySequence(m_acceptedAiExplain);
         m_updating = false;
         QToolTip::showText(focus->mapToGlobal(QPoint(0, focus->height())),
                            QStringLiteral("该快捷键已被其他功能占用"), focus);
         return;
     }
     m_acceptedAiTranslate = translate;
-    m_acceptedAiSummarize = summarize;
-    emit aiShortcutsChanged(translate, summarize);
+    m_acceptedAiExplain = explain;
+    emit aiShortcutsChanged(translate, explain);
 }
 
 void PreferencesWindow::paintEvent(QPaintEvent *)

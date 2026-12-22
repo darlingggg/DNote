@@ -6,8 +6,8 @@
  * @brief User-triggered AI text actions.
  */
 enum class AiAction {
-    Translate, ///< Translate between Chinese and English.
-    Summarize, ///< Summarize selected text.
+    Translate,        ///< Translate between Chinese and English.
+    TranslateExplain, ///< Explain English patterns/senses or Chinese English expressions.
 };
 
 /**

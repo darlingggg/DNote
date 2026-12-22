@@ -976,12 +976,12 @@ private slots:
         auto *modelCombo = preferences.findChild<QComboBox *>(QStringLiteral("aiModelCombo"));
         auto *translateEdit = preferences.findChild<QKeySequenceEdit *>(
             QStringLiteral("aiTranslateShortcutEdit"));
-        auto *summarizeEdit = preferences.findChild<QKeySequenceEdit *>(
-            QStringLiteral("aiSummarizeShortcutEdit"));
+        auto *explainEdit = preferences.findChild<QKeySequenceEdit *>(
+            QStringLiteral("aiExplainShortcutEdit"));
         QVERIFY(providerCombo);
         QVERIFY(modelCombo);
         QVERIFY(translateEdit);
-        QVERIFY(summarizeEdit);
+        QVERIFY(explainEdit);
 
         OpenCodeProvider first;
         first.id = QStringLiteral("good");
@@ -1014,7 +1014,7 @@ private slots:
         preferences.setAiShortcuts(QKeySequence(QStringLiteral("Alt+4")),
                                    QKeySequence(QStringLiteral("Alt+5")));
         QCOMPARE(translateEdit->keySequence(), QKeySequence(QStringLiteral("Alt+4")));
-        QCOMPARE(summarizeEdit->keySequence(), QKeySequence(QStringLiteral("Alt+5")));
+        QCOMPARE(explainEdit->keySequence(), QKeySequence(QStringLiteral("Alt+5")));
 
         // Valid changes emit; duplicate AI shortcuts are rejected silently.
         QSignalSpy shortcutSpy(&preferences, &PreferencesWindow::aiShortcutsChanged);
@@ -1027,9 +1027,9 @@ private slots:
         translateEdit->setKeySequence(QKeySequence(QStringLiteral("Alt+1")));
         QCOMPARE(translateEdit->keySequence(), QKeySequence(QStringLiteral("Alt+4")));
         QCOMPARE(shortcutSpy.count(), 0);
-        summarizeEdit->setKeySequence(QKeySequence(QStringLiteral("Alt+4")));
+        explainEdit->setKeySequence(QKeySequence(QStringLiteral("Alt+4")));
         QCOMPARE(translateEdit->keySequence(), QKeySequence(QStringLiteral("Alt+4")));
-        QCOMPARE(summarizeEdit->keySequence(), QKeySequence(QStringLiteral("Alt+5")));
+        QCOMPARE(explainEdit->keySequence(), QKeySequence(QStringLiteral("Alt+5")));
         QCOMPARE(shortcutSpy.count(), 0);
 
         preferences.setAiProviders({}, QString(), QString(), QStringLiteral("配置读取失败"));
@@ -1040,7 +1040,7 @@ private slots:
         QVERIFY(status->text().contains(QStringLiteral("配置读取失败")));
     }
 
-    void aiShortcutTranslatesSummarizesAndApplies()
+    void aiShortcutTranslatesExplainsAndApplies()
     {
         MockHttpServer server;
         QVERIFY(server.listen());
@@ -1132,16 +1132,15 @@ private slots:
         QCOMPARE(QApplication::clipboard()->text(), QStringLiteral("Hello"));
         QVERIFY(!popup->isVisible());
 
-        // Summarize and replace using Markdown formatting; Alt+5 is the shortcut.
-        server.response = MockResponse{200,
-                                       apiSuccessBody(QStringLiteral("- **要点**\n- 第二条")).toUtf8(),
+        // Translation results still support replacing the selection.
+        server.response = MockResponse{200, apiSuccessBody(QStringLiteral("- **World**")).toUtf8(),
                                        QByteArray(), 0};
         selection = QTextCursor(editor->document());
         selection.select(QTextCursor::Document);
         editor->setTextCursor(selection);
-        QTest::keyClick(editor, Qt::Key_5, Qt::AltModifier);
+        QTest::keyClick(editor, Qt::Key_4, Qt::AltModifier);
         QTRY_VERIFY_WITH_TIMEOUT(popup->isVisible() && !popup->isLoading(), 2000);
-        QVERIFY(popup->contentText().contains(QStringLiteral("要点")));
+        QVERIFY(popup->contentText().contains(QStringLiteral("World")));
         QPushButton *replaceButton =
             popup->findChild<QPushButton *>(QStringLiteral("aiReplaceButton"));
         QVERIFY(replaceButton);
@@ -1150,10 +1149,136 @@ private slots:
         QApplication::processEvents();
         QVERIFY(!popup->isVisible());
         QVERIFY(!editor->isReadOnly());
-        QVERIFY(editor->toPlainText().contains(QStringLiteral("要点")));
-        QVERIFY(editor->toPlainText().contains(QStringLiteral("第二条")));
+        QVERIFY(editor->toPlainText().contains(QStringLiteral("World")));
         window->flushSave();
         QCOMPARE(store.loadAll().first().plainText, editor->toPlainText());
+
+        // Alt+5 now explains translation/grammar with copy/close only.
+        const QString explanation = QStringLiteral(
+            "## 译文\n- 世界\n## 句型结构\n- 主句主干\n## 一词多义\n- world: 世界；领域");
+        server.response = MockResponse{200, apiSuccessBody(explanation).toUtf8(),
+                                       QByteArray(), 0};
+        selection = QTextCursor(editor->document());
+        selection.select(QTextCursor::Document);
+        editor->setTextCursor(selection);
+        const QString textBeforeExplain = editor->toPlainText();
+        QTest::keyClick(editor, Qt::Key_5, Qt::AltModifier);
+        QTRY_VERIFY_WITH_TIMEOUT(popup->isVisible() && !popup->isLoading(), 2000);
+        QVERIFY(popup->contentText().contains(QStringLiteral("句型结构")));
+        QVERIFY(popup->contentText().contains(QStringLiteral("一词多义")));
+        QVERIFY(!replaceButton->isVisible());
+        QVERIFY(copyButton->isVisible());
+        QPushButton *cancelButton =
+            popup->findChild<QPushButton *>(QStringLiteral("aiCancelButton"));
+        QVERIFY(cancelButton);
+        QCOMPARE(cancelButton->text(), QStringLiteral("关闭"));
+        QApplication::clipboard()->clear();
+        copyButton->click();
+        QApplication::processEvents();
+        QCOMPARE(QApplication::clipboard()->text(), explanation);
+        QVERIFY(!popup->isVisible());
+        QCOMPARE(editor->toPlainText(), textBeforeExplain);
+        QCOMPARE(server.requests.size(), 3);
+    }
+
+    void aiResultPopupCanDragResizeAndKeepGeometry()
+    {
+        QWidget host;
+        host.resize(800, 600);
+        host.show();
+        QApplication::processEvents();
+        AiResultPopup popup(&host);
+        popup.showHint(QStringLiteral("提示内容"));
+        popup.placeNear(QPoint(600, 400), QRect(0, 0, 1200, 800));
+        popup.show();
+        QApplication::processEvents();
+
+        auto sendMouse = [](QWidget *widget, QEvent::Type type, const QPoint &local,
+                            const QPoint &global, Qt::MouseButton button,
+                            Qt::MouseButtons buttons) {
+            QMouseEvent event(type, local, global, button, buttons, Qt::NoModifier);
+            QApplication::sendEvent(widget, &event);
+            QApplication::processEvents();
+        };
+
+        // Dragging the card body moves the popup within the screen bounds.
+        const QPoint startPos = popup.pos();
+        const QPoint dragLocal(popup.width() / 2, 20);
+        const QPoint dragGlobal = popup.mapToGlobal(dragLocal);
+        const QPoint dragDelta(80, 60);
+        sendMouse(&popup, QEvent::MouseButtonPress, dragLocal, dragGlobal,
+                  Qt::LeftButton, Qt::LeftButton);
+        sendMouse(&popup, QEvent::MouseMove, dragLocal + dragDelta, dragGlobal + dragDelta,
+                  Qt::NoButton, Qt::LeftButton);
+        sendMouse(&popup, QEvent::MouseButtonRelease, dragLocal + dragDelta,
+                  dragGlobal + dragDelta, Qt::LeftButton, Qt::NoButton);
+        QCOMPARE(popup.pos(), startPos + dragDelta);
+
+        // Dragging the bottom-right corner resizes the popup.
+        const QSize beforeResize = popup.size();
+        const QPoint cornerLocal(popup.width() - 2, popup.height() - 2);
+        const QPoint cornerGlobal = popup.mapToGlobal(cornerLocal);
+        const QPoint resizeDelta(80, 50);
+        sendMouse(&popup, QEvent::MouseButtonPress, cornerLocal, cornerGlobal,
+                  Qt::LeftButton, Qt::LeftButton);
+        sendMouse(&popup, QEvent::MouseMove, cornerLocal + resizeDelta,
+                  cornerGlobal + resizeDelta, Qt::NoButton, Qt::LeftButton);
+        sendMouse(&popup, QEvent::MouseButtonRelease, cornerLocal + resizeDelta,
+                  cornerGlobal + resizeDelta, Qt::LeftButton, Qt::NoButton);
+        QCOMPARE(popup.size(), beforeResize + QSize(resizeDelta.x(), resizeDelta.y()));
+
+        // A user-resized popup keeps its geometry when loading becomes a result.
+        const QPoint resizedPos = popup.pos();
+        const QSize resizedSize = popup.size();
+        popup.showResult(AiAction::Translate, QStringLiteral("- 第一项\n- 第二项"));
+        QCOMPARE(popup.pos(), resizedPos);
+        QCOMPARE(popup.size(), resizedSize);
+        QVERIFY(popup.contentText().contains(QStringLiteral("第一项")));
+
+        // Shrinking past the minimum size clamps to the minimum dimensions.
+        const QPoint cornerLocal2(popup.width() - 2, popup.height() - 2);
+        const QPoint cornerGlobal2 = popup.mapToGlobal(cornerLocal2);
+        const QPoint tooSmall(-1000, -1000);
+        sendMouse(&popup, QEvent::MouseButtonPress, cornerLocal2, cornerGlobal2,
+                  Qt::LeftButton, Qt::LeftButton);
+        sendMouse(&popup, QEvent::MouseMove, cornerLocal2 + tooSmall,
+                  cornerGlobal2 + tooSmall, Qt::NoButton, Qt::LeftButton);
+        sendMouse(&popup, QEvent::MouseButtonRelease, cornerLocal2 + tooSmall,
+                  cornerGlobal2 + tooSmall, Qt::LeftButton, Qt::NoButton);
+        QCOMPARE(popup.size(), popup.minimumSize());
+
+        // Top-left resize moves the origin while keeping the bottom-right fixed.
+        popup.showHint(QStringLiteral("提示内容"));
+        popup.placeNear(QPoint(600, 400), QRect(0, 0, 1200, 800));
+        QApplication::processEvents();
+        const QRect beforeTopLeft = popup.geometry();
+        const QPoint topLeftLocal(2, 2);
+        const QPoint topLeftGlobal = popup.mapToGlobal(topLeftLocal);
+        const QPoint topLeftDelta(-30, -20);
+        sendMouse(&popup, QEvent::MouseButtonPress, topLeftLocal, topLeftGlobal,
+                  Qt::LeftButton, Qt::LeftButton);
+        sendMouse(&popup, QEvent::MouseMove, topLeftLocal + topLeftDelta,
+                  topLeftGlobal + topLeftDelta, Qt::NoButton, Qt::LeftButton);
+        sendMouse(&popup, QEvent::MouseButtonRelease, topLeftLocal + topLeftDelta,
+                  topLeftGlobal + topLeftDelta, Qt::LeftButton, Qt::NoButton);
+        QCOMPARE(popup.geometry().bottomRight(), beforeTopLeft.bottomRight());
+        QCOMPARE(popup.pos(), beforeTopLeft.topLeft() + topLeftDelta);
+        QCOMPARE(popup.size(), beforeTopLeft.size()
+                                   + QSize(-topLeftDelta.x(), -topLeftDelta.y()));
+
+        // Dragging far away stays clamped inside the screen available bounds.
+        const QRect bounds(0, 0, 1200, 800);
+        const QPoint dragLocal2(popup.width() / 2, 20);
+        const QPoint dragGlobal2 = popup.mapToGlobal(dragLocal2);
+        const QPoint hugeDelta(2000, 2000);
+        sendMouse(&popup, QEvent::MouseButtonPress, dragLocal2, dragGlobal2,
+                  Qt::LeftButton, Qt::LeftButton);
+        sendMouse(&popup, QEvent::MouseMove, dragLocal2 + hugeDelta,
+                  dragGlobal2 + hugeDelta, Qt::NoButton, Qt::LeftButton);
+        sendMouse(&popup, QEvent::MouseButtonRelease, dragLocal2 + hugeDelta,
+                  dragGlobal2 + hugeDelta, Qt::LeftButton, Qt::NoButton);
+        QVERIFY(bounds.contains(popup.geometry()));
+        popup.hide();
     }
 
     void aiShortcutCancelAbortsRequest()

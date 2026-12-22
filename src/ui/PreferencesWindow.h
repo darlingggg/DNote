@@ -51,7 +51,7 @@ public:
      * @brief Populates the two window-scoped AI shortcut editors.
      */
     void setAiShortcuts(const QKeySequence &translateShortcut,
-                        const QKeySequence &summarizeShortcut);
+                        const QKeySequence &explainShortcut);
 
     /**
      * @brief Populates provider/model choices from OpenCode configuration.
@@ -101,7 +101,7 @@ signals:
      * @brief Emitted when either AI shortcut editor changes.
      */
     void aiShortcutsChanged(const QKeySequence &translateShortcut,
-                            const QKeySequence &summarizeShortcut);
+                            const QKeySequence &explainShortcut);
 
     /**
      * @brief Emitted when the selected OpenCode provider/model changes.
@@ -179,7 +179,7 @@ private:
     QKeySequenceEdit *m_showAllEdit = nullptr;
     QKeySequenceEdit *m_hideAllEdit = nullptr;
     QKeySequenceEdit *m_aiTranslateEdit = nullptr;
-    QKeySequenceEdit *m_aiSummarizeEdit = nullptr;
+    QKeySequenceEdit *m_aiExplainEdit = nullptr;
     QComboBox *m_aiProviderCombo = nullptr;
     QComboBox *m_aiModelCombo = nullptr;
     QLabel *m_aiStatusLabel = nullptr;
@@ -193,6 +193,6 @@ private:
     QKeySequence m_acceptedShowAll;
     QKeySequence m_acceptedHideAll;
     QKeySequence m_acceptedAiTranslate;
-    QKeySequence m_acceptedAiSummarize;
+    QKeySequence m_acceptedAiExplain;
     bool m_updating = false;
 };

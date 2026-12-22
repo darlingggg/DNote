@@ -284,7 +284,7 @@ NoteWindow *NoteManager::createWindow(Note &note)
     window->setDefaultFontFamily(m_settings->defaultFontFamily());
     window->setAiController(m_aiController);
     window->setAiShortcuts(m_settings->aiTranslateShortcut(),
-                           m_settings->aiSummarizeShortcut());
+                           m_settings->aiExplainShortcut());
     const QString noteId = note.id;
     window->setAttachmentFileSaver([this, noteId](const QString &path) {
         QString error;
@@ -614,10 +614,10 @@ void NoteManager::showPreferences()
             const QKeySequence showAll(QStringLiteral("Alt+2"));
             const QKeySequence hideAll(QStringLiteral("Alt+3"));
             const QKeySequence aiTranslate(QStringLiteral("Alt+4"));
-            const QKeySequence aiSummarize(QStringLiteral("Alt+5"));
-            m_preferencesWindow->setAiShortcuts(aiTranslate, aiSummarize);
+            const QKeySequence aiExplain(QStringLiteral("Alt+5"));
+            m_preferencesWindow->setAiShortcuts(aiTranslate, aiExplain);
             for (NoteWindow *window : m_windows)
-                window->setAiShortcuts(aiTranslate, aiSummarize);
+                window->setAiShortcuts(aiTranslate, aiExplain);
             emit shortcutsChanged(newShortcut, showAll, hideAll);
         });
         connect(m_preferencesWindow, &PreferencesWindow::aiSelectionChanged, this,
@@ -633,11 +633,11 @@ void NoteManager::showPreferences()
                                        "provider/model，Key 不由 DNote 保存。"));
                 });
         connect(m_preferencesWindow, &PreferencesWindow::aiShortcutsChanged, this,
-                [this](const QKeySequence &translate, const QKeySequence &summarize) {
+                [this](const QKeySequence &translate, const QKeySequence &explain) {
                     m_settings->setAiTranslateShortcut(translate);
-                    m_settings->setAiSummarizeShortcut(summarize);
+                    m_settings->setAiExplainShortcut(explain);
                     for (NoteWindow *window : m_windows)
-                        window->setAiShortcuts(translate, summarize);
+                        window->setAiShortcuts(translate, explain);
                 });
         connect(m_preferencesWindow, &PreferencesWindow::openDataDirRequested, this, [] {
             QDesktopServices::openUrl(QUrl::fromLocalFile(Paths::dataRoot()));
@@ -661,7 +661,7 @@ void NoteManager::showPreferences()
     m_preferencesWindow->setDefaultFontFamily(m_settings->defaultFontFamily());
     m_preferencesWindow->setDataCounts(activeCount(), archivedCount());
     m_preferencesWindow->setAiShortcuts(m_settings->aiTranslateShortcut(),
-                                        m_settings->aiSummarizeShortcut());
+                                        m_settings->aiExplainShortcut());
 
     QString aiError;
     const QList<OpenCodeProvider> providers = m_aiController->availableProviders(&aiError);

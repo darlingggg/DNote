@@ -63,11 +63,17 @@ class TestAi : public QObject
 private slots:
     void promptsDescribeActions()
     {
-        QVERIFY(!aiSystemPrompt(AiAction::Translate).isEmpty());
-        QVERIFY(!aiSystemPrompt(AiAction::Summarize).isEmpty());
-        QVERIFY(aiSystemPrompt(AiAction::Translate) != aiSystemPrompt(AiAction::Summarize));
+        const QString translatePrompt = aiSystemPrompt(AiAction::Translate);
+        const QString explainPrompt = aiSystemPrompt(AiAction::TranslateExplain);
+        QVERIFY(!translatePrompt.isEmpty());
+        QVERIFY(!explainPrompt.isEmpty());
+        QVERIFY(translatePrompt != explainPrompt);
+        QVERIFY(translatePrompt.contains(QStringLiteral("翻译")));
+        QVERIFY(explainPrompt.contains(QStringLiteral("句型结构")));
+        QVERIFY(explainPrompt.contains(QStringLiteral("一词多义")));
+        QVERIFY(explainPrompt.contains(QStringLiteral("例句")));
         QVERIFY(aiActionTitle(AiAction::Translate).contains(QStringLiteral("翻译")));
-        QVERIFY(aiActionTitle(AiAction::Summarize).contains(QStringLiteral("总结")));
+        QVERIFY(aiActionTitle(AiAction::TranslateExplain).contains(QStringLiteral("讲解")));
     }
 
     void openCodeConfigLoadsCompatibleProviders()
@@ -255,7 +261,7 @@ private slots:
             server.response = MockResponse{status, body, location, 0};
             AiClient client;
             return runClient(&client, [&] {
-                client.send(11, AiAction::Summarize, QStringLiteral("text"), endpoint,
+                client.send(11, AiAction::TranslateExplain, QStringLiteral("text"), endpoint,
                             QStringLiteral("key"), QStringLiteral("model"));
             });
         };
@@ -306,7 +312,7 @@ private slots:
                                        QByteArray(), 0};
         AiClient emptyClient;
         const ClientOutcome empty = runClient(&emptyClient, [&] {
-            emptyClient.send(14, AiAction::Summarize, QStringLiteral("text"), endpoint,
+            emptyClient.send(14, AiAction::TranslateExplain, QStringLiteral("text"), endpoint,
                              QStringLiteral("key"), QStringLiteral("model"));
         });
         QVERIFY(empty.done);
@@ -353,7 +359,7 @@ private slots:
         QTimer::singleShot(3000, &loop, &QEventLoop::quit);
         const quint64 requestId = 22;
         QTimer::singleShot(40, &loop, [&] { cancelClient.cancel(requestId); });
-        cancelClient.send(requestId, AiAction::Summarize, QStringLiteral("text"), endpoint,
+        cancelClient.send(requestId, AiAction::TranslateExplain, QStringLiteral("text"), endpoint,
                           QStringLiteral("key"), QStringLiteral("model"));
         loop.exec();
         QVERIFY(cancelled.done);
@@ -406,7 +412,7 @@ private slots:
                          [&](quint64, AiAction, const QString &) { ++finishedCount; });
         client.send(31, AiAction::Translate, QStringLiteral("one"), endpoint,
                     QStringLiteral("key"), QStringLiteral("model"));
-        client.send(32, AiAction::Summarize, QStringLiteral("two"), endpoint,
+        client.send(32, AiAction::TranslateExplain, QStringLiteral("two"), endpoint,
                     QStringLiteral("key"), QStringLiteral("model"));
         QTRY_COMPARE_WITH_TIMEOUT(server.requests.size(), 2, 1000);
         client.cancelAll();
@@ -445,7 +451,7 @@ private slots:
         ClientOutcome missingSelection;
         QEventLoop firstLoop;
         QTimer::singleShot(3000, &firstLoop, &QEventLoop::quit);
-        const quint64 firstId = controller.request(AiAction::Summarize, QStringLiteral("text"));
+        const quint64 firstId = controller.request(AiAction::TranslateExplain, QStringLiteral("text"));
         QObject::connect(&controller, &AiController::failed, &firstLoop,
                          [&](quint64 id, AiAction, AiError error, const QString &message) {
                              if (id != firstId)
@@ -469,7 +475,7 @@ private slots:
         ClientOutcome success;
         QEventLoop secondLoop;
         QTimer::singleShot(3000, &secondLoop, &QEventLoop::quit);
-        const quint64 secondId = controller.request(AiAction::Summarize, QStringLiteral("text"));
+        const quint64 secondId = controller.request(AiAction::TranslateExplain, QStringLiteral("text"));
         QObject::connect(&controller, &AiController::finished, &secondLoop,
                          [&](quint64 id, AiAction, const QString &markdown) {
                              if (id != secondId)

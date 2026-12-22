@@ -57,9 +57,9 @@ public:
     QKeySequence aiTranslateShortcut() const;
 
     /**
-     * @brief Returns the window-scoped shortcut for summarizing selected text.
+     * @brief Returns the window-scoped shortcut for translation explanations.
      */
-    QKeySequence aiSummarizeShortcut() const;
+    QKeySequence aiExplainShortcut() const;
 
     /**
      * @brief Stores the window-scoped translate shortcut.
@@ -67,9 +67,9 @@ public:
     void setAiTranslateShortcut(const QKeySequence &sequence);
 
     /**
-     * @brief Stores the window-scoped summarize shortcut.
+     * @brief Stores the window-scoped translation explanation shortcut.
      */
-    void setAiSummarizeShortcut(const QKeySequence &sequence);
+    void setAiExplainShortcut(const QKeySequence &sequence);
 
     /**
      * @brief Restores all shortcuts to their factory defaults.

@@ -74,7 +74,7 @@ public:
      * @brief Updates the two window-scoped AI action shortcuts.
      */
     void setAiShortcuts(const QKeySequence &translateShortcut,
-                        const QKeySequence &summarizeShortcut);
+                        const QKeySequence &explainShortcut);
 
     /**
      * @brief Allows the next close to destroy the window during app shutdown.
@@ -249,7 +249,7 @@ private:
     void updateEditing(bool editing, bool persist);
 
     /**
-     * @brief Starts a translation or summarization for the current selection.
+     * @brief Starts a translation or translation explanation for the current selection.
      */
     void triggerAiAction(AiAction action);
 
@@ -267,6 +267,11 @@ private:
      * @brief Hides the AI popup without cancelling a completed result state.
      */
     void closeAiPopup();
+
+    /**
+     * @brief Restores note window activation after a user-closed AI popup.
+     */
+    void restoreNoteFocus();
 
     /**
      * @brief Applies the current AI result to the captured selection.
@@ -387,7 +392,7 @@ private:
     AiController *m_aiController = nullptr;
     AiResultPopup *m_aiPopup = nullptr;
     QShortcut *m_aiTranslateShortcut = nullptr;
-    QShortcut *m_aiSummarizeShortcut = nullptr;
+    QShortcut *m_aiExplainShortcut = nullptr;
     quint64 m_aiRequestId = 0;
     AiAction m_aiAction = AiAction::Translate;
     QTextCursor m_aiSelection;

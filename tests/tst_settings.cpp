@@ -95,18 +95,32 @@ private slots:
         const QString path = directory.path() + QStringLiteral("/DNote.conf");
         Settings settings(path);
         QCOMPARE(settings.aiTranslateShortcut(), QKeySequence(QStringLiteral("Alt+4")));
-        QCOMPARE(settings.aiSummarizeShortcut(), QKeySequence(QStringLiteral("Alt+5")));
+        QCOMPARE(settings.aiExplainShortcut(), QKeySequence(QStringLiteral("Alt+5")));
 
         settings.setAiTranslateShortcut(QKeySequence(QStringLiteral("Ctrl+Alt+4")));
-        settings.setAiSummarizeShortcut(QKeySequence(QStringLiteral("Ctrl+Alt+5")));
+        settings.setAiExplainShortcut(QKeySequence(QStringLiteral("Ctrl+Alt+5")));
         Settings reloaded(path);
         QCOMPARE(reloaded.aiTranslateShortcut(), QKeySequence(QStringLiteral("Ctrl+Alt+4")));
-        QCOMPARE(reloaded.aiSummarizeShortcut(), QKeySequence(QStringLiteral("Ctrl+Alt+5")));
+        QCOMPARE(reloaded.aiExplainShortcut(), QKeySequence(QStringLiteral("Ctrl+Alt+5")));
 
         reloaded.restoreShortcutDefaults();
         Settings defaults(path);
         QCOMPARE(defaults.aiTranslateShortcut(), QKeySequence(QStringLiteral("Alt+4")));
-        QCOMPARE(defaults.aiSummarizeShortcut(), QKeySequence(QStringLiteral("Alt+5")));
+        QCOMPARE(defaults.aiExplainShortcut(), QKeySequence(QStringLiteral("Alt+5")));
+
+        // Existing aiSummarize shortcut values migrate to aiExplain on read.
+        QSettings legacy(path, QSettings::IniFormat);
+        legacy.remove(QStringLiteral("shortcuts"));
+        legacy.setValue(QStringLiteral("shortcuts/aiSummarize"),
+                        QKeySequence(QStringLiteral("Ctrl+Alt+5")).toString(QKeySequence::PortableText));
+        legacy.sync();
+        Settings migrated(path);
+        QCOMPARE(migrated.aiExplainShortcut(), QKeySequence(QStringLiteral("Ctrl+Alt+5")));
+        migrated.setAiExplainShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+5")));
+        QSettings afterWrite(path, QSettings::IniFormat);
+        QVERIFY(!afterWrite.contains(QStringLiteral("shortcuts/aiSummarize")));
+        QCOMPARE(afterWrite.value(QStringLiteral("shortcuts/aiExplain")).toString(),
+                 QKeySequence(QStringLiteral("Ctrl+Shift+5")).toString(QKeySequence::PortableText));
     }
 };
 

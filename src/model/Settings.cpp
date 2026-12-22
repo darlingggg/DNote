@@ -62,10 +62,14 @@ QKeySequence Settings::aiTranslateShortcut() const
                         QKeySequence(QStringLiteral("Alt+4")));
 }
 
-QKeySequence Settings::aiSummarizeShortcut() const
+QKeySequence Settings::aiExplainShortcut() const
 {
-    return readShortcut(QStringLiteral("shortcuts/aiSummarize"),
-                        QKeySequence(QStringLiteral("Alt+5")));
+    const QKeySequence fallback(QStringLiteral("Alt+5"));
+    if (!m_settings.contains(QStringLiteral("shortcuts/aiExplain"))
+        && m_settings.contains(QStringLiteral("shortcuts/aiSummarize"))) {
+        return readShortcut(QStringLiteral("shortcuts/aiSummarize"), fallback);
+    }
+    return readShortcut(QStringLiteral("shortcuts/aiExplain"), fallback);
 }
 
 void Settings::setAiTranslateShortcut(const QKeySequence &sequence)
@@ -73,9 +77,10 @@ void Settings::setAiTranslateShortcut(const QKeySequence &sequence)
     writeShortcut(QStringLiteral("shortcuts/aiTranslate"), sequence);
 }
 
-void Settings::setAiSummarizeShortcut(const QKeySequence &sequence)
+void Settings::setAiExplainShortcut(const QKeySequence &sequence)
 {
-    writeShortcut(QStringLiteral("shortcuts/aiSummarize"), sequence);
+    m_settings.remove(QStringLiteral("shortcuts/aiSummarize"));
+    writeShortcut(QStringLiteral("shortcuts/aiExplain"), sequence);
 }
 
 void Settings::restoreShortcutDefaults()

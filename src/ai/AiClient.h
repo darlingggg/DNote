@@ -62,7 +62,7 @@ signals:
 private:
     struct Pending
     {
-        AiAction action = AiAction::Summarize;
+        AiAction action = AiAction::TranslateExplain;
         bool cancelled = false;
         bool timedOut = false;
         bool tooLarge = false;
