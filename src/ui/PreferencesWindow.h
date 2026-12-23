@@ -33,9 +33,14 @@ public:
                       const QKeySequence &hideAllShortcut);
 
     /**
-     * @brief Updates the active/archived counts on the data page.
+     * @brief Populates the global memory recall shortcut editor.
      */
-    void setDataCounts(int active, int archived);
+    void setRecallShortcut(const QKeySequence &shortcut);
+
+    /**
+     * @brief Updates the active/library counts on the data page.
+     */
+    void setDataCounts(int active, int library);
 
     /**
      * @brief Updates the edge-docking checkbox without emitting a change.
@@ -51,7 +56,7 @@ public:
      * @brief Populates the two window-scoped AI shortcut editors.
      */
     void setAiShortcuts(const QKeySequence &translateShortcut,
-                        const QKeySequence &summarizeShortcut);
+                        const QKeySequence &explainShortcut);
 
     /**
      * @brief Populates provider/model choices from OpenCode configuration.
@@ -69,6 +74,18 @@ public:
      */
     void setAiStatusMessage(const QString &message);
 
+    /**
+     * @brief Updates the automatic memory checkbox without emitting.
+     */
+    void setMemoryEnabled(bool enabled);
+
+    /**
+     * @brief Updates memory coverage counts and the latest pending error.
+     * @param organizing Shows the organizing status instead of stale error text.
+     */
+    void setMemoryStatus(int extractedNotes, int pendingNotes, const QString &lastError,
+                         bool organizing = false);
+
 signals:
     /**
      * @brief Emitted when any shortcut editor changes.
@@ -81,6 +98,11 @@ signals:
      * @brief Emitted when the user asks to restore defaults.
      */
     void restoreDefaultsRequested();
+
+    /**
+     * @brief Emitted when the global memory recall shortcut changes.
+     */
+    void recallShortcutChanged(const QKeySequence &shortcut);
 
     /**
      * @brief Emitted when the user asks to open the data directory.
@@ -101,12 +123,22 @@ signals:
      * @brief Emitted when either AI shortcut editor changes.
      */
     void aiShortcutsChanged(const QKeySequence &translateShortcut,
-                            const QKeySequence &summarizeShortcut);
+                            const QKeySequence &explainShortcut);
 
     /**
      * @brief Emitted when the selected OpenCode provider/model changes.
      */
     void aiSelectionChanged(const QString &provider, const QString &model);
+
+    /**
+     * @brief Emitted when automatic note memory extraction is toggled.
+     */
+    void memoryEnabledChanged(bool enabled);
+
+    /**
+     * @brief Emitted when the user asks to extract all pending memories now.
+     */
+    void organizeMemoryRequested();
 
     /**
      * @brief Emitted when the preferences window is shown or hidden.
@@ -161,6 +193,11 @@ private:
     void emitAiShortcuts();
 
     /**
+     * @brief Emits the current global memory recall shortcut.
+     */
+    void emitRecallShortcut();
+
+    /**
      * @brief Fills model choices for the selected provider.
      */
     void populateAiModels(const QString &providerId, const QString &preferredModel);
@@ -178,11 +215,15 @@ private:
     QKeySequenceEdit *m_newEdit = nullptr;
     QKeySequenceEdit *m_showAllEdit = nullptr;
     QKeySequenceEdit *m_hideAllEdit = nullptr;
+    QKeySequenceEdit *m_recallEdit = nullptr;
     QKeySequenceEdit *m_aiTranslateEdit = nullptr;
-    QKeySequenceEdit *m_aiSummarizeEdit = nullptr;
+    QKeySequenceEdit *m_aiExplainEdit = nullptr;
     QComboBox *m_aiProviderCombo = nullptr;
     QComboBox *m_aiModelCombo = nullptr;
     QLabel *m_aiStatusLabel = nullptr;
+    QCheckBox *m_memoryCheckbox = nullptr;
+    QLabel *m_memoryStatusLabel = nullptr;
+    QPushButton *m_organizeMemoryButton = nullptr;
     QList<OpenCodeProvider> m_aiProviders;
     QCheckBox *m_dockCheckbox = nullptr;
     QLabel *m_countsLabel = nullptr;
@@ -192,7 +233,8 @@ private:
     QKeySequence m_acceptedNew;
     QKeySequence m_acceptedShowAll;
     QKeySequence m_acceptedHideAll;
+    QKeySequence m_acceptedRecall;
     QKeySequence m_acceptedAiTranslate;
-    QKeySequence m_acceptedAiSummarize;
+    QKeySequence m_acceptedAiExplain;
     bool m_updating = false;
 };

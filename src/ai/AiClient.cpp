@@ -51,42 +51,54 @@ void AiClient::setTimeoutMs(int timeoutMs)
     m_timeoutMs = qMax(1, timeoutMs);
 }
 
-void AiClient::deferFailure(quint64 requestId, AiAction action, AiError error,
-                            const QString &message)
-{
-    QTimer::singleShot(0, this, [this, requestId, action, error, message] {
-        emit failed(requestId, action, error, message);
-    });
-}
-
 void AiClient::send(quint64 requestId, AiAction action, const QString &text,
                     const QString &baseUrl, const QString &apiKey, const QString &model)
 {
+    sendInternal(requestId, action, false, aiSystemPrompt(action), text, baseUrl, apiKey,
+                 model);
+}
+
+void AiClient::sendRaw(quint64 requestId, const QString &systemPrompt, const QString &text,
+                       const QString &baseUrl, const QString &apiKey, const QString &model)
+{
+    sendInternal(requestId, AiAction::Translate, true, systemPrompt, text, baseUrl, apiKey,
+                 model);
+}
+
+void AiClient::sendInternal(quint64 requestId, AiAction action, bool raw,
+                            const QString &systemPrompt, const QString &text,
+                            const QString &baseUrl, const QString &apiKey, const QString &model)
+{
+    auto failNow = [this, requestId, action, raw](AiError error, const QString &message) {
+        QTimer::singleShot(0, this, [this, requestId, action, raw, error, message] {
+            if (raw)
+                emit rawFailed(requestId, error, message);
+            else
+                emit failed(requestId, action, error, message);
+        });
+    };
     if (text.trimmed().isEmpty()) {
-        deferFailure(requestId, action, AiError::Input,
-                     QStringLiteral("没有可处理的内容"));
+        failNow(AiError::Input, QStringLiteral("没有可处理的内容"));
         return;
     }
     if (text.size() > kMaxInputCharacters) {
-        deferFailure(requestId, action, AiError::Input,
-                     QStringLiteral("内容超过 20,000 字符上限"));
+        failNow(AiError::Input, QStringLiteral("内容超过 20,000 字符上限"));
         return;
     }
     if (model.trimmed().isEmpty()) {
-        deferFailure(requestId, action, AiError::Configuration,
-                     QStringLiteral("模型为空，请检查 OpenCode 配置"));
+        failNow(AiError::Configuration, QStringLiteral("模型为空，请检查 OpenCode 配置"));
         return;
     }
     QString urlError;
     const QString endpoint = OpenCodeConfig::chatCompletionsUrl(baseUrl, &urlError);
     if (endpoint.isEmpty()) {
-        deferFailure(requestId, action, AiError::Configuration, urlError);
+        failNow(AiError::Configuration, urlError);
         return;
     }
 
     QJsonObject systemMessage;
     systemMessage.insert(QStringLiteral("role"), QStringLiteral("system"));
-    systemMessage.insert(QStringLiteral("content"), aiSystemPrompt(action));
+    systemMessage.insert(QStringLiteral("content"), systemPrompt);
     QJsonObject userMessage;
     userMessage.insert(QStringLiteral("role"), QStringLiteral("user"));
     userMessage.insert(QStringLiteral("content"), text);
@@ -110,6 +122,7 @@ void AiClient::send(quint64 requestId, AiAction action, const QString &text,
         m_manager->post(request, QJsonDocument(body).toJson(QJsonDocument::Compact));
     Pending pending;
     pending.action = action;
+    pending.raw = raw;
     m_pending.insert(requestId, pending);
     m_replies.insert(reply, requestId);
 
@@ -204,7 +217,10 @@ void AiClient::onReplyFinished(QNetworkReply *reply)
     reply->deleteLater();
 
     auto fail = [this, requestId, pending](AiError error, const QString &message) {
-        emit failed(requestId, pending.action, error, message);
+        if (pending.raw)
+            emit rawFailed(requestId, error, message);
+        else
+            emit failed(requestId, pending.action, error, message);
     };
     if (pending.cancelled) {
         fail(AiError::Cancelled, QStringLiteral("已取消"));
@@ -282,5 +298,8 @@ void AiClient::onReplyFinished(QNetworkReply *reply)
         fail(AiError::Protocol, QStringLiteral("模型返回了空内容"));
         return;
     }
-    emit finished(requestId, pending.action, content);
+    if (pending.raw)
+        emit rawFinished(requestId, content);
+    else
+        emit finished(requestId, pending.action, content);
 }

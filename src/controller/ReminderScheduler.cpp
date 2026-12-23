@@ -13,7 +13,7 @@ void ReminderScheduler::setNotes(const QList<Note> &notes)
 {
     m_pending.clear();
     for (const Note &note : notes) {
-        if (!note.archived && note.reminderAt.isValid() && !note.reminderFired)
+        if (!note.inLibrary && note.reminderAt.isValid() && !note.reminderFired)
             m_pending.insert(note.id, note.reminderAt);
     }
     checkNow();

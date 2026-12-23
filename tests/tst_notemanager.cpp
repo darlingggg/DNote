@@ -5,23 +5,33 @@
 #include "AiResultPopup.h"
 #include "IconButton.h"
 #include "IconFactory.h"
+#include "LibraryWindow.h"
 #include "NoteEditor.h"
 #include "NoteManager.h"
 #include "NoteStore.h"
 #include "NoteTopBar.h"
 #include "NoteWindow.h"
 #include "PreferencesWindow.h"
+#include "RecallWindow.h"
 #include "Settings.h"
 #include "Theme.h"
 #include "Toast.h"
+#include "TransferProgressDialog.h"
 #include "controller/AiController.h"
+#include "memory/MemoryExtractor.h"
+#include "memory/MemoryStore.h"
 #include "mockhttpserver.h"
 
 #include <QApplication>
+#include <QCheckBox>
 #include <QClipboard>
 #include <QComboBox>
+#include <QDateTime>
+#include <QDir>
+#include <QDirIterator>
 #include <QEvent>
 #include <QFile>
+#include <QFileInfo>
 #include <QHBoxLayout>
 #include <QImage>
 #include <QJsonDocument>
@@ -31,14 +41,21 @@
 #include <QLayout>
 #include <QLineEdit>
 #include <QMouseEvent>
+#include <QPointer>
 #include <QPushButton>
 #include <QScreen>
+#include <QSet>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTextBlock>
+#include <QTextBrowser>
 #include <QTextCursor>
 #include <QTextDocument>
+#include <QToolButton>
+#include <QTreeWidget>
 #include <QUuid>
+
+#include <functional>
 
 class TestNoteManager : public QObject
 {
@@ -146,12 +163,12 @@ private slots:
         QCOMPARE(visibleDockRails(), 0);
         QVERIFY(visibleWindowFor(id));
 
-        // Archiving a docked note must clear the dock state and remove the rail.
+        // Storing a docked note in the library clears the dock state and removes the rail.
         QVERIFY(manager.dockNote(id, DockEdge::Right, screen->name()));
         QCOMPARE(visibleDockRails(), 1);
-        manager.archiveNote(id);
+        manager.storeNote(id);
         QCOMPARE(manager.notes().first().dockEdge, DockEdge::None);
-        QVERIFY(manager.notes().first().archived);
+        QVERIFY(manager.notes().first().inLibrary);
         QCOMPARE(visibleDockRails(), 0);
     }
 
@@ -662,7 +679,7 @@ private slots:
         QCOMPARE(reloaded.first().hidden, false);
     }
 
-    void archiveRestore()
+    void libraryStoreAndRestore()
     {
         QTemporaryDir directory;
         QVERIFY(directory.isValid());
@@ -672,13 +689,13 @@ private slots:
         manager.load();
         const QString id = manager.notes().first().id;
 
-        manager.archiveNote(id);
-        QCOMPARE(manager.archivedCount(), 1);
-        QCOMPARE(store.loadAll().first().archived, true);
+        manager.storeNote(id);
+        QCOMPARE(manager.libraryCount(), 1);
+        QCOMPARE(store.loadAll().first().inLibrary, true);
 
         manager.restoreNote(id);
-        QCOMPARE(manager.archivedCount(), 0);
-        QCOMPARE(store.loadAll().first().archived, false);
+        QCOMPARE(manager.libraryCount(), 0);
+        QCOMPARE(store.loadAll().first().inLibrary, false);
     }
 
     void deleteSuccessAndFailure()
@@ -718,6 +735,100 @@ private slots:
             QVERIFY(QFile::setPermissions(path,
                                           QFileDevice::ReadOwner | QFileDevice::WriteOwner));
     }
+    void emptyNoteStoreDeletesWithoutEnteringLibrary()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        NoteStore store(directory.path());
+        Settings settings(directory.path() + QStringLiteral("/DNote.conf"));
+        settings.setFirstRun(false);
+        Note empty;
+        empty.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        empty.createdAt = QDateTime::currentDateTime();
+        empty.updatedAt = empty.createdAt;
+        QVERIFY(store.save(empty));
+
+        NoteManager manager(&store, &settings);
+        manager.load();
+        QCOMPARE(manager.notes().size(), 1);
+        QVERIFY(visibleWindowFor(empty.id));
+
+        manager.storeNote(empty.id);
+        QCOMPARE(manager.notes().size(), 0);
+        QCOMPARE(manager.libraryCount(), 0);
+        QVERIFY(store.loadAll().isEmpty());
+        QApplication::processEvents();
+        QVERIFY(!visibleWindowFor(empty.id));
+    }
+
+    void storeNoteIgnoresStaleAttachmentWhenContentEmpty()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        NoteStore store(directory.path());
+        Settings settings(directory.path() + QStringLiteral("/DNote.conf"));
+        settings.setFirstRun(false);
+        Note empty;
+        empty.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        empty.createdAt = QDateTime::currentDateTime();
+        empty.updatedAt = empty.createdAt;
+        // Simulate an image removed in the editor before closeWindow cleanup.
+        empty.attachments = {directory.path() + QStringLiteral("/stale.png")};
+        QVERIFY(store.save(empty));
+
+        NoteManager manager(&store, &settings);
+        manager.load();
+        manager.storeNote(empty.id);
+        QCOMPARE(manager.notes().size(), 0);
+        QCOMPARE(manager.libraryCount(), 0);
+        QVERIFY(store.loadAll().isEmpty());
+    }
+
+    void storeUsesLatestFlushedEditorContent()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        NoteStore store(directory.path());
+        Settings settings(directory.path() + QStringLiteral("/DNote.conf"));
+        settings.setFirstRun(false);
+        Note filled;
+        filled.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        filled.createdAt = QDateTime::currentDateTime();
+        filled.updatedAt = filled.createdAt;
+        filled.contentHtml = QStringLiteral("<p>临时内容</p>");
+        filled.plainText = QStringLiteral("临时内容");
+        QVERIFY(store.save(filled));
+
+        NoteManager manager(&store, &settings);
+        manager.load();
+        NoteWindow *window = visibleWindowFor(filled.id);
+        QVERIFY(window);
+        NoteEditor *editor = window->findChild<NoteEditor *>();
+        QVERIFY(editor);
+        // Clear in the editor and store before the 500 ms save timer fires:
+        // the flushed snapshot is empty, so the note must be deleted.
+        editor->clear();
+        manager.storeNote(filled.id);
+        QCOMPARE(manager.notes().size(), 0);
+        QVERIFY(store.loadAll().isEmpty());
+
+        // A brand-new empty note with unsaved typing must be stored, not lost.
+        manager.createNote();
+        QCOMPARE(manager.notes().size(), 1);
+        const QString id = manager.notes().first().id;
+        NoteWindow *newWindow = visibleWindowFor(id);
+        QVERIFY(newWindow);
+        NoteEditor *newEditor = newWindow->findChild<NoteEditor *>();
+        QVERIFY(newEditor);
+        newEditor->insertPlainText(QStringLiteral("刚刚输入"));
+        manager.storeNote(id);
+        QCOMPARE(manager.libraryCount(), 1);
+        const QList<Note> library = store.loadAll();
+        QCOMPARE(library.size(), 1);
+        QVERIFY(library.first().inLibrary);
+        QVERIFY(library.first().plainText.contains(QStringLiteral("刚刚输入")));
+    }
+
     void emptyNotesSkipDeleteConfirmation()
     {
         Note empty;
@@ -976,12 +1087,12 @@ private slots:
         auto *modelCombo = preferences.findChild<QComboBox *>(QStringLiteral("aiModelCombo"));
         auto *translateEdit = preferences.findChild<QKeySequenceEdit *>(
             QStringLiteral("aiTranslateShortcutEdit"));
-        auto *summarizeEdit = preferences.findChild<QKeySequenceEdit *>(
-            QStringLiteral("aiSummarizeShortcutEdit"));
+        auto *explainEdit = preferences.findChild<QKeySequenceEdit *>(
+            QStringLiteral("aiExplainShortcutEdit"));
         QVERIFY(providerCombo);
         QVERIFY(modelCombo);
         QVERIFY(translateEdit);
-        QVERIFY(summarizeEdit);
+        QVERIFY(explainEdit);
 
         OpenCodeProvider first;
         first.id = QStringLiteral("good");
@@ -1014,7 +1125,7 @@ private slots:
         preferences.setAiShortcuts(QKeySequence(QStringLiteral("Alt+4")),
                                    QKeySequence(QStringLiteral("Alt+5")));
         QCOMPARE(translateEdit->keySequence(), QKeySequence(QStringLiteral("Alt+4")));
-        QCOMPARE(summarizeEdit->keySequence(), QKeySequence(QStringLiteral("Alt+5")));
+        QCOMPARE(explainEdit->keySequence(), QKeySequence(QStringLiteral("Alt+5")));
 
         // Valid changes emit; duplicate AI shortcuts are rejected silently.
         QSignalSpy shortcutSpy(&preferences, &PreferencesWindow::aiShortcutsChanged);
@@ -1027,9 +1138,9 @@ private slots:
         translateEdit->setKeySequence(QKeySequence(QStringLiteral("Alt+1")));
         QCOMPARE(translateEdit->keySequence(), QKeySequence(QStringLiteral("Alt+4")));
         QCOMPARE(shortcutSpy.count(), 0);
-        summarizeEdit->setKeySequence(QKeySequence(QStringLiteral("Alt+4")));
+        explainEdit->setKeySequence(QKeySequence(QStringLiteral("Alt+4")));
         QCOMPARE(translateEdit->keySequence(), QKeySequence(QStringLiteral("Alt+4")));
-        QCOMPARE(summarizeEdit->keySequence(), QKeySequence(QStringLiteral("Alt+5")));
+        QCOMPARE(explainEdit->keySequence(), QKeySequence(QStringLiteral("Alt+5")));
         QCOMPARE(shortcutSpy.count(), 0);
 
         preferences.setAiProviders({}, QString(), QString(), QStringLiteral("配置读取失败"));
@@ -1040,7 +1151,7 @@ private slots:
         QVERIFY(status->text().contains(QStringLiteral("配置读取失败")));
     }
 
-    void aiShortcutTranslatesSummarizesAndApplies()
+    void aiShortcutTranslatesExplainsAndApplies()
     {
         MockHttpServer server;
         QVERIFY(server.listen());
@@ -1132,16 +1243,15 @@ private slots:
         QCOMPARE(QApplication::clipboard()->text(), QStringLiteral("Hello"));
         QVERIFY(!popup->isVisible());
 
-        // Summarize and replace using Markdown formatting; Alt+5 is the shortcut.
-        server.response = MockResponse{200,
-                                       apiSuccessBody(QStringLiteral("- **要点**\n- 第二条")).toUtf8(),
+        // Translation results still support replacing the selection.
+        server.response = MockResponse{200, apiSuccessBody(QStringLiteral("- **World**")).toUtf8(),
                                        QByteArray(), 0};
         selection = QTextCursor(editor->document());
         selection.select(QTextCursor::Document);
         editor->setTextCursor(selection);
-        QTest::keyClick(editor, Qt::Key_5, Qt::AltModifier);
+        QTest::keyClick(editor, Qt::Key_4, Qt::AltModifier);
         QTRY_VERIFY_WITH_TIMEOUT(popup->isVisible() && !popup->isLoading(), 2000);
-        QVERIFY(popup->contentText().contains(QStringLiteral("要点")));
+        QVERIFY(popup->contentText().contains(QStringLiteral("World")));
         QPushButton *replaceButton =
             popup->findChild<QPushButton *>(QStringLiteral("aiReplaceButton"));
         QVERIFY(replaceButton);
@@ -1150,10 +1260,136 @@ private slots:
         QApplication::processEvents();
         QVERIFY(!popup->isVisible());
         QVERIFY(!editor->isReadOnly());
-        QVERIFY(editor->toPlainText().contains(QStringLiteral("要点")));
-        QVERIFY(editor->toPlainText().contains(QStringLiteral("第二条")));
+        QVERIFY(editor->toPlainText().contains(QStringLiteral("World")));
         window->flushSave();
         QCOMPARE(store.loadAll().first().plainText, editor->toPlainText());
+
+        // Alt+5 now explains translation/grammar with copy/close only.
+        const QString explanation = QStringLiteral(
+            "## 译文\n- 世界\n## 句型结构\n- 主句主干\n## 一词多义\n- world: 世界；领域");
+        server.response = MockResponse{200, apiSuccessBody(explanation).toUtf8(),
+                                       QByteArray(), 0};
+        selection = QTextCursor(editor->document());
+        selection.select(QTextCursor::Document);
+        editor->setTextCursor(selection);
+        const QString textBeforeExplain = editor->toPlainText();
+        QTest::keyClick(editor, Qt::Key_5, Qt::AltModifier);
+        QTRY_VERIFY_WITH_TIMEOUT(popup->isVisible() && !popup->isLoading(), 2000);
+        QVERIFY(popup->contentText().contains(QStringLiteral("句型结构")));
+        QVERIFY(popup->contentText().contains(QStringLiteral("一词多义")));
+        QVERIFY(!replaceButton->isVisible());
+        QVERIFY(copyButton->isVisible());
+        QPushButton *cancelButton =
+            popup->findChild<QPushButton *>(QStringLiteral("aiCancelButton"));
+        QVERIFY(cancelButton);
+        QCOMPARE(cancelButton->text(), QStringLiteral("关闭"));
+        QApplication::clipboard()->clear();
+        copyButton->click();
+        QApplication::processEvents();
+        QCOMPARE(QApplication::clipboard()->text(), explanation);
+        QVERIFY(!popup->isVisible());
+        QCOMPARE(editor->toPlainText(), textBeforeExplain);
+        QCOMPARE(server.requests.size(), 3);
+    }
+
+    void aiResultPopupCanDragResizeAndKeepGeometry()
+    {
+        QWidget host;
+        host.resize(800, 600);
+        host.show();
+        QApplication::processEvents();
+        AiResultPopup popup(&host);
+        popup.showHint(QStringLiteral("提示内容"));
+        popup.placeNear(QPoint(600, 400), QRect(0, 0, 1200, 800));
+        popup.show();
+        QApplication::processEvents();
+
+        auto sendMouse = [](QWidget *widget, QEvent::Type type, const QPoint &local,
+                            const QPoint &global, Qt::MouseButton button,
+                            Qt::MouseButtons buttons) {
+            QMouseEvent event(type, local, global, button, buttons, Qt::NoModifier);
+            QApplication::sendEvent(widget, &event);
+            QApplication::processEvents();
+        };
+
+        // Dragging the card body moves the popup within the screen bounds.
+        const QPoint startPos = popup.pos();
+        const QPoint dragLocal(popup.width() / 2, 20);
+        const QPoint dragGlobal = popup.mapToGlobal(dragLocal);
+        const QPoint dragDelta(80, 60);
+        sendMouse(&popup, QEvent::MouseButtonPress, dragLocal, dragGlobal,
+                  Qt::LeftButton, Qt::LeftButton);
+        sendMouse(&popup, QEvent::MouseMove, dragLocal + dragDelta, dragGlobal + dragDelta,
+                  Qt::NoButton, Qt::LeftButton);
+        sendMouse(&popup, QEvent::MouseButtonRelease, dragLocal + dragDelta,
+                  dragGlobal + dragDelta, Qt::LeftButton, Qt::NoButton);
+        QCOMPARE(popup.pos(), startPos + dragDelta);
+
+        // Dragging the bottom-right corner resizes the popup.
+        const QSize beforeResize = popup.size();
+        const QPoint cornerLocal(popup.width() - 2, popup.height() - 2);
+        const QPoint cornerGlobal = popup.mapToGlobal(cornerLocal);
+        const QPoint resizeDelta(80, 50);
+        sendMouse(&popup, QEvent::MouseButtonPress, cornerLocal, cornerGlobal,
+                  Qt::LeftButton, Qt::LeftButton);
+        sendMouse(&popup, QEvent::MouseMove, cornerLocal + resizeDelta,
+                  cornerGlobal + resizeDelta, Qt::NoButton, Qt::LeftButton);
+        sendMouse(&popup, QEvent::MouseButtonRelease, cornerLocal + resizeDelta,
+                  cornerGlobal + resizeDelta, Qt::LeftButton, Qt::NoButton);
+        QCOMPARE(popup.size(), beforeResize + QSize(resizeDelta.x(), resizeDelta.y()));
+
+        // A user-resized popup keeps its geometry when loading becomes a result.
+        const QPoint resizedPos = popup.pos();
+        const QSize resizedSize = popup.size();
+        popup.showResult(AiAction::Translate, QStringLiteral("- 第一项\n- 第二项"));
+        QCOMPARE(popup.pos(), resizedPos);
+        QCOMPARE(popup.size(), resizedSize);
+        QVERIFY(popup.contentText().contains(QStringLiteral("第一项")));
+
+        // Shrinking past the minimum size clamps to the minimum dimensions.
+        const QPoint cornerLocal2(popup.width() - 2, popup.height() - 2);
+        const QPoint cornerGlobal2 = popup.mapToGlobal(cornerLocal2);
+        const QPoint tooSmall(-1000, -1000);
+        sendMouse(&popup, QEvent::MouseButtonPress, cornerLocal2, cornerGlobal2,
+                  Qt::LeftButton, Qt::LeftButton);
+        sendMouse(&popup, QEvent::MouseMove, cornerLocal2 + tooSmall,
+                  cornerGlobal2 + tooSmall, Qt::NoButton, Qt::LeftButton);
+        sendMouse(&popup, QEvent::MouseButtonRelease, cornerLocal2 + tooSmall,
+                  cornerGlobal2 + tooSmall, Qt::LeftButton, Qt::NoButton);
+        QCOMPARE(popup.size(), popup.minimumSize());
+
+        // Top-left resize moves the origin while keeping the bottom-right fixed.
+        popup.showHint(QStringLiteral("提示内容"));
+        popup.placeNear(QPoint(600, 400), QRect(0, 0, 1200, 800));
+        QApplication::processEvents();
+        const QRect beforeTopLeft = popup.geometry();
+        const QPoint topLeftLocal(2, 2);
+        const QPoint topLeftGlobal = popup.mapToGlobal(topLeftLocal);
+        const QPoint topLeftDelta(-30, -20);
+        sendMouse(&popup, QEvent::MouseButtonPress, topLeftLocal, topLeftGlobal,
+                  Qt::LeftButton, Qt::LeftButton);
+        sendMouse(&popup, QEvent::MouseMove, topLeftLocal + topLeftDelta,
+                  topLeftGlobal + topLeftDelta, Qt::NoButton, Qt::LeftButton);
+        sendMouse(&popup, QEvent::MouseButtonRelease, topLeftLocal + topLeftDelta,
+                  topLeftGlobal + topLeftDelta, Qt::LeftButton, Qt::NoButton);
+        QCOMPARE(popup.geometry().bottomRight(), beforeTopLeft.bottomRight());
+        QCOMPARE(popup.pos(), beforeTopLeft.topLeft() + topLeftDelta);
+        QCOMPARE(popup.size(), beforeTopLeft.size()
+                                   + QSize(-topLeftDelta.x(), -topLeftDelta.y()));
+
+        // Dragging far away stays clamped inside the screen available bounds.
+        const QRect bounds(0, 0, 1200, 800);
+        const QPoint dragLocal2(popup.width() / 2, 20);
+        const QPoint dragGlobal2 = popup.mapToGlobal(dragLocal2);
+        const QPoint hugeDelta(2000, 2000);
+        sendMouse(&popup, QEvent::MouseButtonPress, dragLocal2, dragGlobal2,
+                  Qt::LeftButton, Qt::LeftButton);
+        sendMouse(&popup, QEvent::MouseMove, dragLocal2 + hugeDelta,
+                  dragGlobal2 + hugeDelta, Qt::NoButton, Qt::LeftButton);
+        sendMouse(&popup, QEvent::MouseButtonRelease, dragLocal2 + hugeDelta,
+                  dragGlobal2 + hugeDelta, Qt::LeftButton, Qt::NoButton);
+        QVERIFY(bounds.contains(popup.geometry()));
+        popup.hide();
     }
 
     void aiShortcutCancelAbortsRequest()
@@ -1267,6 +1503,1009 @@ private slots:
         QApplication::processEvents();
         QVERIFY(!popup->isVisible());
         QCOMPARE(editor->toPlainText(), QStringLiteral("待翻译"));
+    }
+
+    void markdownImportBatchMarksResultAndOpensImportedNote()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        NoteStore store(directory.path() + QStringLiteral("/data"));
+        Settings settings(directory.path() + QStringLiteral("/DNote.conf"));
+        settings.setFirstRun(false);
+        Note seed;
+        seed.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        seed.createdAt = QDateTime::currentDateTime();
+        seed.updatedAt = seed.createdAt;
+        seed.contentHtml = QStringLiteral("<p>原有便签</p>");
+        seed.plainText = QStringLiteral("原有便签");
+        QVERIFY(store.save(seed));
+
+        NoteManager manager(&store, &settings);
+        manager.load();
+        const int initialCount = manager.notes().size();
+
+        const QString goodPath = directory.path() + QStringLiteral("/good.md");
+        QFile goodFile(goodPath);
+        QVERIFY(goodFile.open(QIODevice::WriteOnly));
+        goodFile.write(QStringLiteral("# 导入测试\n\n导入正文").toUtf8());
+        goodFile.close();
+        const QString missingPath = directory.path() + QStringLiteral("/missing.md");
+
+        manager.importMarkdownFiles({goodPath, missingPath});
+        QPointer<TransferProgressDialog> dialog;
+        for (QWidget *widget : QApplication::topLevelWidgets()) {
+            if (auto *candidate = qobject_cast<TransferProgressDialog *>(widget);
+                candidate && candidate->isVisible()) {
+                dialog = candidate;
+                break;
+            }
+        }
+        QVERIFY(dialog);
+        QTRY_VERIFY_WITH_TIMEOUT(dialog->isFinished(), 3000);
+        QCOMPARE(dialog->count(), 2);
+        QCOMPARE(dialog->statusAt(0), TransferProgressDialog::Status::Success);
+        QCOMPARE(dialog->statusAt(1), TransferProgressDialog::Status::Failed);
+        QCOMPARE(dialog->statusTextAt(1), QStringLiteral("导入失败"));
+        QCOMPARE(dialog->footerText(), QStringLiteral("导入完成（成功 1，失败 1）"));
+        QVERIFY(dialog->isViewButtonVisible());
+        QCOMPARE(manager.notes().size(), initialCount + 1);
+        QString importedId;
+        for (const Note &note : manager.notes()) {
+            if (note.plainText.contains(QStringLiteral("导入测试"))) {
+                importedId = note.id;
+                break;
+            }
+        }
+        QVERIFY(!importedId.isEmpty());
+        QVERIFY(visibleWindowFor(importedId));
+        QCOMPARE(store.loadAll().size(), initialCount + 1);
+
+        auto *viewButton =
+            dialog->findChild<QPushButton *>(QStringLiteral("transferViewButton"));
+        QVERIFY(viewButton);
+        viewButton->click();
+        QApplication::processEvents();
+        QTRY_VERIFY(!dialog || !dialog->isVisible());
+    }
+
+    void markdownTransferCanCloseFinishedDialogAndRunAgain()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        NoteStore store(directory.path() + QStringLiteral("/data"));
+        Settings settings(directory.path() + QStringLiteral("/DNote.conf"));
+        settings.setFirstRun(false);
+        Note seed;
+        seed.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        seed.createdAt = QDateTime::currentDateTime();
+        seed.updatedAt = seed.createdAt;
+        seed.contentHtml = QStringLiteral("<p>seed</p>");
+        seed.plainText = QStringLiteral("seed");
+        QVERIFY(store.save(seed));
+        NoteManager manager(&store, &settings);
+        manager.load();
+        const QString mdPath = directory.path() + QStringLiteral("/one.md");
+        QFile file(mdPath);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(QStringLiteral("# 第一篇\n\n正文").toUtf8());
+        file.close();
+
+        manager.importMarkdownFiles({mdPath});
+        QPointer<TransferProgressDialog> first;
+        for (QWidget *widget : QApplication::topLevelWidgets()) {
+            if (auto *candidate = qobject_cast<TransferProgressDialog *>(widget);
+                candidate && candidate->isVisible()) {
+                first = candidate;
+                break;
+            }
+        }
+        QVERIFY(first);
+        QTRY_VERIFY_WITH_TIMEOUT(first->isFinished(), 3000);
+        QCOMPARE(first->statusAt(0), TransferProgressDialog::Status::Success);
+        // Window-manager close (Alt+F4) must go through closeEvent/cancel path.
+        first->close();
+        QApplication::processEvents();
+        QTRY_VERIFY(!first || !first->isVisible());
+
+        manager.importMarkdownFiles({mdPath});
+        QPointer<TransferProgressDialog> second;
+        for (QWidget *widget : QApplication::topLevelWidgets()) {
+            if (auto *candidate = qobject_cast<TransferProgressDialog *>(widget);
+                candidate && candidate->isVisible()) {
+                second = candidate;
+                break;
+            }
+        }
+        QVERIFY(second);
+        QTRY_VERIFY_WITH_TIMEOUT(second->isFinished(), 3000);
+        QCOMPARE(second->statusAt(0), TransferProgressDialog::Status::Success);
+        second->close();
+        QApplication::processEvents();
+        QTRY_VERIFY(!second || !second->isVisible());
+    }
+
+    void markdownExportBatchWritesMarkdownAndMarksFailure()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        NoteStore store(directory.path() + QStringLiteral("/data"));
+        Settings settings(directory.path() + QStringLiteral("/DNote.conf"));
+        settings.setFirstRun(false);
+        Note good;
+        good.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        good.createdAt = QDateTime::currentDateTime();
+        good.updatedAt = good.createdAt;
+        good.contentHtml = QStringLiteral("<h1>导出标题</h1><p>导出正文</p>");
+        good.plainText = QStringLiteral("导出标题\n导出正文");
+        QVERIFY(store.save(good));
+        Note bad;
+        bad.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        bad.createdAt = QDateTime::currentDateTime();
+        bad.updatedAt = bad.createdAt;
+        bad.contentHtml = QStringLiteral(
+            "<p><img src=\"file:///nonexistent-dnote-image.png\"></p>");
+        bad.plainText = QStringLiteral("坏便签");
+        QVERIFY(store.save(bad));
+
+        NoteManager manager(&store, &settings);
+        manager.load();
+        const QString outputDir = directory.path() + QStringLiteral("/export");
+        manager.exportNotesToDirectory({good.id, bad.id}, outputDir);
+        QPointer<TransferProgressDialog> dialog;
+        for (QWidget *widget : QApplication::topLevelWidgets()) {
+            if (auto *candidate = qobject_cast<TransferProgressDialog *>(widget);
+                candidate && candidate->isVisible()) {
+                dialog = candidate;
+                break;
+            }
+        }
+        QVERIFY(dialog);
+        QTRY_VERIFY_WITH_TIMEOUT(dialog->isFinished(), 3000);
+        QCOMPARE(dialog->count(), 2);
+        QCOMPARE(dialog->statusAt(0), TransferProgressDialog::Status::Success);
+        QCOMPARE(dialog->statusAt(1), TransferProgressDialog::Status::Failed);
+        QCOMPARE(dialog->statusTextAt(1), QStringLiteral("导出失败"));
+        QCOMPARE(dialog->footerText(), QStringLiteral("导出完成（成功 1，失败 1）"));
+        QVERIFY(dialog->isViewButtonVisible());
+        const QString exported = outputDir + QStringLiteral("/导出标题.md");
+        QVERIFY(QFileInfo::exists(exported));
+        QFile file(exported);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const QString markdown = QString::fromUtf8(file.readAll());
+        QVERIFY(markdown.contains(QStringLiteral("# 导出标题")));
+        QVERIFY(markdown.contains(QStringLiteral("导出正文")));
+
+        auto *closeButton =
+            dialog->findChild<QToolButton *>(QStringLiteral("transferCloseButton"));
+        QVERIFY(closeButton);
+        closeButton->click();
+        QApplication::processEvents();
+        QTRY_VERIFY(!dialog || !dialog->isVisible());
+    }
+
+    void preferencesAiShowsMemoryControls()
+    {
+        PreferencesWindow preferences;
+        auto *checkbox =
+            preferences.findChild<QCheckBox *>(QStringLiteral("memoryEnabledCheckbox"));
+        auto *status =
+            preferences.findChild<QLabel *>(QStringLiteral("memoryStatusLabel"));
+        auto *button =
+            preferences.findChild<QPushButton *>(QStringLiteral("organizeMemoryButton"));
+        QVERIFY(checkbox);
+        QVERIFY(status);
+        QVERIFY(button);
+        QVERIFY(checkbox->isChecked());
+        QVERIFY(button->isEnabled());
+
+        QSignalSpy toggleSpy(&preferences, &PreferencesWindow::memoryEnabledChanged);
+        checkbox->setChecked(false);
+        QCOMPARE(toggleSpy.count(), 1);
+        QCOMPARE(toggleSpy.takeFirst().at(0).toBool(), false);
+        QVERIFY(!button->isEnabled());
+
+        preferences.setMemoryEnabled(true);
+        QVERIFY(checkbox->isChecked());
+        QVERIFY(button->isEnabled());
+        QCOMPARE(toggleSpy.count(), 0);
+
+        preferences.setMemoryStatus(3, 2, QStringLiteral("网络不可用"));
+        QVERIFY(status->text().contains(QStringLiteral("已整理 3 篇")));
+        QVERIFY(status->text().contains(QStringLiteral("待整理 2 篇")));
+        QVERIFY(status->text().contains(QStringLiteral("网络不可用")));
+
+        preferences.setMemoryStatus(3, 2, QStringLiteral("网络不可用"), true);
+        QCOMPARE(status->text(), QStringLiteral("正在整理..."));
+        QVERIFY(!status->text().contains(QStringLiteral("上次错误")));
+        QVERIFY(!status->text().contains(QStringLiteral("网络不可用")));
+
+        preferences.setMemoryStatus(3, 0, QString(), false);
+        QVERIFY(status->text().contains(QStringLiteral("已整理 3 篇")));
+        QVERIFY(status->text().contains(QStringLiteral("待整理 0 篇")));
+        QVERIFY(!status->text().contains(QStringLiteral("上次错误")));
+
+        QSignalSpy organizeSpy(&preferences, &PreferencesWindow::organizeMemoryRequested);
+        button->click();
+        QCOMPARE(organizeSpy.count(), 1);
+    }
+
+    void memoryStatusShowsOrganizingAndClearsOldError()
+    {
+        MockHttpServer server;
+        QVERIFY(server.listen());
+        int calls = 0;
+        server.responder = [&](const QByteArray &body) {
+            ++calls;
+            if (calls == 1) {
+                // The client times out before this delayed response is written.
+                return MockResponse{200, QByteArray(), QByteArray(), 300};
+            }
+            const QJsonObject request = QJsonDocument::fromJson(body).object();
+            const QJsonArray messages = request.value(QStringLiteral("messages")).toArray();
+            const QString user = messages.at(1).toObject()
+                                     .value(QStringLiteral("content")).toString();
+            const QJsonObject payload = QJsonDocument::fromJson(user.toUtf8()).object();
+            QJsonArray results;
+            for (const QJsonValue &value : payload.value(QStringLiteral("notes")).toArray()) {
+                const QString key = value.toObject()
+                                        .value(QStringLiteral("note_id")).toString();
+                QJsonArray memories;
+                memories.append(QJsonObject{{QStringLiteral("kind"), QStringLiteral("fact")},
+                                            {QStringLiteral("title"), QStringLiteral("事实")},
+                                            {QStringLiteral("content"), QStringLiteral("内容")}});
+                results.append(QJsonObject{
+                    {QStringLiteral("note_id"), key},
+                    {QStringLiteral("summary"), QStringLiteral("摘要")},
+                    {QStringLiteral("event_time"), QJsonValue()},
+                    {QStringLiteral("keywords"), QJsonArray{QStringLiteral("关键词")}},
+                    {QStringLiteral("memories"), memories}});
+            }
+            const QString content = QString::fromUtf8(
+                QJsonDocument(QJsonObject{{QStringLiteral("notes"), results}})
+                    .toJson(QJsonDocument::Compact));
+            return MockResponse{200, apiSuccessBody(content).toUtf8(), QByteArray(), 0};
+        };
+
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const QString configPath = directory.path() + QStringLiteral("/opencode.json");
+        const QString selectionPath = directory.path() + QStringLiteral("/ai.json");
+        QJsonObject options;
+        options.insert(QStringLiteral("baseURL"),
+                       QStringLiteral("http://127.0.0.1:%1/v1").arg(server.port()));
+        options.insert(QStringLiteral("apiKey"), QStringLiteral("test-key"));
+        QJsonObject provider;
+        provider.insert(QStringLiteral("name"), QStringLiteral("Good"));
+        provider.insert(QStringLiteral("npm"), QStringLiteral("@ai-sdk/openai-compatible"));
+        provider.insert(QStringLiteral("options"), options);
+        QJsonObject models;
+        models.insert(QStringLiteral("model-a"), QJsonObject());
+        provider.insert(QStringLiteral("models"), models);
+        QJsonObject config;
+        config.insert(QStringLiteral("provider"),
+                      QJsonObject{{QStringLiteral("good"), provider}});
+        QFile configFile(configPath);
+        QVERIFY(configFile.open(QIODevice::WriteOnly));
+        configFile.write(QJsonDocument(config).toJson(QJsonDocument::Compact));
+        configFile.close();
+
+        NoteStore store(directory.path() + QStringLiteral("/data"));
+        Settings settings(directory.path() + QStringLiteral("/DNote.conf"));
+        settings.setFirstRun(false);
+        Note note;
+        note.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        note.createdAt = QDateTime::currentDateTime();
+        note.updatedAt = note.createdAt;
+        note.contentHtml = QStringLiteral("<p>待整理便签</p>");
+        note.plainText = QStringLiteral("待整理便签");
+        QVERIFY(store.save(note));
+
+        NoteManager manager(&store, &settings);
+        manager.aiController()->setOpenCodeConfigPath(configPath);
+        manager.aiController()->setSelectionStorePath(selectionPath);
+        manager.memoryExtractor()->setOpenCodeConfigPath(configPath);
+        manager.memoryExtractor()->setSelectionStorePath(selectionPath);
+        manager.memoryExtractor()->setTimeoutMs(100);
+        manager.memoryExtractor()->setRetryBaseDelayMs(400);
+        QVERIFY(manager.aiController()->saveSelection(QStringLiteral("good"),
+                                                      QStringLiteral("model-a")));
+        manager.load();
+        manager.showPreferences();
+        QApplication::processEvents();
+
+        PreferencesWindow *preferences = nullptr;
+        for (QWidget *widget : QApplication::topLevelWidgets()) {
+            if (!widget->isVisible())
+                continue;
+            if (auto *candidate = qobject_cast<PreferencesWindow *>(widget)) {
+                preferences = candidate;
+                break;
+            }
+        }
+        QVERIFY(preferences);
+        auto *status =
+            preferences->findChild<QLabel *>(QStringLiteral("memoryStatusLabel"));
+        auto *organize =
+            preferences->findChild<QPushButton *>(QStringLiteral("organizeMemoryButton"));
+        QVERIFY(status);
+        QVERIFY(organize);
+        QVERIFY(status->text().contains(QStringLiteral("待整理 1 篇")));
+
+        QSignalSpy finishedSpy(manager.memoryExtractor(), &MemoryExtractor::finished);
+        organize->click();
+        QTRY_COMPARE_WITH_TIMEOUT(status->text(), QStringLiteral("正在整理..."), 1000);
+        MemoryStore memoryStore(store.databasePath());
+        QTRY_VERIFY_WITH_TIMEOUT(
+            memoryStore.processingRows().value(note.id).lastError
+                .contains(QStringLiteral("请求超时")),
+            2000);
+        // During automatic retry backoff the stale error stays in SQLite but
+        // the preferences label keeps showing the organizing state.
+        QCOMPARE(status->text(), QStringLiteral("正在整理..."));
+        QVERIFY(!status->text().contains(QStringLiteral("上次错误")));
+        QTRY_COMPARE_WITH_TIMEOUT(finishedSpy.count(), 1, 3000);
+        QTRY_VERIFY_WITH_TIMEOUT(status->text().contains(QStringLiteral("已整理 1 篇")), 1000);
+        QVERIFY(status->text().contains(QStringLiteral("待整理 0 篇")));
+        QVERIFY(!status->text().contains(QStringLiteral("上次错误")));
+        QVERIFY(!memoryStore.isNotePending(note));
+        QCOMPARE(memoryStore.loadMemories(note.id).size(), 2);
+        preferences->hide();
+    }
+
+    void memoryExtractsOnCtrlSAndExitSilently()
+    {
+        MockHttpServer server;
+        QVERIFY(server.listen());
+        server.responder = [](const QByteArray &body) {
+            const QJsonObject request = QJsonDocument::fromJson(body).object();
+            const QJsonArray messages = request.value(QStringLiteral("messages")).toArray();
+            const QString user = messages.at(1).toObject()
+                                     .value(QStringLiteral("content")).toString();
+            const QJsonObject payload = QJsonDocument::fromJson(user.toUtf8()).object();
+            QJsonArray results;
+            for (const QJsonValue &value : payload.value(QStringLiteral("notes")).toArray()) {
+                const QString key = value.toObject()
+                                        .value(QStringLiteral("note_id")).toString();
+                QJsonArray memories;
+                memories.append(QJsonObject{{QStringLiteral("kind"), QStringLiteral("fact")},
+                                            {QStringLiteral("title"), QStringLiteral("事实")},
+                                            {QStringLiteral("content"), QStringLiteral("内容")}});
+                results.append(QJsonObject{
+                    {QStringLiteral("note_id"), key},
+                    {QStringLiteral("summary"), QStringLiteral("摘要")},
+                    {QStringLiteral("event_time"), QJsonValue()},
+                    {QStringLiteral("keywords"), QJsonArray{QStringLiteral("关键词")}},
+                    {QStringLiteral("memories"), memories}});
+            }
+            const QString content = QString::fromUtf8(
+                QJsonDocument(QJsonObject{{QStringLiteral("notes"), results}})
+                    .toJson(QJsonDocument::Compact));
+            return MockResponse{200, apiSuccessBody(content).toUtf8(), QByteArray(), 0};
+        };
+
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const QString configPath = directory.path() + QStringLiteral("/opencode.json");
+        const QString selectionPath = directory.path() + QStringLiteral("/ai.json");
+        QJsonObject options;
+        options.insert(QStringLiteral("baseURL"),
+                       QStringLiteral("http://127.0.0.1:%1/v1").arg(server.port()));
+        options.insert(QStringLiteral("apiKey"), QStringLiteral("test-key"));
+        QJsonObject provider;
+        provider.insert(QStringLiteral("name"), QStringLiteral("Good"));
+        provider.insert(QStringLiteral("npm"), QStringLiteral("@ai-sdk/openai-compatible"));
+        provider.insert(QStringLiteral("options"), options);
+        QJsonObject models;
+        models.insert(QStringLiteral("model-a"), QJsonObject());
+        provider.insert(QStringLiteral("models"), models);
+        QJsonObject config;
+        config.insert(QStringLiteral("provider"),
+                      QJsonObject{{QStringLiteral("good"), provider}});
+        QFile configFile(configPath);
+        QVERIFY(configFile.open(QIODevice::WriteOnly));
+        configFile.write(QJsonDocument(config).toJson(QJsonDocument::Compact));
+        configFile.close();
+
+        NoteStore store(directory.path() + QStringLiteral("/data"));
+        Settings settings(directory.path() + QStringLiteral("/DNote.conf"));
+        settings.setFirstRun(false);
+        Note first;
+        first.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        first.createdAt = QDateTime::currentDateTime();
+        first.updatedAt = first.createdAt;
+        first.contentHtml = QStringLiteral("<p>第一篇</p>");
+        first.plainText = QStringLiteral("第一篇");
+        QVERIFY(store.save(first));
+        Note second;
+        second.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        second.createdAt = QDateTime::currentDateTime();
+        second.updatedAt = second.createdAt;
+        second.contentHtml = QStringLiteral("<p>第二篇</p>");
+        second.plainText = QStringLiteral("第二篇");
+        QVERIFY(store.save(second));
+
+        NoteManager manager(&store, &settings);
+        manager.aiController()->setOpenCodeConfigPath(configPath);
+        manager.aiController()->setSelectionStorePath(selectionPath);
+        manager.memoryExtractor()->setOpenCodeConfigPath(configPath);
+        manager.memoryExtractor()->setSelectionStorePath(selectionPath);
+        QVERIFY(manager.aiController()->saveSelection(QStringLiteral("good"),
+                                                      QStringLiteral("model-a")));
+        manager.load();
+        NoteWindow *window = visibleWindowFor(first.id);
+        QVERIFY(window);
+        NoteEditor *editor = window->findChild<NoteEditor *>();
+        QVERIFY(editor);
+        window->activateWindow();
+        editor->setFocus();
+        QApplication::processEvents();
+        QSignalSpy finishedSpy(manager.memoryExtractor(), &MemoryExtractor::finished);
+
+        // Ctrl+S saves and silently extracts only the active note.
+        QTest::keyClick(editor, Qt::Key_S, Qt::ControlModifier);
+        QTRY_COMPARE_WITH_TIMEOUT(finishedSpy.count(), 1, 3000);
+        QCOMPARE(server.requests.size(), 1);
+        MemoryStore memoryStore(store.databasePath());
+        QVERIFY(!memoryStore.isNotePending(first));
+        QVERIFY(memoryStore.isNotePending(second));
+        QCOMPARE(memoryStore.loadMemories(first.id).size(), 2);
+        QVERIFY(!window->aiPopup()
+                    || !window->aiPopup()->isVisible());
+
+        // Repeating Ctrl+S without content changes does not send a request.
+        QTest::keyClick(editor, Qt::Key_S, Qt::ControlModifier);
+        QTRY_COMPARE_WITH_TIMEOUT(finishedSpy.count(), 2, 1000);
+        QCOMPARE(server.requests.size(), 1);
+
+        // Editing and pressing Ctrl+S extracts the latest saved text once more.
+        window->setEditing(true);
+        editor->setFocus();
+        QTest::keyClicks(editor, QStringLiteral(" updated"));
+        QTest::keyClick(editor, Qt::Key_S, Qt::ControlModifier);
+        QTRY_COMPARE_WITH_TIMEOUT(finishedSpy.count(), 3, 3000);
+        QCOMPARE(server.requests.size(), 2);
+        auto storedFirst = [&]() {
+            for (const Note &candidate : store.loadAll()) {
+                if (candidate.id == first.id)
+                    return candidate;
+            }
+            return Note();
+        };
+        QVERIFY(store.loadAll().first().plainText != first.plainText);
+        QVERIFY(!memoryStore.isNotePending(storedFirst()));
+
+        // Disabled memory still saves on Ctrl+S but sends no extraction request.
+        settings.setMemoryEnabled(false);
+        QTest::keyClicks(editor, QStringLiteral(" again"));
+        QTest::keyClick(editor, Qt::Key_S, Qt::ControlModifier);
+        QApplication::processEvents();
+        QCOMPARE(server.requests.size(), 2);
+        QVERIFY(memoryStore.isNotePending(storedFirst()));
+
+        // Re-enable for exit: all dirty notes are extracted silently in batch.
+        settings.setMemoryEnabled(true);
+        const int finishedBeforeQuit = finishedSpy.count();
+        manager.quit();
+        QTRY_VERIFY_WITH_TIMEOUT(finishedSpy.count() > finishedBeforeQuit, 3000);
+        QTRY_VERIFY_WITH_TIMEOUT(store.loadAll().size() == 2, 1000);
+        QCOMPARE(server.requests.size(), 3);
+        QVERIFY(memoryStore.pendingNotes(store.loadAll()).isEmpty());
+        QVERIFY(!visibleWindowFor(first.id));
+    }
+
+    void openNoteByIdShowsHiddenAndDockedNotes()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        NoteStore store(directory.path());
+        Settings settings(directory.path() + QStringLiteral("/DNote.conf"));
+        Note note;
+        note.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        note.createdAt = QDateTime::currentDateTime();
+        note.updatedAt = note.createdAt;
+        note.contentHtml = QStringLiteral("<p>便签</p>");
+        note.plainText = QStringLiteral("便签");
+        QVERIFY(store.save(note));
+        NoteManager manager(&store, &settings);
+        manager.load();
+        QVERIFY(visibleWindowFor(note.id));
+
+        manager.hideAll();
+        QVERIFY(!visibleWindowFor(note.id));
+        QVERIFY(manager.openNoteById(note.id));
+        QVERIFY(visibleWindowFor(note.id));
+        bool hidden = true;
+        for (const Note &candidate : manager.notes()) {
+            if (candidate.id == note.id)
+                hidden = candidate.hidden;
+        }
+        QVERIFY(!hidden);
+
+        QScreen *screen = QGuiApplication::primaryScreen();
+        QVERIFY(screen);
+        QVERIFY(manager.dockNote(note.id, DockEdge::Left, screen->name()));
+        QVERIFY(!visibleWindowFor(note.id));
+        QVERIFY(manager.openNoteById(note.id));
+        QVERIFY(visibleWindowFor(note.id));
+        QString dockEdge;
+        for (const Note &candidate : manager.notes()) {
+            if (candidate.id == note.id)
+                dockEdge = dockEdgeToKey(candidate.dockEdge);
+        }
+        QVERIFY(dockEdge.isEmpty());
+    }
+
+    void recallWindowSubmitsOnEnterAndCancelsOnEscape()
+    {
+        RecallWindow window;
+        window.show();
+        QApplication::processEvents();
+        auto *edit = window.findChild<QLineEdit *>(QStringLiteral("recallQuestionEdit"));
+        QVERIFY(edit);
+        RecallSource source;
+        source.index = 2;
+        source.title = QStringLiteral("来源标题");
+        source.snippet = QStringLiteral("来源摘要");
+        window.showAnswer(QStringLiteral("回答 [2]"), {source});
+        bool foundNumberedSource = false;
+        for (QLabel *label : window.findChildren<QLabel *>()) {
+            if (label->text() == QStringLiteral("[2] 来源标题"))
+                foundNumberedSource = true;
+        }
+        QVERIFY(foundNumberedSource);
+        QSignalSpy submitted(&window, &RecallWindow::questionSubmitted);
+        QSignalSpy cancelled(&window, &RecallWindow::cancelRequested);
+        window.setQuestionText(QString(1500, QLatin1Char('a')));
+        QCOMPARE(window.questionText().size(), 1000);
+        window.setQuestionText(QStringLiteral("还记得 SQLite 吗"));
+        edit->setFocus();
+        QTest::keyClick(edit, Qt::Key_Return);
+        QCOMPARE(submitted.count(), 1);
+        QCOMPARE(submitted.takeFirst().at(0).toString(), QStringLiteral("还记得 SQLite 吗"));
+        QVERIFY(window.isLoading());
+
+        QTest::keyClick(&window, Qt::Key_Escape);
+        QCOMPARE(cancelled.count(), 1);
+        QVERIFY(!window.isLoading());
+        QVERIFY(window.isVisible());
+        QTest::keyClick(&window, Qt::Key_Escape);
+        QVERIFY(!window.isVisible());
+    }
+
+    void preferencesRecallShortcutValidatesConflicts()
+    {
+        PreferencesWindow preferences;
+        preferences.setShortcuts(QKeySequence(QStringLiteral("Alt+1")),
+                                 QKeySequence(QStringLiteral("Alt+2")),
+                                 QKeySequence(QStringLiteral("Alt+3")));
+        preferences.setAiShortcuts(QKeySequence(QStringLiteral("Alt+4")),
+                                   QKeySequence(QStringLiteral("Alt+5")));
+        auto *recallEdit = preferences.findChild<QKeySequenceEdit *>(
+            QStringLiteral("recallShortcutEdit"));
+        auto *translateEdit = preferences.findChild<QKeySequenceEdit *>(
+            QStringLiteral("aiTranslateShortcutEdit"));
+        auto *newEdit = preferences.findChild<QKeySequenceEdit *>(
+            QStringLiteral("newShortcutEdit"));
+        QVERIFY(recallEdit);
+        QVERIFY(translateEdit);
+        QVERIFY(newEdit);
+        QCOMPARE(recallEdit->keySequence(), QKeySequence(QStringLiteral("Ctrl+I")));
+
+        QSignalSpy recallSpy(&preferences, &PreferencesWindow::recallShortcutChanged);
+        QSignalSpy aiSpy(&preferences, &PreferencesWindow::aiShortcutsChanged);
+
+        recallEdit->setKeySequence(QKeySequence(QStringLiteral("Alt+1")));
+        QCOMPARE(recallEdit->keySequence(), QKeySequence(QStringLiteral("Ctrl+I")));
+        QCOMPARE(recallSpy.count(), 0);
+        recallEdit->setKeySequence(QKeySequence(QStringLiteral("Alt+4")));
+        QCOMPARE(recallEdit->keySequence(), QKeySequence(QStringLiteral("Ctrl+I")));
+        QCOMPARE(recallSpy.count(), 0);
+        // Global shortcuts must not steal editor/window shortcuts, single keys,
+        // or lack a usable global modifier.
+        recallEdit->setKeySequence(QKeySequence(QStringLiteral("Ctrl+B")));
+        QCOMPARE(recallEdit->keySequence(), QKeySequence(QStringLiteral("Ctrl+I")));
+        QCOMPARE(recallSpy.count(), 0);
+        recallEdit->setKeySequence(QKeySequence(QStringLiteral("A")));
+        QCOMPARE(recallEdit->keySequence(), QKeySequence(QStringLiteral("Ctrl+I")));
+        QCOMPARE(recallSpy.count(), 0);
+        recallEdit->setKeySequence(QKeySequence(QStringLiteral("Delete")));
+        QCOMPARE(recallEdit->keySequence(), QKeySequence(QStringLiteral("Ctrl+I")));
+        QCOMPARE(recallSpy.count(), 0);
+        newEdit->setKeySequence(QKeySequence(QStringLiteral("Ctrl+B")));
+        QCOMPARE(newEdit->keySequence(), QKeySequence(QStringLiteral("Alt+1")));
+        newEdit->setKeySequence(QKeySequence(QStringLiteral("Ctrl+Shift+Z")));
+        QCOMPARE(newEdit->keySequence(), QKeySequence(QStringLiteral("Alt+1")));
+        newEdit->setKeySequence(QKeySequence(QStringLiteral("Space")));
+        QCOMPARE(newEdit->keySequence(), QKeySequence(QStringLiteral("Alt+1")));
+
+        recallEdit->setKeySequence(QKeySequence(QStringLiteral("Ctrl+J")));
+        QCOMPARE(recallSpy.count(), 1);
+        QCOMPARE(recallSpy.takeFirst().at(0).value<QKeySequence>(),
+                 QKeySequence(QStringLiteral("Ctrl+J")));
+
+        // AI shortcuts cannot reuse the accepted global recall shortcut or
+        // editor-local shortcuts.
+        translateEdit->setKeySequence(QKeySequence(QStringLiteral("Ctrl+J")));
+        QCOMPARE(translateEdit->keySequence(), QKeySequence(QStringLiteral("Alt+4")));
+        QCOMPARE(aiSpy.count(), 0);
+        translateEdit->setKeySequence(QKeySequence(QStringLiteral("Ctrl+B")));
+        QCOMPARE(translateEdit->keySequence(), QKeySequence(QStringLiteral("Alt+4")));
+        QCOMPARE(aiSpy.count(), 0);
+        translateEdit->setKeySequence(QKeySequence(QStringLiteral("A")));
+        QCOMPARE(translateEdit->keySequence(), QKeySequence(QStringLiteral("Alt+4")));
+        QCOMPARE(aiSpy.count(), 0);
+
+        // Clearing is allowed, and the restore button returns defaults.
+        recallEdit->setKeySequence(QKeySequence());
+        QCOMPARE(recallSpy.count(), 1);
+        QVERIFY(recallSpy.takeFirst().at(0).value<QKeySequence>().isEmpty());
+        QPushButton *restore = nullptr;
+        for (QPushButton *button : preferences.findChildren<QPushButton *>()) {
+            if (button->text() == QStringLiteral("恢复默认")) {
+                restore = button;
+                break;
+            }
+        }
+        QVERIFY(restore);
+        restore->click();
+        QCOMPARE(recallEdit->keySequence(), QKeySequence(QStringLiteral("Ctrl+I")));
+    }
+
+    void recallWindowAnswersAndRestoresLibraryNote()
+    {
+        MockHttpServer server;
+        QVERIFY(server.listen());
+        server.responder = [](const QByteArray &body) {
+            Q_UNUSED(body);
+            const QString answer = QStringLiteral("你记得 12 月 21 日的 SQLite 存储迁移讨论 [1]。");
+            return MockResponse{200, apiSuccessBody(answer).toUtf8(), QByteArray(), 0};
+        };
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const QString configPath = directory.path() + QStringLiteral("/opencode.json");
+        const QString selectionPath = directory.path() + QStringLiteral("/ai.json");
+        QJsonObject options;
+        options.insert(QStringLiteral("baseURL"),
+                       QStringLiteral("http://127.0.0.1:%1/v1").arg(server.port()));
+        options.insert(QStringLiteral("apiKey"), QStringLiteral("test-key"));
+        QJsonObject provider;
+        provider.insert(QStringLiteral("name"), QStringLiteral("Good"));
+        provider.insert(QStringLiteral("npm"), QStringLiteral("@ai-sdk/openai-compatible"));
+        provider.insert(QStringLiteral("options"), options);
+        provider.insert(QStringLiteral("models"),
+                        QJsonObject{{QStringLiteral("model-a"), QJsonObject()}});
+        QFile configFile(configPath);
+        QVERIFY(configFile.open(QIODevice::WriteOnly));
+        configFile.write(QJsonDocument(QJsonObject{
+            {QStringLiteral("provider"),
+             QJsonObject{{QStringLiteral("good"), provider}}}}).toJson(QJsonDocument::Compact));
+        configFile.close();
+
+        NoteStore store(directory.path() + QStringLiteral("/data"));
+        Settings settings(directory.path() + QStringLiteral("/DNote.conf"));
+        settings.setFirstRun(false);
+        Note note;
+        note.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        note.createdAt = QDateTime::fromString(QStringLiteral("2026-12-21T10:00:00"),
+                                               Qt::ISODate);
+        note.updatedAt = note.createdAt;
+        note.inLibrary = true;
+        note.hidden = true;
+        note.contentHtml = QStringLiteral("<p>SQLite 存储迁移讨论</p>");
+        note.plainText = QStringLiteral("SQLite 存储迁移讨论");
+        QVERIFY(store.save(note));
+        MemoryStore memoryStore(store.databasePath());
+        MemoryItem memory;
+        memory.kind = MemoryKind::Episode;
+        memory.title = QStringLiteral("摘要");
+        memory.content = QStringLiteral("讨论 SQLite 存储迁移方案");
+        memory.eventTime = QStringLiteral("2026-12-21");
+        QString memoryError;
+        QVERIFY2(memoryStore.replaceNoteMemories(note.id,
+                                                 MemoryStore::contentHash(note.plainText),
+                                                 {memory}, QDateTime::currentDateTime(),
+                                                 kMemoryExtractorVersion, &memoryError),
+                 qPrintable(memoryError));
+
+        NoteManager manager(&store, &settings);
+        manager.aiController()->setOpenCodeConfigPath(configPath);
+        manager.aiController()->setSelectionStorePath(selectionPath);
+        QVERIFY(manager.aiController()->saveSelection(QStringLiteral("good"),
+                                                      QStringLiteral("model-a")));
+        manager.memoryRecall()->setOpenCodeConfigPath(configPath);
+        manager.memoryRecall()->setSelectionStorePath(selectionPath);
+        manager.load();
+        QVERIFY(!visibleWindowFor(note.id));
+
+        manager.handleCommand(QStringLiteral("recall"));
+        RecallWindow *recallWindow = nullptr;
+        for (QWidget *widget : QApplication::topLevelWidgets()) {
+            if (auto *candidate = qobject_cast<RecallWindow *>(widget);
+                candidate && candidate->isVisible()) {
+                recallWindow = candidate;
+                break;
+            }
+        }
+        QVERIFY(recallWindow);
+        recallWindow->setQuestionText(QStringLiteral("2026年12月21日 SQLite 存储迁移"));
+        auto *askButton = recallWindow->findChild<QPushButton *>(
+            QStringLiteral("recallAskButton"));
+        QVERIFY(askButton);
+        askButton->click();
+        auto *answerView = recallWindow->findChild<QTextBrowser *>(
+            QStringLiteral("recallAnswerView"));
+        QVERIFY(answerView);
+        QTRY_VERIFY_WITH_TIMEOUT(answerView->isVisible()
+                                     && answerView->toPlainText().contains(QStringLiteral("SQLite")),
+                                 3000);
+        QCOMPARE(server.requests.size(), 1);
+        auto *openButton = recallWindow->findChild<QPushButton *>(
+            QStringLiteral("recallOpenNoteButton"));
+        QVERIFY(openButton);
+        QCOMPARE(openButton->property("noteId").toString(), note.id);
+        openButton->click();
+        QApplication::processEvents();
+        QVERIFY(visibleWindowFor(note.id));
+        bool inLibrary = true;
+        for (const Note &candidate : manager.notes()) {
+            if (candidate.id == note.id)
+                inLibrary = candidate.inLibrary;
+        }
+        QVERIFY(!inLibrary);
+        QVERIFY(!recallWindow->isVisible());
+    }
+
+    void libraryWindowShowsFolderTreeAndFiltersNotes()
+    {
+        NoteTopBar bar;
+        bool hasStoreButton = false;
+        for (QToolButton *button : bar.findChildren<QToolButton *>()) {
+            if (button->toolTip() == QStringLiteral("入库")) {
+                hasStoreButton = true;
+                break;
+            }
+        }
+        QVERIFY(hasStoreButton);
+
+        auto makeLibraryNote = [](const QString &title, const QString &location) {
+            Note note;
+            note.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+            note.inLibrary = true;
+            note.location = location;
+            note.plainText = title;
+            note.createdAt = QDateTime::currentDateTime();
+            note.updatedAt = note.createdAt;
+            return note;
+        };
+        const Note diary = makeLibraryNote(QStringLiteral("学习日记"), QStringLiteral("学习日记"));
+        const Note grammar = makeLibraryNote(QStringLiteral("语法"), QStringLiteral("英语/语法"));
+        const Note tense =
+            makeLibraryNote(QStringLiteral("时态"), QStringLiteral("英语/语法/时态"));
+        const Note project = makeLibraryNote(QStringLiteral("项目"), QStringLiteral("实习/Project"));
+        const Note loose = makeLibraryNote(QStringLiteral("未分类笔记"), QString());
+
+        LibraryWindow window;
+        window.setNotes({diary, grammar, tense, project, loose});
+        window.show();
+        QApplication::processEvents();
+        QCOMPARE(window.windowTitle(), QStringLiteral("便签库"));
+        auto *tree = window.findChild<QTreeWidget *>(QStringLiteral("libraryFolderTree"));
+        auto *countLabel = window.findChild<QLabel *>(QStringLiteral("libraryCountLabel"));
+        QVERIFY(tree);
+        QVERIFY(countLabel);
+        QCOMPARE(countLabel->text(), QStringLiteral("5 张"));
+
+        auto findItem = [tree](const QString &prefix) {
+            std::function<QTreeWidgetItem *(QTreeWidgetItem *)> walk =
+                [&walk, &prefix](QTreeWidgetItem *item) -> QTreeWidgetItem * {
+                if (item->text(0).startsWith(prefix))
+                    return item;
+                for (int i = 0; i < item->childCount(); ++i) {
+                    if (QTreeWidgetItem *found = walk(item->child(i)))
+                        return found;
+                }
+                return nullptr;
+            };
+            for (int i = 0; i < tree->topLevelItemCount(); ++i) {
+                if (QTreeWidgetItem *found = walk(tree->topLevelItem(i)))
+                    return found;
+            }
+            return static_cast<QTreeWidgetItem *>(nullptr);
+        };
+        auto visibleIds = [&window] {
+            QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+            QApplication::processEvents();
+            QSet<QString> ids;
+            for (QWidget *row : window.findChildren<QWidget *>(QStringLiteral("libraryNoteRow"))) {
+                if (row->isVisible())
+                    ids.insert(row->property("noteId").toString());
+            }
+            return ids;
+        };
+
+        QTreeWidgetItem *allItem = findItem(QStringLiteral("全部便签 (5)"));
+        QTreeWidgetItem *diaryItem = findItem(QStringLiteral("学习日记 (1)"));
+        QTreeWidgetItem *englishItem = findItem(QStringLiteral("英语 (2)"));
+        QTreeWidgetItem *grammarItem = findItem(QStringLiteral("语法 (2)"));
+        QTreeWidgetItem *tenseItem = findItem(QStringLiteral("时态 (1)"));
+        QTreeWidgetItem *internItem = findItem(QStringLiteral("实习 (1)"));
+        QTreeWidgetItem *looseItem = findItem(QStringLiteral("未分类 (1)"));
+        QVERIFY(allItem);
+        QVERIFY(diaryItem);
+        QVERIFY(englishItem);
+        QVERIFY(grammarItem);
+        QVERIFY(tenseItem);
+        QVERIFY(internItem);
+        QVERIFY(looseItem);
+        QCOMPARE(grammarItem->parent(), englishItem);
+        QCOMPARE(tenseItem->parent(), grammarItem);
+        QCOMPARE(visibleIds(),
+                 QSet<QString>({diary.id, grammar.id, tense.id, project.id, loose.id}));
+
+        tree->setCurrentItem(grammarItem);
+        QApplication::processEvents();
+        QCOMPARE(countLabel->text(), QStringLiteral("2 张"));
+        QCOMPARE(visibleIds(), QSet<QString>({grammar.id, tense.id}));
+        tree->setCurrentItem(internItem);
+        QApplication::processEvents();
+        QCOMPARE(visibleIds(), QSet<QString>({project.id}));
+        tree->setCurrentItem(looseItem);
+        QApplication::processEvents();
+        QCOMPARE(visibleIds(), QSet<QString>({loose.id}));
+        tree->setCurrentItem(diaryItem);
+        QApplication::processEvents();
+        QCOMPARE(visibleIds(), QSet<QString>({diary.id}));
+
+        // Rebuilding with new notes keeps a nested folder selected and expands
+        // the ancestor chain needed to show it.
+        tree->setCurrentItem(grammarItem);
+        QApplication::processEvents();
+        const Note voice = makeLibraryNote(QStringLiteral("语态"), QStringLiteral("英语/语法/语态"));
+        window.setNotes({diary, grammar, tense, project, loose, voice});
+        QApplication::processEvents();
+        QTreeWidgetItem *current = tree->currentItem();
+        QVERIFY(current);
+        QCOMPARE(current->text(0), QStringLiteral("语法 (3)"));
+        QCOMPARE(countLabel->text(), QStringLiteral("3 张"));
+        QCOMPARE(visibleIds(), QSet<QString>({grammar.id, tense.id, voice.id}));
+        QVERIFY(current->parent() && current->parent()->isExpanded());
+        window.close();
+    }
+
+    void libraryFolderImportPreservesLocationsAndSkipsBrokenImages()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        NoteStore store(directory.path() + QStringLiteral("/data"));
+        Settings settings(directory.path() + QStringLiteral("/DNote.conf"));
+        settings.setFirstRun(false);
+        Note seed;
+        seed.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        seed.createdAt = QDateTime::currentDateTime();
+        seed.updatedAt = seed.createdAt;
+        seed.contentHtml = QStringLiteral("<p>seed</p>");
+        seed.plainText = QStringLiteral("seed");
+        QVERIFY(store.save(seed));
+
+        NoteManager manager(&store, &settings);
+        manager.load();
+        const QString rootPath = directory.path() + QStringLiteral("/yuque");
+        QVERIFY(QDir().mkpath(rootPath + QStringLiteral("/英语/阅读_files")));
+        QVERIFY(QDir().mkpath(rootPath + QStringLiteral("/英语/语法")));
+        QVERIFY(QDir().mkpath(rootPath + QStringLiteral("/学习日记/2026")));
+        QImage image(12, 10, QImage::Format_ARGB32);
+        image.fill(Qt::magenta);
+        QVERIFY(image.save(rootPath + QStringLiteral("/英语/阅读_files/pic.png")));
+        auto writeText = [](const QString &path, const QString &text) {
+            QFile file(path);
+            if (!file.open(QIODevice::WriteOnly))
+                return false;
+            file.write(text.toUtf8());
+            file.close();
+            return true;
+        };
+        QVERIFY(writeText(rootPath + QStringLiteral("/英语/阅读.md"),
+                          QStringLiteral("# 阅读\n\n保留正文\n\n![pic](阅读_files/pic.png)\n")));
+        QVERIFY(writeText(rootPath + QStringLiteral("/英语/语法/基础.md"),
+                          QStringLiteral("# 基础\n\n语法正文\n\n![坏图](missing.png)\n\n"
+                                         "[附件](deck.pptx)\n")));
+        QVERIFY(writeText(rootPath + QStringLiteral("/英语/语法/deck.pptx"),
+                          QStringLiteral("not copied")));
+        QVERIFY(writeText(rootPath + QStringLiteral("/学习日记/2026/计划.md"),
+                          QStringLiteral("# 计划\n\n学习计划正文\n")));
+
+        manager.importMarkdownFolderToLibrary(rootPath);
+        QPointer<TransferProgressDialog> dialog;
+        for (QWidget *widget : QApplication::topLevelWidgets()) {
+            if (auto *candidate = qobject_cast<TransferProgressDialog *>(widget);
+                candidate && candidate->isVisible()) {
+                dialog = candidate;
+                break;
+            }
+        }
+        QVERIFY(dialog);
+        QTRY_VERIFY_WITH_TIMEOUT(dialog->isFinished(), 8000);
+        QCOMPARE(dialog->count(), 3);
+        for (int i = 0; i < dialog->count(); ++i)
+            QCOMPARE(dialog->statusAt(i), TransferProgressDialog::Status::Success);
+        QCOMPARE(dialog->footerText(), QStringLiteral("导入完成"));
+        QCOMPARE(manager.libraryCount(), 3);
+        QCOMPARE(manager.activeCount(), 1);
+
+        QString readingId;
+        QString grammarId;
+        QString planId;
+        auto anyWindowForId = [](const QString &id) {
+            for (QWidget *widget : QApplication::topLevelWidgets()) {
+                if (auto *window = qobject_cast<NoteWindow *>(widget);
+                    window && window->note().id == id) {
+                    return true;
+                }
+            }
+            return false;
+        };
+        for (const Note &note : manager.notes()) {
+            if (note.plainText.contains(QStringLiteral("保留正文"))) {
+                readingId = note.id;
+                QCOMPARE(note.inLibrary, true);
+                QCOMPARE(note.location, QStringLiteral("英语"));
+                QCOMPARE(note.attachments.size(), 1);
+                QVERIFY(QFileInfo::exists(note.attachments.first()));
+                QVERIFY(!anyWindowForId(note.id));
+            } else if (note.plainText.contains(QStringLiteral("语法正文"))) {
+                grammarId = note.id;
+                QCOMPARE(note.inLibrary, true);
+                QCOMPARE(note.location, QStringLiteral("英语/语法"));
+                QVERIFY(note.attachments.isEmpty());
+                QVERIFY(note.contentHtml.contains(QStringLiteral("语法正文")));
+                QVERIFY(!anyWindowForId(note.id));
+            } else if (note.plainText.contains(QStringLiteral("学习计划正文"))) {
+                planId = note.id;
+                QCOMPARE(note.inLibrary, true);
+                QCOMPARE(note.location, QStringLiteral("学习日记/2026"));
+                QVERIFY(!anyWindowForId(note.id));
+            }
+        }
+        QVERIFY(!readingId.isEmpty());
+        QVERIFY(!grammarId.isEmpty());
+        QVERIFY(!planId.isEmpty());
+
+        QStringList copiedFiles;
+        QDirIterator files(store.attachmentsRoot(), QDir::Files, QDirIterator::Subdirectories);
+        while (files.hasNext())
+            copiedFiles.append(files.next());
+        QCOMPARE(copiedFiles.size(), 1);
+        QVERIFY(!copiedFiles.first().endsWith(QStringLiteral(".pptx")));
+
+        auto *viewButton =
+            dialog->findChild<QPushButton *>(QStringLiteral("transferViewButton"));
+        QVERIFY(viewButton);
+        QVERIFY(viewButton->isVisible());
+        viewButton->click();
+        QApplication::processEvents();
+        LibraryWindow *libraryWindow = nullptr;
+        for (QWidget *widget : QApplication::topLevelWidgets()) {
+            if (auto *candidate = qobject_cast<LibraryWindow *>(widget);
+                candidate && candidate->isVisible()) {
+                libraryWindow = candidate;
+                break;
+            }
+        }
+        QVERIFY(libraryWindow);
+        auto *tree = libraryWindow->findChild<QTreeWidget *>(QStringLiteral("libraryFolderTree"));
+        QVERIFY(tree);
+        bool hasEnglish = false;
+        bool hasDiary = false;
+        for (int i = 0; i < tree->topLevelItemCount(); ++i) {
+            const QString text = tree->topLevelItem(i)->text(0);
+            if (text == QStringLiteral("英语 (2)"))
+                hasEnglish = true;
+            if (text == QStringLiteral("学习日记 (1)"))
+                hasDiary = true;
+        }
+        QVERIFY(hasEnglish);
+        QVERIFY(hasDiary);
+        libraryWindow->close();
     }
 };
 

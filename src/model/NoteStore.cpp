@@ -1,5 +1,7 @@
 #include "NoteStore.h"
 
+#include "MemoryFtsSchema.h"
+#include "SqliteConnection.h"
 #include "util/Paths.h"
 
 #include <QDateTime>
@@ -13,7 +15,6 @@
 #include <QJsonObject>
 #include <QJsonParseError>
 #include <QRegularExpression>
-#include <QSqlDatabase>
 #include <QSqlError>
 #include <QSqlQuery>
 #include <QUrl>
@@ -24,7 +25,7 @@
 
 namespace {
 
-constexpr int SchemaVersion = 1;
+constexpr int SchemaVersion = 4;
 
 bool isValidNoteId(const QString &id)
 {
@@ -61,7 +62,7 @@ QString schemaSql()
         "layout_version INTEGER NOT NULL,"
         "pinned INTEGER NOT NULL,"
         "hidden INTEGER NOT NULL,"
-        "archived INTEGER NOT NULL,"
+        "in_library INTEGER NOT NULL,"
         "dock_edge TEXT NOT NULL,"
         "dock_screen TEXT NOT NULL,"
         "x INTEGER NOT NULL,"
@@ -76,7 +77,8 @@ QString schemaSql()
         "plain_text TEXT NOT NULL,"
         "attachments_json TEXT NOT NULL,"
         "collapsed_todos_json TEXT NOT NULL,"
-        "opacity REAL NOT NULL"
+        "opacity REAL NOT NULL,"
+        "location TEXT NOT NULL DEFAULT ''"
         ")");
 }
 
@@ -89,65 +91,44 @@ QString metaSchemaSql()
         ")");
 }
 
+QStringList memorySchemaStatements()
+{
+    return {
+        QStringLiteral(
+            "CREATE TABLE IF NOT EXISTS note_processing ("
+            "note_id TEXT PRIMARY KEY NOT NULL,"
+            "extracted_hash TEXT NOT NULL DEFAULT '',"
+            "extracted_at TEXT NOT NULL DEFAULT '',"
+            "extractor_version INTEGER NOT NULL DEFAULT 0,"
+            "last_error TEXT NOT NULL DEFAULT '',"
+            "last_attempt_at TEXT NOT NULL DEFAULT '',"
+            "FOREIGN KEY(note_id) REFERENCES notes(id) ON DELETE CASCADE"
+            ")"),
+        QStringLiteral(
+            "CREATE TABLE IF NOT EXISTS memories ("
+            "id TEXT PRIMARY KEY NOT NULL,"
+            "note_id TEXT NOT NULL,"
+            "kind TEXT NOT NULL,"
+            "title TEXT NOT NULL,"
+            "content TEXT NOT NULL,"
+            "event_time TEXT NOT NULL DEFAULT '',"
+            "keywords_json TEXT NOT NULL DEFAULT '[]',"
+            "source_hash TEXT NOT NULL,"
+            "created_at TEXT NOT NULL,"
+            "FOREIGN KEY(note_id) REFERENCES notes(id) ON DELETE CASCADE"
+            ")"),
+        QStringLiteral(
+            "CREATE INDEX IF NOT EXISTS idx_memories_note_id ON memories(note_id)"),
+    };
+}
+
 constexpr auto kLegacyBackupPendingKey = "legacy_backup_pending";
 
 const QString kNoteColumns = QStringLiteral(
     "id, color, custom_color, font_family, font_point_size, layout_version, "
-    "pinned, hidden, archived, dock_edge, dock_screen, x, y, width, height, "
+    "pinned, hidden, in_library, dock_edge, dock_screen, x, y, width, height, "
     "created_at, updated_at, reminder_at, reminder_fired, content_html, plain_text, "
-    "attachments_json, collapsed_todos_json, opacity");
-
-/**
- * @brief Owns one short-lived QSQLITE connection for a NoteStore operation.
- */
-class DbConnection
-{
-public:
-    DbConnection(const QString &databasePath, QString *error)
-        : m_name(QStringLiteral("dnote_store_%1")
-                     .arg(QUuid::createUuid().toString(QUuid::WithoutBraces)))
-    {
-        if (!QSqlDatabase::isDriverAvailable(QStringLiteral("QSQLITE"))) {
-            setError(error, QStringLiteral("SQLite 驱动不可用"));
-            return;
-        }
-        m_db = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), m_name);
-        m_added = true;
-        m_db.setDatabaseName(databasePath);
-        if (!m_db.open()) {
-            setError(error, QStringLiteral("无法打开数据库 %1: %2")
-                               .arg(databasePath, m_db.lastError().text()));
-            return;
-        }
-        // Notes are private: keep them readable by the owner only.
-        QFile::setPermissions(databasePath, QFileDevice::ReadOwner | QFileDevice::WriteOwner);
-        QSqlQuery pragma(m_db);
-        pragma.exec(QStringLiteral("PRAGMA journal_mode = WAL"));
-        pragma.exec(QStringLiteral("PRAGMA synchronous = NORMAL"));
-        pragma.exec(QStringLiteral("PRAGMA busy_timeout = 5000"));
-        pragma.exec(QStringLiteral("PRAGMA foreign_keys = ON"));
-        m_open = true;
-    }
-
-    ~DbConnection()
-    {
-        if (m_db.isValid()) {
-            m_db.close();
-            m_db = QSqlDatabase();
-        }
-        if (m_added)
-            QSqlDatabase::removeDatabase(m_name);
-    }
-
-    bool isOpen() const { return m_open; }
-    QSqlDatabase &db() { return m_db; }
-
-private:
-    QString m_name;
-    QSqlDatabase m_db;
-    bool m_added = false;
-    bool m_open = false;
-};
+    "attachments_json, collapsed_todos_json, opacity, location");
 
 bool execute(QSqlDatabase &db, const QString &sql, const QString &context, QString *error)
 {
@@ -155,6 +136,25 @@ bool execute(QSqlDatabase &db, const QString &sql, const QString &context, QStri
     if (!query.exec(sql)) {
         setError(error, QStringLiteral("%1: %2").arg(context, query.lastError().text()));
         return false;
+    }
+    return true;
+}
+
+bool ensureMemorySchema(QSqlDatabase &db, QString *error)
+{
+    for (const QString &sql : memorySchemaStatements()) {
+        if (!execute(db, sql, QStringLiteral("无法创建记忆表"), error))
+            return false;
+    }
+    return true;
+}
+
+bool tryEnsureMemoryFts(QSqlDatabase &db)
+{
+    for (const QString &sql : memoryFtsSchemaStatements()) {
+        QSqlQuery query(db);
+        if (!query.exec(sql))
+            return false;
     }
     return true;
 }
@@ -183,13 +183,28 @@ bool upsertNote(QSqlDatabase &db, const Note &note, QString *error)
 {
     const QJsonObject object = note.toJson();
     QSqlQuery query(db);
+    // Upsert in place so references from note_processing/memories keep their
+    // foreign key target; INSERT OR REPLACE deletes the row and cascades.
     query.prepare(QStringLiteral(
-        "INSERT OR REPLACE INTO notes ("
+        "INSERT INTO notes ("
         "id, color, custom_color, font_family, font_point_size, layout_version, "
-        "pinned, hidden, archived, dock_edge, dock_screen, x, y, width, height, "
+        "pinned, hidden, in_library, dock_edge, dock_screen, x, y, width, height, "
         "created_at, updated_at, reminder_at, reminder_fired, content_html, plain_text, "
-        "attachments_json, collapsed_todos_json, opacity"
-        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"));
+        "attachments_json, collapsed_todos_json, opacity, location"
+        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+        "ON CONFLICT(id) DO UPDATE SET "
+        "color = excluded.color, custom_color = excluded.custom_color, "
+        "font_family = excluded.font_family, font_point_size = excluded.font_point_size, "
+        "layout_version = excluded.layout_version, pinned = excluded.pinned, "
+        "hidden = excluded.hidden, in_library = excluded.in_library, "
+        "dock_edge = excluded.dock_edge, dock_screen = excluded.dock_screen, "
+        "x = excluded.x, y = excluded.y, width = excluded.width, height = excluded.height, "
+        "created_at = excluded.created_at, updated_at = excluded.updated_at, "
+        "reminder_at = excluded.reminder_at, reminder_fired = excluded.reminder_fired, "
+        "content_html = excluded.content_html, plain_text = excluded.plain_text, "
+        "attachments_json = excluded.attachments_json, "
+        "collapsed_todos_json = excluded.collapsed_todos_json, opacity = excluded.opacity, "
+        "location = excluded.location"));
     query.addBindValue(object.value(QStringLiteral("id")).toString());
     query.addBindValue(object.value(QStringLiteral("color")).toInt());
     query.addBindValue(object.value(QStringLiteral("customColor")).toString());
@@ -198,7 +213,7 @@ bool upsertNote(QSqlDatabase &db, const Note &note, QString *error)
     query.addBindValue(object.value(QStringLiteral("layoutVersion")).toInt());
     query.addBindValue(object.value(QStringLiteral("pinned")).toBool() ? 1 : 0);
     query.addBindValue(object.value(QStringLiteral("hidden")).toBool() ? 1 : 0);
-    query.addBindValue(object.value(QStringLiteral("archived")).toBool() ? 1 : 0);
+    query.addBindValue(object.value(QStringLiteral("inLibrary")).toBool() ? 1 : 0);
     query.addBindValue(object.value(QStringLiteral("dockEdge")).toString());
     query.addBindValue(object.value(QStringLiteral("dockScreen")).toString());
     query.addBindValue(object.value(QStringLiteral("x")).toInt());
@@ -214,6 +229,7 @@ bool upsertNote(QSqlDatabase &db, const Note &note, QString *error)
     query.addBindValue(QString::fromUtf8(compactArrayJson(object.value(QStringLiteral("attachments")))));
     query.addBindValue(QString::fromUtf8(compactArrayJson(object.value(QStringLiteral("collapsedTodos")))));
     query.addBindValue(object.value(QStringLiteral("opacity")).toDouble());
+    query.addBindValue(object.value(QStringLiteral("location")).toString());
     if (!query.exec()) {
         setError(error, QStringLiteral("保存便签失败: %1").arg(query.lastError().text()));
         return false;
@@ -232,7 +248,7 @@ bool readNoteRow(QSqlQuery &query, Note *note)
     object.insert(QStringLiteral("layoutVersion"), query.value(5).toInt());
     object.insert(QStringLiteral("pinned"), query.value(6).toInt() != 0);
     object.insert(QStringLiteral("hidden"), query.value(7).toInt() != 0);
-    object.insert(QStringLiteral("archived"), query.value(8).toInt() != 0);
+    object.insert(QStringLiteral("inLibrary"), query.value(8).toInt() != 0);
     object.insert(QStringLiteral("dockEdge"), query.value(9).toString());
     object.insert(QStringLiteral("dockScreen"), query.value(10).toString());
     object.insert(QStringLiteral("x"), query.value(11).toInt());
@@ -248,6 +264,7 @@ bool readNoteRow(QSqlQuery &query, Note *note)
     object.insert(QStringLiteral("attachments"), parseJsonArray(query.value(21)));
     object.insert(QStringLiteral("collapsedTodos"), parseJsonArray(query.value(22)));
     object.insert(QStringLiteral("opacity"), query.value(23).toDouble());
+    object.insert(QStringLiteral("location"), query.value(24).toString());
     *note = Note::fromJson(object);
     if (!isValidNoteId(note->id)) {
         qWarning() << "DNote: ignoring note with invalid id" << note->id;
@@ -350,6 +367,51 @@ bool finishPendingLegacyBackup(const NoteStore &store, QSqlDatabase &db, QString
     return true;
 }
 
+bool notesHasColumn(QSqlDatabase &db, const QString &column, bool *present, QString *error)
+{
+    QSqlQuery query(db);
+    if (!query.exec(QStringLiteral("PRAGMA table_info(notes)"))) {
+        setError(error, QStringLiteral("无法读取便签表结构: %1").arg(query.lastError().text()));
+        return false;
+    }
+    *present = false;
+    while (query.next()) {
+        if (query.value(1).toString() == column) {
+            *present = true;
+            break;
+        }
+    }
+    return true;
+}
+
+bool migrateNotesToLibrarySchema(QSqlDatabase &db, QString *error)
+{
+    bool hasArchived = false;
+    bool hasInLibrary = false;
+    bool hasLocation = false;
+    if (!notesHasColumn(db, QStringLiteral("archived"), &hasArchived, error)
+        || !notesHasColumn(db, QStringLiteral("in_library"), &hasInLibrary, error)
+        || !notesHasColumn(db, QStringLiteral("location"), &hasLocation, error))
+        return false;
+    if (!hasInLibrary) {
+        if (!hasArchived) {
+            setError(error, QStringLiteral("便签表缺少 archived/in_library 状态列"));
+            return false;
+        }
+        if (!execute(db,
+                     QStringLiteral("ALTER TABLE notes RENAME COLUMN archived TO in_library"),
+                     QStringLiteral("无法迁移便签入库状态"), error))
+            return false;
+    }
+    if (!hasLocation) {
+        if (!execute(db,
+                     QStringLiteral("ALTER TABLE notes ADD COLUMN location TEXT NOT NULL DEFAULT ''"),
+                     QStringLiteral("无法添加便签位置列"), error))
+            return false;
+    }
+    return true;
+}
+
 bool ensureSchema(const NoteStore &store, QSqlDatabase &db, QString *error)
 {
     QSqlQuery versionQuery(db);
@@ -378,7 +440,56 @@ bool ensureSchema(const NoteStore &store, QSqlDatabase &db, QString *error)
         if (!metaCheck.exec(QStringLiteral(
                 "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'store_meta'"))
             || !metaCheck.next()) {
-            return execute(db, metaSchemaSql(), QStringLiteral("无法创建元数据表"), error);
+            if (!execute(db, metaSchemaSql(), QStringLiteral("无法创建元数据表"), error))
+                return false;
+        }
+        if (!ensureMemorySchema(db, error))
+            return false;
+        tryEnsureMemoryFts(db);
+        return true;
+    }
+    if (version >= 1 && version <= 3) {
+        QSqlQuery tableCheck(db);
+        tableCheck.prepare(QStringLiteral(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?"));
+        tableCheck.addBindValue(QStringLiteral("notes"));
+        if (!tableCheck.exec() || !tableCheck.next()) {
+            setError(error, QStringLiteral("数据库 schema 不完整: 缺少 notes 表"));
+            return false;
+        }
+        tableCheck.finish();
+        QSqlQuery metaCheck(db);
+        metaCheck.prepare(QStringLiteral(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?"));
+        metaCheck.addBindValue(QStringLiteral("store_meta"));
+        const bool hasMeta = metaCheck.exec() && metaCheck.next();
+        metaCheck.finish();
+        if (!hasMeta && !execute(db, metaSchemaSql(), QStringLiteral("无法创建元数据表"), error))
+            return false;
+        if (!db.transaction()) {
+            setError(error, QStringLiteral("无法开始数据库迁移事务: %1")
+                               .arg(db.lastError().text()));
+            return false;
+        }
+        if (!ensureMemorySchema(db, error)) {
+            db.rollback();
+            return false;
+        }
+        tryEnsureMemoryFts(db);
+        if (!migrateNotesToLibrarySchema(db, error)) {
+            db.rollback();
+            return false;
+        }
+        if (!execute(db, QStringLiteral("PRAGMA user_version = 4"),
+                     QStringLiteral("无法写入数据库版本"), error)) {
+            db.rollback();
+            return false;
+        }
+        if (!db.commit()) {
+            setError(error, QStringLiteral("无法提交数据库迁移事务: %1")
+                               .arg(db.lastError().text()));
+            db.rollback();
+            return false;
         }
         return true;
     }
@@ -395,10 +506,12 @@ bool ensureSchema(const NoteStore &store, QSqlDatabase &db, QString *error)
         return false;
     }
     if (!execute(db, schemaSql(), QStringLiteral("无法创建 notes 表"), error)
-        || !execute(db, metaSchemaSql(), QStringLiteral("无法创建元数据表"), error)) {
+        || !execute(db, metaSchemaSql(), QStringLiteral("无法创建元数据表"), error)
+        || !ensureMemorySchema(db, error)) {
         db.rollback();
         return false;
     }
+    tryEnsureMemoryFts(db);
     for (const Note &note : legacyNotes) {
         if (!upsertNote(db, note, error)) {
             db.rollback();
@@ -418,7 +531,7 @@ bool ensureSchema(const NoteStore &store, QSqlDatabase &db, QString *error)
             return false;
         }
     }
-    if (!execute(db, QStringLiteral("PRAGMA user_version = 1"),
+    if (!execute(db, QStringLiteral("PRAGMA user_version = 4"),
                  QStringLiteral("无法写入数据库版本"), error)) {
         db.rollback();
         return false;
@@ -432,11 +545,11 @@ bool ensureSchema(const NoteStore &store, QSqlDatabase &db, QString *error)
     return true;
 }
 
-std::unique_ptr<DbConnection> openStoreDatabase(const NoteStore &store, QString *error,
-                                                 QString *warning = nullptr)
+std::unique_ptr<SqliteConnection> openStoreDatabase(const NoteStore &store, QString *error,
+                                                    QString *warning = nullptr)
 {
     Paths::ensureDir(store.rootPath());
-    auto connection = std::make_unique<DbConnection>(store.databasePath(), error);
+    auto connection = std::make_unique<SqliteConnection>(store.databasePath(), error);
     if (!connection->isOpen())
         return nullptr;
     if (!ensureSchema(store, connection->db(), error))
@@ -500,7 +613,7 @@ QList<Note> NoteStore::loadAll(QString *error) const
         error->clear();
     ensureLayout();
     QString backupWarning;
-    std::unique_ptr<DbConnection> connection =
+    std::unique_ptr<SqliteConnection> connection =
         openStoreDatabase(*this, error, &backupWarning);
     if (!connection)
         return {};
@@ -529,7 +642,7 @@ bool NoteStore::save(const Note &note, QString *error) const
         return false;
     }
     ensureLayout();
-    std::unique_ptr<DbConnection> connection = openStoreDatabase(*this, error);
+    std::unique_ptr<SqliteConnection> connection = openStoreDatabase(*this, error);
     if (!connection)
         return false;
     return upsertNote(connection->db(), note, error);
@@ -544,7 +657,7 @@ bool NoteStore::remove(const Note &note, QString *error) const
         return false;
     }
     ensureLayout();
-    std::unique_ptr<DbConnection> connection = openStoreDatabase(*this, error);
+    std::unique_ptr<SqliteConnection> connection = openStoreDatabase(*this, error);
     if (!connection)
         return false;
     QSqlQuery query(connection->db());

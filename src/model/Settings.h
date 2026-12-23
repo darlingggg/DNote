@@ -57,9 +57,9 @@ public:
     QKeySequence aiTranslateShortcut() const;
 
     /**
-     * @brief Returns the window-scoped shortcut for summarizing selected text.
+     * @brief Returns the window-scoped shortcut for translation explanations.
      */
-    QKeySequence aiSummarizeShortcut() const;
+    QKeySequence aiExplainShortcut() const;
 
     /**
      * @brief Stores the window-scoped translate shortcut.
@@ -67,9 +67,19 @@ public:
     void setAiTranslateShortcut(const QKeySequence &sequence);
 
     /**
-     * @brief Stores the window-scoped summarize shortcut.
+     * @brief Stores the window-scoped translation explanation shortcut.
      */
-    void setAiSummarizeShortcut(const QKeySequence &sequence);
+    void setAiExplainShortcut(const QKeySequence &sequence);
+
+    /**
+     * @brief Returns the global shortcut that opens the memory recall window.
+     */
+    QKeySequence recallShortcut() const;
+
+    /**
+     * @brief Stores the global shortcut that opens the memory recall window.
+     */
+    void setRecallShortcut(const QKeySequence &sequence);
 
     /**
      * @brief Restores all shortcuts to their factory defaults.
@@ -105,6 +115,16 @@ public:
      * @brief Marks the welcome note as created.
      */
     void setFirstRun(bool firstRun);
+
+    /**
+     * @brief Returns whether automatic note memory extraction is enabled.
+     */
+    bool memoryEnabled() const;
+
+    /**
+     * @brief Stores whether automatic note memory extraction is enabled.
+     */
+    void setMemoryEnabled(bool enabled);
 
     /**
      * @brief Flushes pending settings changes.

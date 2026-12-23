@@ -11,6 +11,8 @@
 #include <QTcpSocket>
 #include <QTimer>
 
+#include <functional>
+
 struct MockResponse
 {
     int status = 200;
@@ -57,7 +59,9 @@ public:
                             lastRequestLine = lines.isEmpty() ? QByteArray() : lines.first().trimmed();
                             lastRequestHeaders = headerBlock;
                             lastRequestBody = buffer->mid(headerEnd + 4, contentLength);
-                            sendResponse(socket);
+                            const MockResponse spec =
+                                responder ? responder(lastRequestBody) : response;
+                            sendResponse(socket, spec);
                         });
             }
         });
@@ -71,11 +75,11 @@ public:
     QByteArray lastRequestHeaders;
     QByteArray lastRequestBody;
     MockResponse response;
+    std::function<MockResponse(const QByteArray &)> responder;
 
 private:
-    void sendResponse(QTcpSocket *socket)
+    void sendResponse(QTcpSocket *socket, const MockResponse &spec)
     {
-        const MockResponse spec = response;
         QPointer<QTcpSocket> target(socket);
         const auto write = [target, spec] {
             if (!target || target->state() != QAbstractSocket::ConnectedState)

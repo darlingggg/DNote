@@ -32,7 +32,8 @@ public:
 
     /**
      * @brief Dispatches a CLI or hotkey action.
-     * @param command One of new/show-all/hide-all/toggle/archive/preferences/quit/about.
+     * @param command One of new/show-all/hide-all/toggle/library/preferences/quit/about,
+     *        or import-library:<directory>.
      */
     void handleCommand(const QString &command);
 

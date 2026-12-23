@@ -48,7 +48,7 @@ public:
                        QString *error = nullptr);
 
     /**
-     * @brief Starts one translate/summarize request.
+     * @brief Starts one translate or translate-explain request.
      * @return Request identifier echoed by finished/failed.
      */
     quint64 request(AiAction action, const QString &text);

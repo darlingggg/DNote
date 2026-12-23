@@ -70,9 +70,9 @@ signals:
     void hideRequested();
 
     /**
-     * @brief Emitted when the archive button is clicked.
+     * @brief Emitted when the store-in-library button is clicked.
      */
-    void archiveRequested();
+    void storeRequested();
 
     /**
      * @brief Emitted when the collapse button is clicked.

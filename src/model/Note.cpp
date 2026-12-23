@@ -6,6 +6,42 @@
 
 #include <algorithm>
 
+QString normalizeNoteLocation(const QString &raw)
+{
+    QString text = raw;
+    text.replace(QLatin1Char('\\'), QLatin1Char('/'));
+    text = text.trimmed();
+    if (text.isEmpty())
+        return QString();
+
+    QStringList parts;
+    const QStringList segments = text.split(QLatin1Char('/'));
+    for (const QString &segment : segments) {
+        QString part;
+        for (QChar character : segment) {
+            const ushort code = character.unicode();
+            if (code < 0x20 || code == 0x7f)
+                continue;
+            part.append(character);
+        }
+        part = part.trimmed();
+        if (part.isEmpty() || part == QLatin1String("."))
+            continue;
+        if (part == QLatin1String(".."))
+            return QString();
+        parts.append(part);
+    }
+    QString normalized = parts.join(QLatin1Char('/'));
+    if (normalized.size() > 1024) {
+        // Drop whole trailing segments until the path fits the stored limit.
+        while (normalized.size() > 1024 && normalized.contains(QLatin1Char('/')))
+            normalized = normalized.left(normalized.lastIndexOf(QLatin1Char('/')));
+        if (normalized.size() > 1024)
+            normalized = normalized.left(1024);
+    }
+    return normalized;
+}
+
 QString Note::displayTitle() const
 {
     const QStringList lines = plainText.split(QLatin1Char('\n'));
@@ -35,7 +71,8 @@ QJsonObject Note::toJson() const
     object.insert(QStringLiteral("fontFamily"), fontFamily);
     object.insert(QStringLiteral("pinned"), pinned);
     object.insert(QStringLiteral("hidden"), hidden);
-    object.insert(QStringLiteral("archived"), archived);
+    object.insert(QStringLiteral("inLibrary"), inLibrary);
+    object.insert(QStringLiteral("location"), location);
     object.insert(QStringLiteral("dockEdge"), dockEdgeToKey(dockEdge));
     object.insert(QStringLiteral("dockScreen"), dockScreen);
     object.insert(QStringLiteral("x"), geometry.x());
@@ -79,7 +116,12 @@ Note Note::fromJson(const QJsonObject &object)
         note.fontFamily.clear();
     note.pinned = object.value(QStringLiteral("pinned")).toBool(true);
     note.hidden = object.value(QStringLiteral("hidden")).toBool(false);
-    note.archived = object.value(QStringLiteral("archived")).toBool(false);
+    // Legacy JSON called this field "archived"; the library migration maps it
+    // to inLibrary while old records remain readable.
+    note.inLibrary = object.contains(QStringLiteral("inLibrary"))
+        ? object.value(QStringLiteral("inLibrary")).toBool(false)
+        : object.value(QStringLiteral("archived")).toBool(false);
+    note.location = normalizeNoteLocation(object.value(QStringLiteral("location")).toString());
     note.dockEdge = dockEdgeFromKey(object.value(QStringLiteral("dockEdge")).toString());
     note.dockScreen = object.value(QStringLiteral("dockScreen")).toString();
     note.geometry = QRect(object.value(QStringLiteral("x")).toInt(),

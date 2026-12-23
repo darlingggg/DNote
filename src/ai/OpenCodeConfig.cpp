@@ -1,5 +1,7 @@
 #include "OpenCodeConfig.h"
 
+#include "ai/AiSelectionStore.h"
+
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -192,6 +194,36 @@ bool OpenCodeConfig::findProvider(const QList<OpenCodeProvider> &providers,
     }
     setError(error, QStringLiteral("OpenCode 配置中不存在 provider：%1").arg(providerId));
     return false;
+}
+
+bool OpenCodeConfig::resolveSelectedProvider(const QString &configPath,
+                                             const QString &selectionPath,
+                                             OpenCodeProvider *provider, QString *model,
+                                             QString *error)
+{
+    AiSelection selection;
+    const QString selectedPath =
+        selectionPath.isEmpty() ? AiSelectionStore::defaultPath() : selectionPath;
+    if (!AiSelectionStore(selectedPath).load(&selection, error))
+        return false;
+    if (!selection.isValid()) {
+        setError(error, QStringLiteral("请先在偏好设置 → AI 中选择 OpenCode provider 和模型"));
+        return false;
+    }
+    const QString path = configPath.isEmpty() ? defaultPath() : configPath;
+    const QList<OpenCodeProvider> providers = load(path, error);
+    if (error && !error->isEmpty())
+        return false;
+    OpenCodeProvider selected;
+    if (!findProvider(providers, selection.provider, selection.model, &selected, error))
+        return false;
+    if (provider)
+        *provider = selected;
+    if (model)
+        *model = selection.model;
+    if (error)
+        error->clear();
+    return true;
 }
 
 QString OpenCodeConfig::chatCompletionsUrl(const QString &baseUrl, QString *error)

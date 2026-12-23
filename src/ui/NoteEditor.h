@@ -127,6 +127,11 @@ public:
     void replaceSelectionWithMarkdown(const QString &markdown);
 
     /**
+     * @brief Replaces the whole document with Markdown converted to rich text.
+     */
+    void loadMarkdown(const QString &markdown);
+
+    /**
      * @brief Shows/hides scrollbars for focus mode.
      */
     void setChromeVisible(bool visible);
@@ -529,6 +534,11 @@ private:
      */
     void normalizeBlockLayout();
 
+    /**
+     * @brief Reserves hidden scrollbar width so hiding chrome does not reflow text.
+     */
+    void updateChromeScrollbarMargin();
+
     struct AnchorEditSnapshot
     {
         int start = 0;
@@ -900,6 +910,8 @@ private:
     bool m_imageResizing = false;
     bool m_resizeEditStarted = false;
     bool m_applyingTodoVisibility = false;
+    bool m_chromeVisible = true;
+    int m_reservedScrollbarWidth = 0;
     QPoint m_resizeOrigin;
     qreal m_resizeStartWidth = 0;
     qreal m_resizeStartLeft = 0;

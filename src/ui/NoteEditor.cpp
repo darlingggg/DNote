@@ -31,6 +31,7 @@
 #include <QPen>
 #include <QRegularExpression>
 #include <QScrollBar>
+#include <QStyle>
 #include <QHash>
 #include <QSignalBlocker>
 #include <QStringView>
@@ -965,6 +966,8 @@ NoteEditor::NoteEditor(QWidget *parent)
     });
     connect(this, &QTextEdit::currentCharFormatChanged, this, &NoteEditor::formatStateChanged);
     connect(this, &QTextEdit::cursorPositionChanged, this, &NoteEditor::formatStateChanged);
+    connect(verticalScrollBar(), &QScrollBar::rangeChanged, this,
+            [this](int, int) { updateChromeScrollbarMargin(); });
 }
 
 void NoteEditor::setNoteColor(NoteColor color, const QString &customColor)
@@ -2206,7 +2209,32 @@ QString NoteEditor::noteHtml() const
 
 void NoteEditor::setChromeVisible(bool visible)
 {
-    setVerticalScrollBarPolicy(visible ? Qt::ScrollBarAsNeeded : Qt::ScrollBarAlwaysOff);
+    m_chromeVisible = visible;
+    if (visible) {
+        m_reservedScrollbarWidth = 0;
+        setViewportMargins(0, 0, 0, 0);
+        setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+        return;
+    }
+    setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    updateChromeScrollbarMargin();
+}
+
+void NoteEditor::updateChromeScrollbarMargin()
+{
+    if (m_chromeVisible)
+        return;
+    QScrollBar *bar = verticalScrollBar();
+    int reserve = 0;
+    if (bar->isVisible() || bar->maximum() > 0) {
+        reserve = bar->isVisible() ? bar->width() : bar->sizeHint().width();
+        if (reserve <= 0)
+            reserve = style()->pixelMetric(QStyle::PM_ScrollBarExtent, nullptr, bar);
+    }
+    if (reserve == m_reservedScrollbarWidth)
+        return;
+    m_reservedScrollbarWidth = reserve;
+    setViewportMargins(0, 0, reserve, 0);
 }
 
 void NoteEditor::setEditing(bool editing)
@@ -4988,10 +5016,6 @@ void NoteEditor::keyPressEvent(QKeyEvent *event)
             toggleBold();
             event->accept();
             return;
-        case Qt::Key_I:
-            toggleItalic();
-            event->accept();
-            return;
         case Qt::Key_U:
             toggleUnderline();
             event->accept();
@@ -5389,6 +5413,12 @@ void NoteEditor::keyPressEvent(QKeyEvent *event)
     normalizeInlineCodeSpaces();
     if (groupsEdits)
         keyGroup.endEditBlock();
+    if (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter) {
+        // QTextEdit processes Enter while the outer undo edit block is still
+        // open and can reset the scrollbar; make the new caret line visible
+        // again once the block is closed and layout is up to date.
+        ensureCursorVisible();
+    }
 }
 
 void NoteEditor::inputMethodEvent(QInputMethodEvent *event)
@@ -5888,6 +5918,29 @@ void NoteEditor::insertPastedLink(const QString &label, const QString &href)
     cursor.endEditBlock();
 }
 
+void NoteEditor::loadMarkdown(const QString &markdown)
+{
+    m_imageCursor = QTextCursor();
+    clearImageSelection();
+    m_appliedFontFamily.clear();
+    if (markdown.trimmed().isEmpty()) {
+        m_legacyLayout = false;
+        runCleanDocumentTransaction([this] { clear(); });
+        return;
+    }
+    runCleanDocumentTransaction([this, &markdown] {
+        clear();
+        QTextCursor cursor = textCursor();
+        cursor.movePosition(QTextCursor::Start);
+        setTextCursor(cursor);
+        insertMarkdownText(markdown);
+    });
+    applyTodoVisibility();
+    refreshTablePalette();
+    document()->clearUndoRedoStacks();
+    document()->setModified(false);
+}
+
 void NoteEditor::replaceSelectionWithMarkdown(const QString &markdown)
 {
     QTextCursor cursor = textCursor();
@@ -5934,8 +5987,12 @@ void NoteEditor::insertMarkdownText(const QString &text)
             }
         }
 
-        if (!first && !(reuseCursorBlock && cursor.block().text().isEmpty()))
-            cursor.insertBlock();
+        if (!first && !(reuseCursorBlock && cursor.block().text().isEmpty())) {
+            // Start each Markdown block with a neutral character format so a
+            // link/underline from the previous line does not leak into the
+            // next paragraph or list item's block format.
+            cursor.insertBlock(QTextBlockFormat(), QTextCharFormat());
+        }
         reuseCursorBlock = false;
         first = false;
 
@@ -5978,6 +6035,10 @@ void NoteEditor::insertMarkdownText(const QString &text)
             content.clear();
         }
 
+        // Link/underline formats from the previous line must not leak into the
+        // next list item or paragraph through the cursor's current format.
+        QTextCharFormat neutral;
+        cursor.setCharFormat(neutral);
         applyMarkdownBlock(cursor, kind, m_baseFontPointSize);
 
         QTextCharFormat base;

@@ -36,6 +36,11 @@ signals:
     void preferencesRequested();
 
     /**
+     * @brief Requests opening the memory recall window.
+     */
+    void recallRequested();
+
+    /**
      * @brief Requests creating a new note.
      */
     void newNoteRequested();
@@ -51,9 +56,24 @@ signals:
     void hideAllRequested();
 
     /**
-     * @brief Requests opening the archive.
+     * @brief Requests opening the note library.
      */
-    void archiveRequested();
+    void libraryRequested();
+
+    /**
+     * @brief Requests choosing a folder to import into the note library.
+     */
+    void importLibraryFolderRequested();
+
+    /**
+     * @brief Requests choosing Markdown files to import.
+     */
+    void importMarkdownRequested();
+
+    /**
+     * @brief Requests choosing notes and a directory to export.
+     */
+    void exportMarkdownRequested();
 
     /**
      * @brief Requests showing the About dialog.

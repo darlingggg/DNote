@@ -84,14 +84,14 @@ NoteTopBar::NoteTopBar(QWidget *parent)
     connect(hideButton, &QToolButton::clicked, this, &NoteTopBar::hideRequested);
     layout->addWidget(hideButton);
 
-    // DSticky has no divider between hide and archive; a small gap is enough
+    // DSticky has no divider between hide and store; a small gap is enough
     // to keep the two buttons from being mis-clicked.
     layout->addSpacing(6);
 
-    auto *archiveButton = new IconButton(IconType::CheckCircle, m_palette.ink, 22, this);
-    archiveButton->setToolTip(QStringLiteral("完成并归档"));
-    connect(archiveButton, &QToolButton::clicked, this, &NoteTopBar::archiveRequested);
-    layout->addWidget(archiveButton);
+    auto *storeButton = new IconButton(IconType::CheckCircle, m_palette.ink, 22, this);
+    storeButton->setToolTip(QStringLiteral("入库"));
+    connect(storeButton, &QToolButton::clicked, this, &NoteTopBar::storeRequested);
+    layout->addWidget(storeButton);
 
     auto *collapseButton = new IconButton(IconType::ChevronDown, m_palette.ink, 22, this);
     collapseButton->setToolTip(QStringLiteral("收起"));

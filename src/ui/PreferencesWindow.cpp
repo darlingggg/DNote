@@ -80,6 +80,75 @@ QLabel *sectionLabel(const QString &text, QWidget *parent)
     return label;
 }
 
+const QList<QKeySequence> &reservedLocalShortcuts()
+{
+    static const QList<QKeySequence> shortcuts = {
+        QKeySequence(QStringLiteral("Ctrl+C")),
+        QKeySequence(QStringLiteral("Ctrl+V")),
+        QKeySequence(QStringLiteral("Ctrl+X")),
+        QKeySequence(QStringLiteral("Ctrl+Z")),
+        QKeySequence(QStringLiteral("Ctrl+Y")),
+        QKeySequence(QStringLiteral("Ctrl+A")),
+        QKeySequence(QStringLiteral("Ctrl+B")),
+        QKeySequence(QStringLiteral("Ctrl+U")),
+        QKeySequence(QStringLiteral("Ctrl+K")),
+        QKeySequence(QStringLiteral("Ctrl+F")),
+        QKeySequence(QStringLiteral("Ctrl+E")),
+        QKeySequence(QStringLiteral("Ctrl+S")),
+        QKeySequence(QStringLiteral("Ctrl+/")),
+        QKeySequence(QStringLiteral("Ctrl+Return")),
+        QKeySequence(QStringLiteral("Ctrl+Enter")),
+        QKeySequence(QStringLiteral("Ctrl+Period")),
+        QKeySequence(QStringLiteral("Ctrl+Shift+7")),
+        QKeySequence(QStringLiteral("Ctrl+Shift+8")),
+        QKeySequence(QStringLiteral("Ctrl+Shift+9")),
+        QKeySequence(QStringLiteral("Ctrl+Shift+Z")),
+        QKeySequence(QStringLiteral("Ctrl+Backspace")),
+        QKeySequence(QStringLiteral("Ctrl+Delete")),
+        QKeySequence(QStringLiteral("Ctrl+Left")),
+        QKeySequence(QStringLiteral("Ctrl+Right")),
+        QKeySequence(QStringLiteral("Ctrl+Up")),
+        QKeySequence(QStringLiteral("Ctrl+Down")),
+        QKeySequence(QStringLiteral("Ctrl+Home")),
+        QKeySequence(QStringLiteral("Ctrl+End")),
+        QKeySequence(QStringLiteral("Ctrl+Insert")),
+        QKeySequence(QStringLiteral("Shift+Insert")),
+        QKeySequence(QStringLiteral("Shift+Delete")),
+        QKeySequence(QStringLiteral("Ctrl+Shift+Left")),
+        QKeySequence(QStringLiteral("Ctrl+Shift+Right")),
+        QKeySequence(QStringLiteral("Ctrl+Shift+Up")),
+        QKeySequence(QStringLiteral("Ctrl+Shift+Down")),
+        QKeySequence(QStringLiteral("Ctrl+Shift+Home")),
+        QKeySequence(QStringLiteral("Ctrl+Shift+End")),
+        QKeySequence(Qt::Key_Escape),
+    };
+    return shortcuts;
+}
+
+bool hasRequiredShortcutModifier(const QKeySequence &sequence)
+{
+    if (sequence.isEmpty())
+        return true;
+    if (sequence.count() != 1)
+        return false;
+    const QKeyCombination combination = sequence[0];
+    const Qt::KeyboardModifiers modifiers = combination.keyboardModifiers();
+    if (modifiers.testFlag(Qt::ControlModifier) || modifiers.testFlag(Qt::AltModifier)
+        || modifiers.testFlag(Qt::MetaModifier)) {
+        return true;
+    }
+    const int key = combination.key();
+    return key >= Qt::Key_F1 && key <= Qt::Key_F12;
+}
+
+QString shortcutRejectMessage(const QKeySequence &sequence)
+{
+    if (!sequence.isEmpty() && !hasRequiredShortcutModifier(sequence)) {
+        return QStringLiteral("快捷键至少需要 Ctrl/Alt/Meta 修饰键，或使用 F1–F12");
+    }
+    return QStringLiteral("该快捷键已被其他功能占用");
+}
+
 } // namespace
 
 PreferencesWindow::PreferencesWindow(QWidget *parent)
@@ -87,7 +156,7 @@ PreferencesWindow::PreferencesWindow(QWidget *parent)
 {
     setAttribute(Qt::WA_TranslucentBackground);
     setWindowTitle(QStringLiteral("偏好设置"));
-    resize(760, 560);
+    resize(760, 600);
     if (QScreen *screen = QGuiApplication::primaryScreen())
         move(screen->availableGeometry().center() - rect().center());
 
@@ -168,8 +237,10 @@ PreferencesWindow::PreferencesWindow(QWidget *parent)
 
     outer->addWidget(card);
     setDefaultFontFamily(QString());
+    setRecallShortcut(QKeySequence(QStringLiteral("Ctrl+I")));
     setAiShortcuts(QKeySequence(QStringLiteral("Alt+4")),
                    QKeySequence(QStringLiteral("Alt+5")));
+    setMemoryEnabled(true);
 }
 
 QWidget *PreferencesWindow::buildShortcutsPage()
@@ -227,12 +298,19 @@ QWidget *PreferencesWindow::buildShortcutsPage()
     };
 
     addRow(QStringLiteral("新建便签"), &m_newEdit);
+    m_newEdit->setObjectName(QStringLiteral("newShortcutEdit"));
     addRow(QStringLiteral("显示所有便签"), &m_showAllEdit);
+    m_showAllEdit->setObjectName(QStringLiteral("showAllShortcutEdit"));
     addRow(QStringLiteral("隐藏所有便签"), &m_hideAllEdit);
+    m_hideAllEdit->setObjectName(QStringLiteral("hideAllShortcutEdit"));
+    addRow(QStringLiteral("回忆便签"), &m_recallEdit);
+    m_recallEdit->setObjectName(QStringLiteral("recallShortcutEdit"));
 
     connect(m_newEdit, &QKeySequenceEdit::keySequenceChanged, this, &PreferencesWindow::emitShortcuts);
     connect(m_showAllEdit, &QKeySequenceEdit::keySequenceChanged, this, &PreferencesWindow::emitShortcuts);
     connect(m_hideAllEdit, &QKeySequenceEdit::keySequenceChanged, this, &PreferencesWindow::emitShortcuts);
+    connect(m_recallEdit, &QKeySequenceEdit::keySequenceChanged, this,
+            &PreferencesWindow::emitRecallShortcut);
 
     layout->addWidget(table);
 
@@ -247,6 +325,7 @@ QWidget *PreferencesWindow::buildShortcutsPage()
         setShortcuts(QKeySequence(QStringLiteral("Alt+1")),
                      QKeySequence(QStringLiteral("Alt+2")),
                      QKeySequence(QStringLiteral("Alt+3")));
+        setRecallShortcut(QKeySequence(QStringLiteral("Ctrl+I")));
         emit restoreDefaultsRequested();
     });
     bottom->addWidget(restore);
@@ -358,7 +437,10 @@ QWidget *PreferencesWindow::buildDataPage()
     auto *texts = new QVBoxLayout;
     auto *title = new QLabel(QStringLiteral("数据保存在这台电脑"), card);
     title->setStyleSheet(QStringLiteral("color: #2B2B2B; font-size: 15px; font-weight: 600;"));
-    auto *desc = new QLabel(QStringLiteral("便签内容、图片、提醒和窗口位置不会上传到服务器。"), card);
+    auto *desc = new QLabel(
+        QStringLiteral("便签数据库保存在这台电脑；启用 AI 功能或便签记忆时，所选文本或便签正文会发送到 OpenCode 配置的 AI 提供方。"),
+        card);
+    desc->setWordWrap(true);
     desc->setStyleSheet(QStringLiteral("color: #7A7A7A; font-size: 11px;"));
     texts->addWidget(title);
     texts->addWidget(desc);
@@ -371,7 +453,7 @@ QWidget *PreferencesWindow::buildDataPage()
     cardLayout->addWidget(line);
 
     auto *bottom = new QHBoxLayout;
-    m_countsLabel = new QLabel(QStringLiteral("0 张使用中 · 0 张已归档"), card);
+    m_countsLabel = new QLabel(QStringLiteral("0 张使用中 · 0 张已入库"), card);
     m_countsLabel->setStyleSheet(QStringLiteral("color: #6A6A6A; font-size: 11px;"));
     bottom->addWidget(m_countsLabel, 1);
     auto *open = new QPushButton(QStringLiteral("在文件管理器中显示"), card);
@@ -474,8 +556,8 @@ QWidget *PreferencesWindow::buildAiPage()
     };
     addShortcutRow(QStringLiteral("翻译选中文本"), QStringLiteral("aiTranslateShortcutEdit"),
                    &m_aiTranslateEdit);
-    addShortcutRow(QStringLiteral("总结选中文本"), QStringLiteral("aiSummarizeShortcutEdit"),
-                   &m_aiSummarizeEdit);
+    addShortcutRow(QStringLiteral("翻译讲解选中文本"), QStringLiteral("aiExplainShortcutEdit"),
+                   &m_aiExplainEdit);
 
     auto *hint = new QLabel(
         QStringLiteral("选中文本后按快捷键触发；快捷键只在当前激活的便签窗口生效。"
@@ -484,6 +566,35 @@ QWidget *PreferencesWindow::buildAiPage()
     hint->setWordWrap(true);
     hint->setStyleSheet(QStringLiteral("color: #7A7A7A; font-size: 11px;"));
     cardLayout->addWidget(hint);
+
+    auto *memoryLine = new QFrame(card);
+    memoryLine->setFrameShape(QFrame::HLine);
+    memoryLine->setStyleSheet(QStringLiteral("QFrame { color: rgba(0,0,0,0.07); }"));
+    cardLayout->addWidget(memoryLine);
+
+    m_memoryCheckbox = new QCheckBox(
+        QStringLiteral("自动整理便签记忆（Ctrl+S/退出静默抽取，正文发送给所选 AI 模型）"), card);
+    m_memoryCheckbox->setObjectName(QStringLiteral("memoryEnabledCheckbox"));
+    m_memoryCheckbox->setCursor(Qt::PointingHandCursor);
+    m_memoryCheckbox->setStyleSheet(QStringLiteral("color: #2B2B2B; font-size: 13px;"));
+    cardLayout->addWidget(m_memoryCheckbox);
+
+    auto *memoryRow = new QHBoxLayout;
+    m_memoryStatusLabel = new QLabel(QStringLiteral("已整理 0 篇 · 待整理 0 篇"), card);
+    m_memoryStatusLabel->setObjectName(QStringLiteral("memoryStatusLabel"));
+    m_memoryStatusLabel->setWordWrap(true);
+    m_memoryStatusLabel->setStyleSheet(QStringLiteral("color: #7A7A7A; font-size: 11px;"));
+    memoryRow->addWidget(m_memoryStatusLabel, 1);
+    m_organizeMemoryButton = new QPushButton(QStringLiteral("立即整理"), card);
+    m_organizeMemoryButton->setObjectName(QStringLiteral("organizeMemoryButton"));
+    m_organizeMemoryButton->setCursor(Qt::PointingHandCursor);
+    m_organizeMemoryButton->setStyleSheet(QStringLiteral(
+        "QPushButton { border: 1px solid rgba(0,0,0,0.10); background: #FDFDFC; border-radius: 7px; "
+        "padding: 6px 12px; color: #2B2B2B; }"
+        "QPushButton:hover { background: rgba(0,0,0,0.04); }"
+        "QPushButton:disabled { color: #B0B0B0; }"));
+    memoryRow->addWidget(m_organizeMemoryButton);
+    cardLayout->addLayout(memoryRow);
 
     layout->addWidget(card);
     layout->addStretch(1);
@@ -505,8 +616,15 @@ QWidget *PreferencesWindow::buildAiPage()
             });
     connect(m_aiTranslateEdit, &QKeySequenceEdit::keySequenceChanged, this,
             &PreferencesWindow::emitAiShortcuts);
-    connect(m_aiSummarizeEdit, &QKeySequenceEdit::keySequenceChanged, this,
+    connect(m_aiExplainEdit, &QKeySequenceEdit::keySequenceChanged, this,
             &PreferencesWindow::emitAiShortcuts);
+    connect(m_memoryCheckbox, &QCheckBox::toggled, this, [this](bool enabled) {
+        if (m_organizeMemoryButton)
+            m_organizeMemoryButton->setEnabled(enabled);
+        emit memoryEnabledChanged(enabled);
+    });
+    connect(m_organizeMemoryButton, &QPushButton::clicked, this,
+            &PreferencesWindow::organizeMemoryRequested);
     return page;
 }
 
@@ -524,9 +642,18 @@ void PreferencesWindow::setShortcuts(const QKeySequence &newShortcut,
     m_updating = false;
 }
 
-void PreferencesWindow::setDataCounts(int active, int archived)
+void PreferencesWindow::setRecallShortcut(const QKeySequence &shortcut)
 {
-    m_countsLabel->setText(QStringLiteral("%1 张使用中 · %2 张已归档").arg(active).arg(archived));
+    m_updating = true;
+    if (m_recallEdit)
+        m_recallEdit->setKeySequence(shortcut);
+    m_acceptedRecall = shortcut;
+    m_updating = false;
+}
+
+void PreferencesWindow::setDataCounts(int active, int library)
+{
+    m_countsLabel->setText(QStringLiteral("%1 张使用中 · %2 张已入库").arg(active).arg(library));
 }
 
 void PreferencesWindow::setDockAtEdges(bool enabled)
@@ -560,20 +687,28 @@ void PreferencesWindow::emitShortcuts()
     // One combination can drive only one action: a second XGrabKey on the same
     // key fails silently, so reject the change instead of losing an action.
     QKeySequenceEdit *conflict = nullptr;
-    const QList<QKeySequence> aiShortcuts{m_acceptedAiTranslate, m_acceptedAiSummarize};
+    const QList<QKeySequence> aiShortcuts{m_acceptedAiTranslate, m_acceptedAiExplain};
+    const QList<QKeySequence> localShortcuts = reservedLocalShortcuts();
     if (!newShortcut.isEmpty()
-        && (newShortcut == showAll || newShortcut == hideAll
-            || aiShortcuts.contains(newShortcut)))
+        && (!hasRequiredShortcutModifier(newShortcut) || newShortcut == showAll
+            || newShortcut == hideAll || newShortcut == m_acceptedRecall
+            || aiShortcuts.contains(newShortcut) || localShortcuts.contains(newShortcut)))
         conflict = m_newEdit;
     else if (!showAll.isEmpty()
-             && (showAll == hideAll || aiShortcuts.contains(showAll)))
+             && (!hasRequiredShortcutModifier(showAll) || showAll == hideAll
+                 || showAll == m_acceptedRecall || aiShortcuts.contains(showAll)
+                 || localShortcuts.contains(showAll)))
         conflict = m_showAllEdit;
-    else if (!hideAll.isEmpty() && aiShortcuts.contains(hideAll))
+    else if (!hideAll.isEmpty()
+             && (!hasRequiredShortcutModifier(hideAll) || hideAll == m_acceptedRecall
+                 || aiShortcuts.contains(hideAll) || localShortcuts.contains(hideAll)))
         conflict = m_hideAllEdit;
     if (conflict) {
+        const QKeySequence rejected = conflict == m_newEdit ? newShortcut
+            : (conflict == m_showAllEdit ? showAll : hideAll);
         setShortcuts(m_acceptedNew, m_acceptedShowAll, m_acceptedHideAll);
         QToolTip::showText(conflict->mapToGlobal(QPoint(0, conflict->height())),
-                           QStringLiteral("该快捷键已被其他功能占用"), conflict);
+                           shortcutRejectMessage(rejected), conflict);
         return;
     }
 
@@ -584,15 +719,15 @@ void PreferencesWindow::emitShortcuts()
 }
 
 void PreferencesWindow::setAiShortcuts(const QKeySequence &translateShortcut,
-                                       const QKeySequence &summarizeShortcut)
+                                       const QKeySequence &explainShortcut)
 {
     m_updating = true;
     if (m_aiTranslateEdit)
         m_aiTranslateEdit->setKeySequence(translateShortcut);
-    if (m_aiSummarizeEdit)
-        m_aiSummarizeEdit->setKeySequence(summarizeShortcut);
+    if (m_aiExplainEdit)
+        m_aiExplainEdit->setKeySequence(explainShortcut);
     m_acceptedAiTranslate = translateShortcut;
-    m_acceptedAiSummarize = summarizeShortcut;
+    m_acceptedAiExplain = explainShortcut;
     m_updating = false;
 }
 
@@ -641,6 +776,37 @@ void PreferencesWindow::setAiStatusMessage(const QString &message)
         m_aiStatusLabel->setText(message);
 }
 
+void PreferencesWindow::setMemoryEnabled(bool enabled)
+{
+    if (m_memoryCheckbox) {
+        const QSignalBlocker blocker(m_memoryCheckbox);
+        m_memoryCheckbox->setChecked(enabled);
+    }
+    if (m_organizeMemoryButton)
+        m_organizeMemoryButton->setEnabled(enabled);
+}
+
+void PreferencesWindow::setMemoryStatus(int extractedNotes, int pendingNotes,
+                                        const QString &lastError, bool organizing)
+{
+    if (!m_memoryStatusLabel)
+        return;
+    if (organizing) {
+        m_memoryStatusLabel->setText(QStringLiteral("正在整理..."));
+        return;
+    }
+    QString text = QStringLiteral("已整理 %1 篇 · 待整理 %2 篇")
+                       .arg(extractedNotes)
+                       .arg(pendingNotes);
+    if (!lastError.trimmed().isEmpty()) {
+        QString error = lastError.simplified();
+        if (error.size() > 120)
+            error = error.left(120) + QStringLiteral("…");
+        text += QStringLiteral("\n上次错误：%1").arg(error);
+    }
+    m_memoryStatusLabel->setText(text);
+}
+
 void PreferencesWindow::populateAiModels(const QString &providerId,
                                          const QString &preferredModel)
 {
@@ -673,29 +839,54 @@ void PreferencesWindow::emitAiSelection()
 
 void PreferencesWindow::emitAiShortcuts()
 {
-    if (m_updating || !m_aiTranslateEdit || !m_aiSummarizeEdit)
+    if (m_updating || !m_aiTranslateEdit || !m_aiExplainEdit)
         return;
     const QKeySequence translate = m_aiTranslateEdit->keySequence();
-    const QKeySequence summarize = m_aiSummarizeEdit->keySequence();
+    const QKeySequence explain = m_aiExplainEdit->keySequence();
     const QList<QKeySequence> globalShortcuts{m_acceptedNew, m_acceptedShowAll,
-                                              m_acceptedHideAll};
+                                              m_acceptedHideAll, m_acceptedRecall};
+    const QList<QKeySequence> localShortcuts = reservedLocalShortcuts();
     const bool translateConflict = !translate.isEmpty()
-        && (translate == summarize || globalShortcuts.contains(translate));
-    const bool summarizeConflict = !summarize.isEmpty()
-        && (summarize == translate || globalShortcuts.contains(summarize));
-    if (translateConflict || summarizeConflict) {
-        QKeySequenceEdit *focus = translateConflict ? m_aiTranslateEdit : m_aiSummarizeEdit;
+        && (!hasRequiredShortcutModifier(translate) || translate == explain
+            || globalShortcuts.contains(translate) || localShortcuts.contains(translate));
+    const bool explainConflict = !explain.isEmpty()
+        && (!hasRequiredShortcutModifier(explain) || explain == translate
+            || globalShortcuts.contains(explain) || localShortcuts.contains(explain));
+    if (translateConflict || explainConflict) {
+        QKeySequenceEdit *focus = translateConflict ? m_aiTranslateEdit : m_aiExplainEdit;
         m_updating = true;
         m_aiTranslateEdit->setKeySequence(m_acceptedAiTranslate);
-        m_aiSummarizeEdit->setKeySequence(m_acceptedAiSummarize);
+        m_aiExplainEdit->setKeySequence(m_acceptedAiExplain);
         m_updating = false;
         QToolTip::showText(focus->mapToGlobal(QPoint(0, focus->height())),
-                           QStringLiteral("该快捷键已被其他功能占用"), focus);
+                           shortcutRejectMessage(focus == m_aiTranslateEdit ? translate : explain),
+                           focus);
         return;
     }
     m_acceptedAiTranslate = translate;
-    m_acceptedAiSummarize = summarize;
-    emit aiShortcutsChanged(translate, summarize);
+    m_acceptedAiExplain = explain;
+    emit aiShortcutsChanged(translate, explain);
+}
+
+void PreferencesWindow::emitRecallShortcut()
+{
+    if (m_updating || !m_recallEdit)
+        return;
+    const QKeySequence recall = m_recallEdit->keySequence();
+    const QList<QKeySequence> reserved{m_acceptedNew, m_acceptedShowAll,
+                                       m_acceptedHideAll, m_acceptedAiTranslate,
+                                       m_acceptedAiExplain};
+    const QList<QKeySequence> localShortcuts = reservedLocalShortcuts();
+    if (!recall.isEmpty()
+        && (!hasRequiredShortcutModifier(recall) || reserved.contains(recall)
+            || localShortcuts.contains(recall))) {
+        setRecallShortcut(m_acceptedRecall);
+        QToolTip::showText(m_recallEdit->mapToGlobal(QPoint(0, m_recallEdit->height())),
+                           shortcutRejectMessage(recall), m_recallEdit);
+        return;
+    }
+    m_acceptedRecall = recall;
+    emit recallShortcutChanged(recall);
 }
 
 void PreferencesWindow::paintEvent(QPaintEvent *)

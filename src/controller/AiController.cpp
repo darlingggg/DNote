@@ -55,32 +55,14 @@ quint64 AiController::request(AiAction action, const QString &text)
     const quint64 requestId = ++m_nextRequestId;
 
     QString error;
-    AiSelection selected;
-    if (!selection(&selected, &error)) {
-        deferFailure(requestId, action, AiError::Configuration, error);
-        return requestId;
-    }
-    if (!selected.isValid()) {
-        deferFailure(requestId, action, AiError::Configuration,
-                     QStringLiteral("请先在偏好设置 → AI 中选择 OpenCode provider 和模型"));
-        return requestId;
-    }
-
-    const QString configPath =
-        m_configPath.isEmpty() ? OpenCodeConfig::defaultPath() : m_configPath;
-    const QList<OpenCodeProvider> providers = OpenCodeConfig::load(configPath, &error);
-    if (!error.isEmpty()) {
-        deferFailure(requestId, action, AiError::Configuration, error);
-        return requestId;
-    }
     OpenCodeProvider provider;
-    if (!OpenCodeConfig::findProvider(providers, selected.provider, selected.model,
-                                      &provider, &error)) {
+    QString model;
+    if (!OpenCodeConfig::resolveSelectedProvider(m_configPath, m_selectionPath,
+                                                 &provider, &model, &error)) {
         deferFailure(requestId, action, AiError::Configuration, error);
         return requestId;
     }
-    m_client->send(requestId, action, text, provider.baseUrl, provider.apiKey,
-                   selected.model);
+    m_client->send(requestId, action, text, provider.baseUrl, provider.apiKey, model);
     return requestId;
 }
 

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(DNote VERSION 0.6.40 LANGUAGES CXX)
+project(DNote VERSION 0.6.48 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -39,6 +39,7 @@ add_library(dnote_model STATIC
     src/model/Note.cpp
     src/model/NoteStore.cpp
     src/model/Settings.cpp
+    src/model/SqliteConnection.cpp
     src/controller/ReminderScheduler.cpp
 )
 target_include_directories(dnote_model PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
@@ -53,6 +54,16 @@ add_library(dnote_ai STATIC
 target_include_directories(dnote_ai PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(dnote_ai PUBLIC dnote_util Qt6::Core Qt6::Network)
 
+add_library(dnote_memory STATIC
+    src/memory/MemoryExtractor.cpp
+    src/memory/MemoryPrompts.cpp
+    src/memory/MemoryQuery.cpp
+    src/memory/MemoryRecall.cpp
+    src/memory/MemoryStore.cpp
+)
+target_include_directories(dnote_memory PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(dnote_memory PUBLIC dnote_model dnote_ai Qt6::Core Qt6::Network Qt6::Sql)
+
 add_executable(DNote
     resources/dnote.qrc
     src/main.cpp
@@ -64,14 +75,16 @@ add_executable(DNote
     src/app/StatusNotifierItem.cpp
     src/app/TrayController.cpp
     src/controller/AiController.cpp
+    src/controller/MarkdownTransfer.cpp
     src/controller/NoteManager.cpp
     src/platform/X11Window.cpp
     src/platform/X11Hotkey.cpp
     src/ui/AiResultPopup.cpp
-    src/ui/ArchiveWindow.cpp
+    src/ui/LibraryWindow.cpp
     src/ui/ColorDot.cpp
     src/ui/DockRail.cpp
     src/ui/EditorToolBar.cpp
+    src/ui/ExportSelectionDialog.cpp
     src/ui/IconButton.cpp
     src/ui/IconFactory.cpp
     src/ui/NoteEditor.cpp
@@ -79,14 +92,17 @@ add_executable(DNote
     src/ui/NoteWindow.cpp
     src/ui/OverlayWindow.cpp
     src/ui/PreferencesWindow.cpp
+    src/ui/RecallWindow.cpp
     src/ui/ReminderPopup.cpp
     src/ui/SlashMenu.cpp
     src/ui/Theme.cpp
     src/ui/Toast.cpp
+    src/ui/TransferProgressDialog.cpp
 )
 target_link_libraries(DNote PRIVATE
     dnote_model
     dnote_ai
+    dnote_memory
     Qt6::Widgets
     Qt6::Gui
     Qt6::Core
@@ -124,6 +140,31 @@ target_link_libraries(tst_ai PRIVATE dnote_ai Qt6::Test)
 target_include_directories(tst_ai PRIVATE ${DNOTE_INCLUDE_DIRS})
 add_test(NAME tst_ai COMMAND tst_ai)
 
+add_executable(tst_memory tests/tst_memory.cpp)
+target_link_libraries(tst_memory PRIVATE dnote_memory dnote_model dnote_ai Qt6::Test)
+target_include_directories(tst_memory PRIVATE ${DNOTE_INCLUDE_DIRS})
+add_test(NAME tst_memory COMMAND tst_memory)
+
+add_executable(tst_memory_recall tests/tst_memory_recall.cpp)
+target_link_libraries(tst_memory_recall PRIVATE dnote_memory dnote_model dnote_ai Qt6::Test)
+target_include_directories(tst_memory_recall PRIVATE ${DNOTE_INCLUDE_DIRS})
+add_test(NAME tst_memory_recall COMMAND tst_memory_recall)
+
+add_executable(tst_transfer tests/tst_transfer.cpp
+    resources/dnote.qrc
+    src/controller/MarkdownTransfer.cpp
+    src/ui/ExportSelectionDialog.cpp
+    src/ui/IconFactory.cpp
+    src/ui/NoteEditor.cpp
+    src/ui/SlashMenu.cpp
+    src/ui/Theme.cpp
+    src/ui/TransferProgressDialog.cpp
+)
+target_link_libraries(tst_transfer PRIVATE dnote_model Qt6::Widgets Qt6::Svg Qt6::Test)
+target_include_directories(tst_transfer PRIVATE ${DNOTE_INCLUDE_DIRS})
+add_test(NAME tst_transfer COMMAND tst_transfer)
+set_tests_properties(tst_transfer PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
 add_executable(tst_editor tests/tst_editor.cpp
     resources/dnote.qrc
     src/ui/IconFactory.cpp
@@ -147,13 +188,15 @@ add_executable(tst_notemanager tests/tst_notemanager.cpp
     resources/dnote.qrc
     src/app/Notification.cpp
     src/controller/AiController.cpp
+    src/controller/MarkdownTransfer.cpp
     src/controller/NoteManager.cpp
     src/platform/X11Window.cpp
     src/ui/AiResultPopup.cpp
-    src/ui/ArchiveWindow.cpp
+    src/ui/LibraryWindow.cpp
     src/ui/ColorDot.cpp
     src/ui/DockRail.cpp
     src/ui/EditorToolBar.cpp
+    src/ui/ExportSelectionDialog.cpp
     src/ui/IconButton.cpp
     src/ui/IconFactory.cpp
     src/ui/NoteEditor.cpp
@@ -161,14 +204,17 @@ add_executable(tst_notemanager tests/tst_notemanager.cpp
     src/ui/NoteWindow.cpp
     src/ui/OverlayWindow.cpp
     src/ui/PreferencesWindow.cpp
+    src/ui/RecallWindow.cpp
     src/ui/ReminderPopup.cpp
     src/ui/SlashMenu.cpp
     src/ui/Theme.cpp
     src/ui/Toast.cpp
+    src/ui/TransferProgressDialog.cpp
 )
 target_link_libraries(tst_notemanager PRIVATE
     dnote_model
     dnote_ai
+    dnote_memory
     Qt6::Widgets
     Qt6::DBus
     Qt6::Svg
