@@ -2,6 +2,7 @@
 
 #include "model/Note.h"
 
+#include <QHash>
 #include <QList>
 #include <QString>
 #include <QWidget>
@@ -30,11 +31,19 @@ public:
      */
     void setNotes(const QList<Note> &notes);
 
+    /**
+     * @brief Refreshes a note's stored copy and any visible row after a save.
+     *
+     * Location changes rebuild the folder tree; otherwise only the visible row
+     * labels and color dot are updated so debounced saves stay cheap.
+     */
+    void updateNote(const Note &note);
+
 signals:
     /**
-     * @brief Requests taking a library note back to the desktop.
+     * @brief Requests viewing a library note without taking it out of the library.
      */
-    void restoreRequested(const QString &id);
+    void viewRequested(const QString &id);
 
     /**
      * @brief Requests permanently deleting a library note.
@@ -75,6 +84,7 @@ private:
     QWidget *createRow(const Note &note);
 
     QList<Note> m_notes;
+    QHash<QString, QWidget *> m_rowById;
     QTreeWidget *m_folderTree = nullptr;
     QVBoxLayout *m_rowsLayout = nullptr;
     QLabel *m_countLabel = nullptr;

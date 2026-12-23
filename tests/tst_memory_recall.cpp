@@ -420,6 +420,7 @@ private slots:
 
         NoteStore notes(directory.path() + QStringLiteral("/data"));
         Note note = makeNote(QStringLiteral("SQLite 存储迁移讨论\n讨论了迁移计划"));
+        note.location = QStringLiteral("英语");
         QVERIFY(notes.save(note));
         MemoryStore store(notes.databasePath());
         addMemory(&store, note.id, note.plainText,
@@ -438,7 +439,9 @@ private slots:
         QCOMPARE(server.requests.size(), 1);
         QCOMPARE(systemPrompts.size(), 1);
         QVERIFY(systemPrompts.first().contains(QStringLiteral("便签回忆助手")));
+        QVERIFY(systemPrompts.first().contains(QStringLiteral("文件夹/分类")));
         QVERIFY(userPrompts.first().contains(QStringLiteral("SQLite 存储迁移")));
+        QVERIFY(userPrompts.first().contains(QStringLiteral("文件夹/分类：英语")));
         QVERIFY(userPrompts.first().contains(QStringLiteral("候选便签资料")));
         QVERIFY(userPrompts.first().size() <= 20000);
         const QString answer = finishedSpy.takeFirst().at(1).toString();
@@ -449,6 +452,7 @@ private slots:
         QCOMPARE(sources.first().noteId, note.id);
         QCOMPARE(sources.first().title, QStringLiteral("SQLite 存储迁移讨论"));
         QCOMPARE(sources.first().date, QStringLiteral("2026-12-21"));
+        QCOMPARE(sources.first().location, QStringLiteral("英语"));
         QVERIFY(sources.first().snippet.contains(QStringLiteral("SQLite")));
         QCOMPARE(store.memoryCount(), 1);
     }
@@ -481,6 +485,48 @@ private slots:
         const QList<MemorySearchHit> hits = store.searchMemories(query);
         QCOMPARE(hits.size(), 1);
         QCOMPARE(hits.first().memory.noteId, dtk.id);
+    }
+
+    void searchMatchesNoteLocationForClassificationQueries()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        NoteStore notes(directory.path());
+        Note note = makeNote(QStringLiteral(
+            "The sixth passage-What I choose.\n在数学考试中碰到很难的题，我们可以选择先跳过。"));
+        note.location = QStringLiteral("英语");
+        QVERIFY(notes.save(note));
+        MemoryStore store(notes.databasePath());
+        addMemory(&store, note.id, note.plainText,
+                  makeEpisode(QStringLiteral("短文以数学考试先跳过难题为引，表达及时止损与选择。"),
+                              QStringLiteral("2026-12-22"),
+                              {QStringLiteral("数学考试"), QStringLiteral("沉没成本")}));
+
+        QList<MemorySearchHit> hits = store.searchMemories(
+            parseMemoryQuery(QStringLiteral("英语学习相关的笔记"), QDate(2026, 12, 23)));
+        QCOMPARE(hits.size(), 1);
+        QCOMPARE(hits.first().memory.noteId, note.id);
+        QCOMPARE(hits.first().noteLocation, QStringLiteral("英语"));
+        QVERIFY(hits.first().notePlainText.contains(QStringLiteral("数学考试")));
+
+        // Inserting another memory after the FTS index exists must include its
+        // source note location without requiring a full rebuild.
+        Note second = makeNote(QStringLiteral("The seventh passage-Where to start."));
+        second.location = QStringLiteral("英语");
+        QVERIFY(notes.save(second));
+        addMemory(&store, second.id, second.plainText,
+                  makeEpisode(QStringLiteral("短文讨论新的开始。"), QString(),
+                              {QStringLiteral("开始")}));
+        hits = store.searchMemories(
+            parseMemoryQuery(QStringLiteral("英语学习相关的笔记"), QDate(2026, 12, 23)));
+        QCOMPARE(hits.size(), 2);
+        QStringList noteIds;
+        for (const MemorySearchHit &hit : hits) {
+            noteIds.append(hit.memory.noteId);
+            QCOMPARE(hit.noteLocation, QStringLiteral("英语"));
+        }
+        QVERIFY(noteIds.contains(note.id));
+        QVERIFY(noteIds.contains(second.id));
     }
 
     void recallFiltersSourcesByCitationsAndPromptForbidsUnrelated()

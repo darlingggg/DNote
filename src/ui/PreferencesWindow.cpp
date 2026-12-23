@@ -573,7 +573,7 @@ QWidget *PreferencesWindow::buildAiPage()
     cardLayout->addWidget(memoryLine);
 
     m_memoryCheckbox = new QCheckBox(
-        QStringLiteral("自动整理便签记忆（Ctrl+S/退出静默抽取，正文发送给所选 AI 模型）"), card);
+        QStringLiteral("自动整理便签记忆（Ctrl+S/启动静默抽取，正文发送给所选 AI 模型）"), card);
     m_memoryCheckbox->setObjectName(QStringLiteral("memoryEnabledCheckbox"));
     m_memoryCheckbox->setCursor(Qt::PointingHandCursor);
     m_memoryCheckbox->setStyleSheet(QStringLiteral("color: #2B2B2B; font-size: 13px;"));

@@ -10,6 +10,7 @@
 #include <QLabel>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPalette>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QScreen>
@@ -32,7 +33,7 @@ constexpr int kFilterAll = 0;
 constexpr int kFilterFolder = 1;
 constexpr int kFilterUnclassified = 2;
 
-QLabel *makeColorDot(NoteColor color, const QString &customColor, QWidget *parent)
+QPixmap colorDotPixmap(NoteColor color, const QString &customColor)
 {
     QPixmap pixmap(12, 12);
     pixmap.fill(Qt::transparent);
@@ -42,10 +43,26 @@ QLabel *makeColorDot(NoteColor color, const QString &customColor, QWidget *paren
     painter.setBrush(Theme::notePalette(color, customColor).paper);
     painter.drawEllipse(QRectF(0, 0, 12, 12));
     painter.end();
+    return pixmap;
+}
+
+QLabel *makeColorDot(NoteColor color, const QString &customColor, QWidget *parent)
+{
     auto *label = new QLabel(parent);
-    label->setPixmap(pixmap);
+    label->setObjectName(QStringLiteral("libraryNoteColorDot"));
+    label->setPixmap(colorDotPixmap(color, customColor));
     label->setFixedSize(14, 14);
     return label;
+}
+
+QString noteMetaText(const Note &note)
+{
+    QString meta = note.location.isEmpty() ? QStringLiteral("未分类") : note.location;
+    if (note.updatedAt.isValid())
+        meta += QStringLiteral(" · ") + note.updatedAt.toString(QStringLiteral("yyyy/M/d HH:mm"));
+    else if (note.createdAt.isValid())
+        meta += QStringLiteral(" · ") + note.createdAt.toString(QStringLiteral("yyyy/M/d HH:mm"));
+    return meta;
 }
 
 class DragHeader : public QWidget
@@ -94,6 +111,20 @@ private:
     bool m_dragging = false;
     QPoint m_offset;
 };
+
+QPalette folderTreePalette()
+{
+    QPalette palette;
+    palette.setColor(QPalette::Base, QColor(QStringLiteral("#FFFFFF")));
+    palette.setColor(QPalette::Window, QColor(QStringLiteral("#FAFAF9")));
+    palette.setColor(QPalette::Text, QColor(QStringLiteral("#2B2B2B")));
+    palette.setColor(QPalette::WindowText, QColor(QStringLiteral("#2B2B2B")));
+    palette.setColor(QPalette::Button, QColor(QStringLiteral("#FFFFFF")));
+    palette.setColor(QPalette::ButtonText, QColor(QStringLiteral("#2B2B2B")));
+    palette.setColor(QPalette::Highlight, QColor(47, 111, 235, 31));
+    palette.setColor(QPalette::HighlightedText, QColor(QStringLiteral("#2F6FEB")));
+    return palette;
+}
 
 struct FolderNode
 {
@@ -187,7 +218,7 @@ LibraryWindow::LibraryWindow(QWidget *parent)
     cardLayout->addSpacing(14);
     cardLayout->addLayout(titleRow);
 
-    auto *subtitle = new QLabel(QStringLiteral("入库的便签按文件夹整理，取出后回到桌面。"), card);
+    auto *subtitle = new QLabel(QStringLiteral("入库的便签按文件夹整理，查看后仍保存在便签库。"), card);
     subtitle->setStyleSheet(QStringLiteral("color: #7A7A7A; font-size: 12px;"));
     cardLayout->addSpacing(6);
     cardLayout->addWidget(subtitle);
@@ -204,10 +235,18 @@ LibraryWindow::LibraryWindow(QWidget *parent)
     m_folderTree->setFixedWidth(230);
     m_folderTree->setFrameShape(QFrame::NoFrame);
     m_folderTree->setStyleSheet(QStringLiteral(
-        "QTreeWidget { background: rgba(0,0,0,0.03); border: none; border-radius: 10px; "
+        "QTreeWidget { background: #F5F5F4; border: none; border-radius: 10px; "
         "padding: 8px; color: #2B2B2B; font-size: 13px; }"
-        "QTreeWidget::item { height: 28px; }"
-        "QTreeWidget::item:selected { background: rgba(47,111,235,0.12); color: #2F6FEB; border-radius: 6px; }"));
+        "QTreeWidget::item { height: 28px; padding: 0 4px; color: #2B2B2B; border-radius: 6px; }"
+        "QTreeWidget::item:hover { background: rgba(47,111,235,0.06); color: #2B2B2B; "
+        "border-radius: 6px; }"
+        "QTreeWidget::item:selected { background: rgba(47,111,235,0.12); color: #2F6FEB; "
+        "border-radius: 6px; }"
+        "QTreeWidget::item:selected:hover { background: rgba(47,111,235,0.18); "
+        "color: #2F6FEB; border-radius: 6px; }"
+        "QTreeWidget::branch { background: transparent; }"));
+    m_folderTree->setPalette(folderTreePalette());
+    m_folderTree->viewport()->setPalette(folderTreePalette());
     connect(m_folderTree, &QTreeWidget::currentItemChanged, this,
             [this](QTreeWidgetItem *, QTreeWidgetItem *) { applyFolderFilter(); });
     contentRow->addWidget(m_folderTree);
@@ -243,6 +282,36 @@ void LibraryWindow::setNotes(const QList<Note> &notes)
 {
     m_notes = notes;
     rebuildFolderTree();
+}
+
+void LibraryWindow::updateNote(const Note &note)
+{
+    bool found = false;
+    bool locationChanged = false;
+    for (Note &stored : m_notes) {
+        if (stored.id != note.id)
+            continue;
+        locationChanged =
+            normalizeNoteLocation(stored.location) != normalizeNoteLocation(note.location);
+        stored = note;
+        found = true;
+        break;
+    }
+    if (!found)
+        return;
+    if (locationChanged) {
+        rebuildFolderTree();
+        return;
+    }
+    QWidget *row = m_rowById.value(note.id);
+    if (!row)
+        return;
+    if (auto *title = row->findChild<QLabel *>(QStringLiteral("libraryNoteTitle")))
+        title->setText(note.displayTitle());
+    if (auto *meta = row->findChild<QLabel *>(QStringLiteral("libraryNoteMeta")))
+        meta->setText(noteMetaText(note));
+    if (auto *dot = row->findChild<QLabel *>(QStringLiteral("libraryNoteColorDot")))
+        dot->setPixmap(colorDotPixmap(note.color, note.customColor));
 }
 
 void LibraryWindow::rebuildFolderTree()
@@ -402,6 +471,7 @@ void LibraryWindow::setVisibleNotes(const QList<Note> &notes)
 
 void LibraryWindow::clearRows()
 {
+    m_rowById.clear();
     while (QLayoutItem *item = m_rowsLayout->takeAt(0)) {
         if (QWidget *widget = item->widget()) {
             widget->hide();
@@ -428,31 +498,28 @@ QWidget *LibraryWindow::createRow(const Note &note)
     textLayout->setContentsMargins(0, 0, 0, 0);
     textLayout->setSpacing(3);
     auto *title = new QLabel(note.displayTitle(), row);
+    title->setObjectName(QStringLiteral("libraryNoteTitle"));
     title->setStyleSheet(QStringLiteral("color: #2B2B2B; font-size: 14px; font-weight: 600;"));
-    QString meta = note.location.isEmpty() ? QStringLiteral("未分类") : note.location;
-    if (note.updatedAt.isValid())
-        meta += QStringLiteral(" · ") + note.updatedAt.toString(QStringLiteral("yyyy/M/d HH:mm"));
-    else if (note.createdAt.isValid())
-        meta += QStringLiteral(" · ") + note.createdAt.toString(QStringLiteral("yyyy/M/d HH:mm"));
-    auto *time = new QLabel(meta, row);
+    auto *time = new QLabel(noteMetaText(note), row);
+    time->setObjectName(QStringLiteral("libraryNoteMeta"));
     time->setStyleSheet(QStringLiteral("color: #8A8A8A; font-size: 11px;"));
     textLayout->addWidget(title);
     textLayout->addWidget(time);
     layout->addLayout(textLayout, 1);
 
-    auto *restore = new QToolButton(row);
-    restore->setObjectName(QStringLiteral("libraryRestoreButton"));
-    restore->setText(QStringLiteral("取出"));
-    restore->setIcon(IconFactory::make(IconType::Restore, Theme::link(), 18));
-    restore->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-    restore->setCursor(Qt::PointingHandCursor);
-    restore->setStyleSheet(QStringLiteral(
-        "QToolButton { border: none; background: transparent; color: #2F6FEB; padding: 4px 8px; }"
+    auto *view = new QToolButton(row);
+    view->setObjectName(QStringLiteral("libraryViewButton"));
+    view->setText(QStringLiteral("查看"));
+    view->setToolTip(QStringLiteral("查看便签（仍保存在便签库）"));
+    view->setToolButtonStyle(Qt::ToolButtonTextOnly);
+    view->setCursor(Qt::PointingHandCursor);
+    view->setStyleSheet(QStringLiteral(
+        "QToolButton { border: none; background: transparent; color: #2F6FEB; padding: 4px 10px; }"
         "QToolButton:hover { background: rgba(47,111,235,0.08); border-radius: 6px; }"));
-    connect(restore, &QToolButton::clicked, this, [this, id = note.id] {
-        emit restoreRequested(id);
+    connect(view, &QToolButton::clicked, this, [this, id = note.id] {
+        emit viewRequested(id);
     });
-    layout->addWidget(restore);
+    layout->addWidget(view);
 
     auto *remove = new IconButton(IconType::Trash, Theme::textSecondary(), 18, row);
     remove->setObjectName(QStringLiteral("libraryDeleteButton"));
@@ -462,6 +529,7 @@ QWidget *LibraryWindow::createRow(const Note &note)
     });
     layout->addWidget(remove);
 
+    m_rowById.insert(note.id, row);
     return row;
 }
 

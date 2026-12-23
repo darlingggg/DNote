@@ -15,6 +15,7 @@ struct MemoryExtractionInput
 {
     QString key;        ///< Opaque key echoed back by the model.
     QString title;      ///< Note display title.
+    QString location;   ///< Note library folder/category, when available.
     QString text;       ///< Plain-text note content (or chunk).
     QDateTime createdAt;
     QDateTime updatedAt;

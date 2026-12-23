@@ -10,6 +10,7 @@
 #include "memory/MemoryRecall.h"
 #include "memory/MemoryStore.h"
 #include "Notification.h"
+#include "NewNoteLocationDialog.h"
 #include "NoteStore.h"
 #include "NoteWindow.h"
 #include "PreferencesWindow.h"
@@ -67,6 +68,27 @@ void applyNoteSnapshot(Note &stored, const Note &snapshot)
     stored.updatedAt = snapshot.updatedAt;
 }
 
+// Returns true when the current window snapshot differs from the window's last
+// saved baseline in any content/appearance field. updatedAt is intentionally
+// ignored so closing an unchanged preview never forces a disk write. Geometry
+// is compared against the persisted Note separately because NoteWindow mutates
+// its in-memory geometry during move/resize before the debounce timer saves it.
+bool noteContentSnapshotDiffers(const Note &baseline, const Note &snapshot)
+{
+    return baseline.color != snapshot.color
+        || baseline.customColor != snapshot.customColor
+        || baseline.fontFamily != snapshot.fontFamily
+        || baseline.pinned != snapshot.pinned
+        || baseline.reminderAt != snapshot.reminderAt
+        || baseline.reminderFired != snapshot.reminderFired
+        || baseline.contentHtml != snapshot.contentHtml
+        || baseline.plainText != snapshot.plainText
+        || baseline.collapsedTodos != snapshot.collapsedTodos
+        || baseline.opacity != snapshot.opacity
+        || baseline.fontPointSize != snapshot.fontPointSize
+        || baseline.layoutVersion != snapshot.layoutVersion;
+}
+
 // Attachments are cleaned only after a window closes, so an empty document can
 // still list an attachment that the user just removed. Ignore that stale list
 // when deciding whether storing the note in the library should delete it.
@@ -92,13 +114,8 @@ NoteManager::NoteManager(NoteStore *store, Settings *settings, QObject *parent)
 {
     connect(m_memoryExtractor, &MemoryExtractor::changed, this,
             [this] { updateMemoryStatus(); });
-    connect(m_memoryExtractor, &MemoryExtractor::finished, this, [this] {
-        updateMemoryStatus();
-        if (m_quitWaitingForMemory) {
-            m_quitWaitingForMemory = false;
-            qApp->quit();
-        }
-    });
+    connect(m_memoryExtractor, &MemoryExtractor::finished, this,
+            [this] { updateMemoryStatus(); });
     connect(m_memoryRecall, &MemoryRecall::finished, this,
             [this](quint64, const QString &answer) {
                 if (m_recallWindow && m_memoryRecall)
@@ -116,8 +133,10 @@ NoteManager::~NoteManager()
     if (m_aiController)
         m_aiController->cancelAll();
     if (m_memoryExtractor) {
+        // Stop and join the extraction worker before releasing its store.
         disconnect(m_memoryExtractor, nullptr, this, nullptr);
-        m_memoryExtractor->cancelAll();
+        delete m_memoryExtractor;
+        m_memoryExtractor = nullptr;
     }
     if (m_memoryRecall) {
         disconnect(m_memoryRecall, nullptr, this, nullptr);
@@ -325,12 +344,13 @@ QRect NoteManager::nextGeometry() const
     return geometry;
 }
 
-void NoteManager::createNote(NoteColor color)
+void NoteManager::createNote(NoteColor color, const QString &location)
 {
     Note note;
     note.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
     note.color = color;
     note.pinned = true;
+    note.location = normalizeNoteLocation(location);
     note.createdAt = QDateTime::currentDateTime();
     note.updatedAt = note.createdAt;
     note.geometry = nextGeometry();
@@ -343,6 +363,19 @@ void NoteManager::createNote(NoteColor color)
     window->setEditing(true);
     updateCounts();
     updateReminders();
+}
+
+void NoteManager::showNewNoteDialog(NoteColor color)
+{
+    if (m_creatingNote)
+        return;
+    m_creatingNote = true;
+    NewNoteLocationDialog dialog(m_notes, QApplication::activeWindow());
+    const bool accepted = dialog.exec() == QDialog::Accepted;
+    const QString location = dialog.selectedLocation();
+    m_creatingNote = false;
+    if (accepted)
+        createNote(color, location);
 }
 
 NoteWindow *NoteManager::createWindow(Note &note)
@@ -395,7 +428,7 @@ NoteWindow *NoteManager::createWindow(Note &note)
             -Theme::ShadowMargin, -Theme::ShadowMargin);
         m_toast->showMessage(QStringLiteral("已复制markdown格式到粘贴板"), QString(), anchor);
     });
-    connect(window, &NoteWindow::newNoteRequested, this, [this] { createNote(); });
+    connect(window, &NoteWindow::newNoteRequested, this, [this] { showNewNoteDialog(); });
     connect(window, &NoteWindow::reminderChanged, this, [this](const QString &id, const QDateTime &dateTime) {
         if (Note *stored = findNote(id)) {
             stored->reminderAt = dateTime;
@@ -421,6 +454,8 @@ void NoteManager::onSaveRequested(const Note &note)
         qWarning() << "DNote: save failed:" << error;
     if (NoteWindow *window = m_windows.value(note.id))
         window->setSaveState(saved ? QStringLiteral("已保存") : QStringLiteral("保存失败"));
+    if (m_libraryWindow && m_libraryWindow->isVisible() && stored->inLibrary)
+        m_libraryWindow->updateNote(*stored);
     updateCounts();
     updateReminders();
 }
@@ -441,11 +476,16 @@ void NoteManager::onManualSaveRequested(const QString &id)
 
 void NoteManager::onHideRequested(const QString &id)
 {
-    if (Note *note = findNote(id)) {
-        note->hidden = true;
-        saveNote(*note);
-        updateCounts();
-    }
+    Note *note = findNote(id);
+    if (!note)
+        return;
+    // A library note opened for viewing has no desktop hidden state; its
+    // window has already hidden itself and the note stays in the library.
+    if (note->inLibrary)
+        return;
+    note->hidden = true;
+    saveNote(*note);
+    updateCounts();
 }
 
 void NoteManager::onStoreRequested(const QString &id)
@@ -458,6 +498,12 @@ void NoteManager::storeNote(const QString &id)
     Note *note = findNote(id);
     if (!note)
         return;
+    // A library note opened for viewing is already stored: closing the window
+    // must not create an undo entry that would take it out of the library.
+    if (note->inLibrary) {
+        closeWindow(id);
+        return;
+    }
     if (NoteWindow *window = m_windows.value(id))
         window->flushSave();
     // Re-find: the window flush above may have rewritten the stored note.
@@ -495,6 +541,24 @@ void NoteManager::storeNote(const QString &id)
         m_libraryWindow->setNotes(libraryNotes());
     if (m_toast)
         m_toast->showMessage(QStringLiteral("便签已入库"));
+}
+
+void NoteManager::viewLibraryNote(const QString &id)
+{
+    Note *note = findNote(id);
+    if (!note || !note->inLibrary)
+        return;
+    NoteWindow *window = m_windows.value(id);
+    if (!window)
+        window = createWindow(*note);
+    if (!window)
+        return;
+    // "查看" starts in view mode even if the window was previously left editing.
+    if (window->isEditing())
+        window->setEditing(false);
+    window->show();
+    window->raise();
+    window->activateWindow();
 }
 
 void NoteManager::restoreNote(const QString &id)
@@ -579,7 +643,30 @@ void NoteManager::onRecallQuestion(const QString &question)
 void NoteManager::collapseNote(const QString &id)
 {
     Note *note = findNote(id);
-    if (!note || note->inLibrary || note->dockEdge != DockEdge::None)
+    if (!note)
+        return;
+    if (note->inLibrary) {
+        NoteWindow *window = m_windows.value(id);
+        if (!window)
+            return;
+        // Library notes are already-saved content. Collapsing a preview closes
+        // it without changing inLibrary/location; flush only when the viewed
+        // note actually changed so an untouched preview is not written back.
+        const Note snapshot = window->snapshot();
+        const bool contentChanged = noteContentSnapshotDiffers(window->note(), snapshot);
+        const bool geometryChanged = snapshot.geometry != note->geometry;
+        if (contentChanged || geometryChanged) {
+            closeWindow(id);
+        } else {
+            // Clean attachments only when they are actually stale; an already
+            // clean preview closes without writing the note back.
+            if (needsAttachmentReconcile(*note))
+                reconcileAttachments(*note);
+            closeWindow(id, false);
+        }
+        return;
+    }
+    if (note->dockEdge != DockEdge::None)
         return;
     NoteWindow *window = m_windows.value(id);
 
@@ -691,8 +778,13 @@ void NoteManager::closeWindow(const QString &id, bool allowClose)
 void NoteManager::showAll()
 {
     for (Note &note : m_notes) {
-        if (note.inLibrary)
+        if (note.inLibrary) {
+            // Library notes open on demand; bring back a view window hidden by
+            // hideAll/toggle without changing the stored library state.
+            if (NoteWindow *window = m_windows.value(note.id))
+                window->show();
             continue;
+        }
         const bool wasHidden = note.hidden;
         note.hidden = false;
         if (wasHidden)
@@ -708,8 +800,11 @@ void NoteManager::showAll()
 void NoteManager::hideAll()
 {
     for (Note &note : m_notes) {
-        if (note.inLibrary)
+        if (note.inLibrary) {
+            if (NoteWindow *window = m_windows.value(note.id))
+                window->hide();
             continue;
+        }
         if (!note.hidden) {
             note.hidden = true;
             saveNote(note);
@@ -745,8 +840,8 @@ void NoteManager::showLibrary()
 {
     if (!m_libraryWindow) {
         m_libraryWindow = new LibraryWindow;
-        connect(m_libraryWindow, &LibraryWindow::restoreRequested, this, [this](const QString &id) {
-            restoreNote(id);
+        connect(m_libraryWindow, &LibraryWindow::viewRequested, this, [this](const QString &id) {
+            viewLibraryNote(id);
         });
         connect(m_libraryWindow, &LibraryWindow::deleteRequested, this, [this](const QString &id) {
             confirmDelete(id, m_libraryWindow);
@@ -887,6 +982,7 @@ void NoteManager::showPreferences()
     m_preferencesWindow->show();
     m_preferencesWindow->raise();
     m_preferencesWindow->activateWindow();
+    updateMemoryStatus();
 }
 
 void NoteManager::showImportMarkdownDialog()
@@ -1248,6 +1344,25 @@ bool NoteManager::saveNote(Note &note)
     return true;
 }
 
+bool NoteManager::needsAttachmentReconcile(const Note &note) const
+{
+    const QString directory = m_store->attachmentDir(note.id);
+    if (directory.isEmpty())
+        return false;
+    const QStringList referenced = NoteStore::referencedImages(note.contentHtml);
+    const QDir dir(directory);
+    const QStringList files = dir.entryList(QDir::Files | QDir::NoDotAndDotDot, QDir::Name);
+    for (const QString &file : files) {
+        if (!referenced.contains(dir.filePath(file)))
+            return true;
+    }
+    for (const QString &path : note.attachments) {
+        if (!referenced.contains(path) || !QFile::exists(path))
+            return true;
+    }
+    return false;
+}
+
 void NoteManager::reconcileAttachments(Note &note)
 {
     const QString directory = m_store->attachmentDir(note.id);
@@ -1529,15 +1644,19 @@ void NoteManager::quit()
     // Every window is closed, so no undo stack can restore a deleted image.
     for (Note &note : m_notes)
         reconcileAttachments(note);
-    if (m_settings->memoryEnabled() && m_memoryExtractor && m_memoryStore
-        && !m_memoryStore->pendingNotes(m_notes).isEmpty()) {
-        m_quitWaitingForMemory = true;
-        m_memoryExtractor->extractNotes(m_notes);
-        return;
-    }
     if (m_memoryExtractor)
         m_memoryExtractor->cancelAll();
     qApp->quit();
+}
+
+void NoteManager::startMemoryExtractionOnStartup()
+{
+    if (!m_settings->memoryEnabled() || !m_memoryExtractor || !m_memoryStore)
+        return;
+    if (m_memoryStore->pendingNotes(m_notes).isEmpty())
+        return;
+    m_memoryExtractor->extractNotes(m_notes);
+    updateMemoryStatus();
 }
 
 void NoteManager::organizeMemories()
@@ -1554,6 +1673,8 @@ void NoteManager::updateMemoryStatus()
 {
     if (!m_preferencesWindow || !m_memoryStore)
         return;
+    if (!m_preferencesWindow->isVisible())
+        return;
     const MemoryStats stats = m_memoryStore->stats(m_notes);
     const bool organizing = m_memoryExtractor && m_memoryExtractor->isActive();
     m_preferencesWindow->setMemoryStatus(stats.extractedNotes, stats.pendingNotes,
@@ -1563,7 +1684,7 @@ void NoteManager::updateMemoryStatus()
 void NoteManager::handleCommand(const QString &command)
 {
     if (command == QLatin1String("new"))
-        createNote();
+        showNewNoteDialog();
     else if (command == QLatin1String("show-all"))
         showAll();
     else if (command == QLatin1String("hide-all"))

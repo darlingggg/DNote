@@ -278,9 +278,17 @@ void RecallWindow::addSourceCard(const RecallSource &source, int index)
     title->setStyleSheet(QStringLiteral("color: #2B2B2B; font-size: 13px; font-weight: 600;"));
     title->setWordWrap(true);
     texts->addWidget(title);
-    if (!source.date.isEmpty()) {
-        auto *date = new QLabel(source.date, frame);
+    QString meta;
+    if (!source.location.isEmpty() && !source.date.isEmpty())
+        meta = QStringLiteral("%1 · %2").arg(source.location, source.date);
+    else if (!source.location.isEmpty())
+        meta = source.location;
+    else
+        meta = source.date;
+    if (!meta.isEmpty()) {
+        auto *date = new QLabel(meta, frame);
         date->setTextFormat(Qt::PlainText);
+        date->setWordWrap(true);
         date->setStyleSheet(QStringLiteral("color: #7A7A7A; font-size: 11px;"));
         texts->addWidget(date);
     }

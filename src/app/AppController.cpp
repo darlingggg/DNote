@@ -56,7 +56,7 @@ void AppController::start()
     m_tray = new TrayController(this);
     connect(m_tray, &TrayController::preferencesRequested, m_manager, &NoteManager::showPreferences);
     connect(m_tray, &TrayController::recallRequested, m_manager, &NoteManager::showRecall);
-    connect(m_tray, &TrayController::newNoteRequested, m_manager, [this] { m_manager->createNote(); });
+    connect(m_tray, &TrayController::newNoteRequested, m_manager, [this] { m_manager->showNewNoteDialog(); });
     connect(m_tray, &TrayController::showAllRequested, m_manager, &NoteManager::showAll);
     connect(m_tray, &TrayController::hideAllRequested, m_manager, &NoteManager::hideAll);
     connect(m_tray, &TrayController::libraryRequested, m_manager, &NoteManager::showLibrary);
@@ -74,6 +74,7 @@ void AppController::start()
     m_hotkey = new X11Hotkey(this);
     connect(m_hotkey, &X11Hotkey::triggered, this, &AppController::handleCommand);
     restartHotkeys();
+    m_manager->startMemoryExtractionOnStartup();
 }
 
 void AppController::restartHotkeys()
