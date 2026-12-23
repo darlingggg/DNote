@@ -453,7 +453,7 @@ QWidget *PreferencesWindow::buildDataPage()
     cardLayout->addWidget(line);
 
     auto *bottom = new QHBoxLayout;
-    m_countsLabel = new QLabel(QStringLiteral("0 张使用中 · 0 张已归档"), card);
+    m_countsLabel = new QLabel(QStringLiteral("0 张使用中 · 0 张已入库"), card);
     m_countsLabel->setStyleSheet(QStringLiteral("color: #6A6A6A; font-size: 11px;"));
     bottom->addWidget(m_countsLabel, 1);
     auto *open = new QPushButton(QStringLiteral("在文件管理器中显示"), card);
@@ -651,9 +651,9 @@ void PreferencesWindow::setRecallShortcut(const QKeySequence &shortcut)
     m_updating = false;
 }
 
-void PreferencesWindow::setDataCounts(int active, int archived)
+void PreferencesWindow::setDataCounts(int active, int library)
 {
-    m_countsLabel->setText(QStringLiteral("%1 张使用中 · %2 张已归档").arg(active).arg(archived));
+    m_countsLabel->setText(QStringLiteral("%1 张使用中 · %2 张已入库").arg(active).arg(library));
 }
 
 void PreferencesWindow::setDockAtEdges(bool enabled)

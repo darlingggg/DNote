@@ -176,12 +176,12 @@ ExportSelectionDialog::ExportSelectionDialog(const QList<Note> &notes, QWidget *
         textLayout->addWidget(rowTime);
         rowLayout->addLayout(textLayout, 1);
 
-        if (note.archived) {
-            auto *archived = new QLabel(QStringLiteral("已归档"), rowWidget);
-            archived->setStyleSheet(QStringLiteral(
+        if (note.inLibrary) {
+            auto *stored = new QLabel(QStringLiteral("已入库"), rowWidget);
+            stored->setStyleSheet(QStringLiteral(
                 "color: #A8A8A8; background: rgba(255,255,255,0.08); border-radius: 9px; "
                 "padding: 3px 8px; font-size: 11px;"));
-            rowLayout->addWidget(archived);
+            rowLayout->addWidget(stored);
         }
 
         Row row;

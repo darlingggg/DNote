@@ -59,9 +59,11 @@ void AppController::start()
     connect(m_tray, &TrayController::newNoteRequested, m_manager, [this] { m_manager->createNote(); });
     connect(m_tray, &TrayController::showAllRequested, m_manager, &NoteManager::showAll);
     connect(m_tray, &TrayController::hideAllRequested, m_manager, &NoteManager::hideAll);
-    connect(m_tray, &TrayController::archiveRequested, m_manager, &NoteManager::showArchive);
+    connect(m_tray, &TrayController::libraryRequested, m_manager, &NoteManager::showLibrary);
     connect(m_tray, &TrayController::importMarkdownRequested, m_manager,
             &NoteManager::showImportMarkdownDialog);
+    connect(m_tray, &TrayController::importLibraryFolderRequested, m_manager,
+            &NoteManager::showImportLibraryFolderDialog);
     connect(m_tray, &TrayController::exportMarkdownRequested, m_manager,
             &NoteManager::showExportMarkdownDialog);
     connect(m_tray, &TrayController::aboutRequested, this, &AppController::showAbout);

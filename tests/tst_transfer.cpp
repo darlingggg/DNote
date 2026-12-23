@@ -33,12 +33,12 @@ QString writeFile(const QString &path, const QByteArray &data)
 }
 
 Note makeNote(const QString &title, const QString &html, const QString &plain,
-              NoteColor color = NoteColor::Yellow, bool archived = false)
+              NoteColor color = NoteColor::Yellow, bool inLibrary = false)
 {
     Note note;
     note.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
     note.color = color;
-    note.archived = archived;
+    note.inLibrary = inLibrary;
     note.createdAt = QDateTime::currentDateTime();
     note.updatedAt = note.createdAt;
     note.contentHtml = html;
@@ -368,6 +368,63 @@ private slots:
         QCOMPARE(allFailed.statusTextAt(0), QStringLiteral("导出失败"));
         QCOMPARE(allFailed.footerText(), QStringLiteral("导出失败"));
         QVERIFY(!allFailed.isViewButtonVisible());
+    }
+
+    void importSkipsBrokenImagesWhenRequested()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        NoteStore store(directory.path() + QStringLiteral("/store"));
+        const QString noteId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        QImage goodPixels(8, 8, QImage::Format_ARGB32);
+        goodPixels.fill(Qt::green);
+        QVERIFY(goodPixels.save(directory.path() + QStringLiteral("/good.png")));
+        QVERIFY(!writeFile(directory.path() + QStringLiteral("/bad.png"), "not an image").isEmpty());
+        QVERIFY(!writeFile(directory.path() + QStringLiteral("/slides.pptx"), "slides").isEmpty());
+        const QString markdownPath = writeFile(
+            directory.path() + QStringLiteral("/note.md"),
+            QStringLiteral("# 标题\n\n保留正文\n\n![ok](good.png) ![missing](missing.png) "
+                           "![bad](bad.png)\n\n[附件](slides.pptx)\n").toUtf8());
+        QVERIFY(!markdownPath.isEmpty());
+
+        Note note;
+        QString error;
+        QVERIFY2(MarkdownTransfer::importFile(markdownPath, noteId, &store, &note, &error, true),
+                 qPrintable(error));
+        QVERIFY(note.contentHtml.contains(QStringLiteral("标题")));
+        QVERIFY(note.contentHtml.contains(QStringLiteral("保留正文")));
+        QVERIFY(note.contentHtml.contains(QStringLiteral("<img")));
+        QVERIFY(!note.plainText.contains(QStringLiteral("missing")));
+        QVERIFY(!note.plainText.contains(QStringLiteral("bad.png")));
+        QCOMPARE(note.attachments.size(), 1);
+        QVERIFY(QFileInfo::exists(note.attachments.first()));
+        const QDir attachmentDir(store.attachmentDir(noteId));
+        const QStringList files = attachmentDir.entryList(QDir::Files);
+        QCOMPARE(files.size(), 1);
+        QVERIFY(!files.first().endsWith(QStringLiteral(".pptx")));
+    }
+
+    void importCopiesImagesOnIndentedListLines()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        NoteStore store(directory.path() + QStringLiteral("/store"));
+        const QString noteId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        QImage pixels(8, 8, QImage::Format_ARGB32);
+        pixels.fill(Qt::yellow);
+        QVERIFY(pixels.save(directory.path() + QStringLiteral("/pic.png")));
+        const QString markdownPath = writeFile(
+            directory.path() + QStringLiteral("/indented.md"),
+            QStringLiteral("\t![tab](pic.png)\n\n    - [ ] 结业 ![](pic.png)\n\n"
+                           "    2. ![](pic.png)悬浮控件\n").toUtf8());
+        QVERIFY(!markdownPath.isEmpty());
+        Note note;
+        QString error;
+        QVERIFY2(MarkdownTransfer::importFile(markdownPath, noteId, &store, &note, &error),
+                 qPrintable(error));
+        QCOMPARE(note.attachments.size(), 3);
+        QCOMPARE(note.contentHtml.count(QStringLiteral("<img")), 3);
+        QVERIFY(!note.plainText.contains(QStringLiteral("![](")));
     }
 
     void exportSelectionRequiresSelection()

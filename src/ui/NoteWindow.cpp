@@ -182,8 +182,8 @@ void NoteWindow::connectSignals()
         saveNow();
         emit hideRequested(m_note.id);
     });
-    connect(m_topBar, &NoteTopBar::archiveRequested, this, [this] {
-        emit archiveRequested(m_note.id);
+    connect(m_topBar, &NoteTopBar::storeRequested, this, [this] {
+        emit storeRequested(m_note.id);
     });
     connect(m_topBar, &NoteTopBar::collapseRequested, this, [this] {
         emit collapseRequested(m_note.id);

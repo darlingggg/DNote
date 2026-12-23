@@ -41,13 +41,13 @@ private slots:
         QVERIFY(fired.contains(second.id));
     }
 
-    void ignoresArchivedNotes()
+    void ignoresLibraryNotes()
     {
         ReminderScheduler scheduler;
         Note note;
         note.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
         note.reminderAt = QDateTime::currentDateTime().addSecs(-60);
-        note.archived = true;
+        note.inLibrary = true;
 
         QStringList fired;
         connect(&scheduler, &ReminderScheduler::reminderDue, &scheduler,

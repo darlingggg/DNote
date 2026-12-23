@@ -6,6 +6,9 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QJsonDocument>
+#include <QSqlDatabase>
+#include <QSqlError>
+#include <QSqlQuery>
 #include <QTemporaryDir>
 #include <QUuid>
 
@@ -81,6 +84,121 @@ private slots:
         QCOMPARE(loaded.first().collapsedTodos, note.collapsedTodos);
         QCOMPARE(loaded.first().opacity, 0.7);
         QCOMPARE(loaded.first().fontPointSize, 16);
+        note.inLibrary = true;
+        note.location = QStringLiteral("学习日记/算法");
+        QVERIFY2(store.save(note, &error), qPrintable(error));
+        const QList<Note> withLibrary = store.loadAll(&error);
+        QVERIFY2(withLibrary.size() == 1, qPrintable(error));
+        QCOMPARE(withLibrary.first().inLibrary, true);
+        QCOMPARE(withLibrary.first().location, QStringLiteral("学习日记/算法"));
+    }
+
+    void legacyJsonMapsArchivedAndNormalizesLocation()
+    {
+        QJsonObject legacy;
+        legacy.insert(QStringLiteral("id"), QUuid::createUuid().toString(QUuid::WithoutBraces));
+        legacy.insert(QStringLiteral("archived"), true);
+        legacy.insert(QStringLiteral("location"),
+                      QStringLiteral(" 学习日记\\算法//./  "));
+        const Note restored = Note::fromJson(legacy);
+        QCOMPARE(restored.inLibrary, true);
+        QCOMPARE(restored.location, QStringLiteral("学习日记/算法"));
+
+        Note invalid;
+        invalid.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        invalid.inLibrary = true;
+        invalid.location = QStringLiteral("学习日记/../算法");
+        QCOMPARE(Note::fromJson(invalid.toJson()).location, QString());
+        QCOMPARE(Note::fromJson(invalid.toJson()).inLibrary, true);
+        const QJsonObject serialized = invalid.toJson();
+        QVERIFY(serialized.contains(QStringLiteral("inLibrary")));
+        QVERIFY(!serialized.contains(QStringLiteral("archived")));
+        QVERIFY(serialized.contains(QStringLiteral("location")));
+        QCOMPARE(normalizeNoteLocation(QStringLiteral("a/./b/")), QStringLiteral("a/b"));
+        QCOMPARE(normalizeNoteLocation(QStringLiteral("/a//b")), QStringLiteral("a/b"));
+    }
+
+    void migratesVersion3DatabaseToLibrarySchema()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        NoteStore store(directory.path());
+        const QString activeId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        const QString archivedId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        const QString connectionName = QStringLiteral("dnote_test_v3_migration");
+        {
+            QSqlDatabase db = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"),
+                                                        connectionName);
+            db.setDatabaseName(store.databasePath());
+            QVERIFY(db.open());
+            QSqlQuery query(db);
+            QVERIFY2(query.exec(QStringLiteral(
+                         "CREATE TABLE notes ("
+                         "id TEXT PRIMARY KEY NOT NULL, color INTEGER NOT NULL, "
+                         "custom_color TEXT NOT NULL, font_family TEXT NOT NULL, "
+                         "font_point_size INTEGER NOT NULL, layout_version INTEGER NOT NULL, "
+                         "pinned INTEGER NOT NULL, hidden INTEGER NOT NULL, "
+                         "archived INTEGER NOT NULL, dock_edge TEXT NOT NULL, "
+                         "dock_screen TEXT NOT NULL, x INTEGER NOT NULL, y INTEGER NOT NULL, "
+                         "width INTEGER NOT NULL, height INTEGER NOT NULL, "
+                         "created_at TEXT NOT NULL, updated_at TEXT NOT NULL, "
+                         "reminder_at TEXT NOT NULL, reminder_fired INTEGER NOT NULL, "
+                         "content_html TEXT NOT NULL, plain_text TEXT NOT NULL, "
+                         "attachments_json TEXT NOT NULL, collapsed_todos_json TEXT NOT NULL, "
+                         "opacity REAL NOT NULL)")),
+                     qPrintable(query.lastError().text()));
+            for (const auto &row : {qMakePair(activeId, 0), qMakePair(archivedId, 1)}) {
+                QSqlQuery insert(db);
+                insert.prepare(QStringLiteral(
+                    "INSERT INTO notes VALUES (?, 0, '', '', 11, 2, 1, 0, ?, '', '', "
+                    "0, 0, 0, 0, '2026-12-22T00:00:00.000', '2026-12-22T00:00:00.000', "
+                    "'', 0, '<p>x</p>', ?, '[]', '[]', 1.0)"));
+                insert.addBindValue(row.first);
+                insert.addBindValue(row.second);
+                insert.addBindValue(row.second == 1 ? QStringLiteral("旧归档") : QStringLiteral("活跃"));
+                QVERIFY2(insert.exec(), qPrintable(insert.lastError().text()));
+            }
+            QVERIFY(query.exec(QStringLiteral("PRAGMA user_version = 3")));
+            db.close();
+        }
+        QSqlDatabase::removeDatabase(connectionName);
+
+        NoteStore upgraded(directory.path());
+        QString error;
+        const QList<Note> loaded = upgraded.loadAll(&error);
+        QVERIFY2(error.isEmpty(), qPrintable(error));
+        QCOMPARE(loaded.size(), 2);
+        for (const Note &note : loaded) {
+            QCOMPARE(note.location, QString());
+            QCOMPARE(note.inLibrary, note.id == archivedId);
+        }
+        const QList<Note> reloaded = upgraded.loadAll(&error);
+        QVERIFY2(error.isEmpty(), qPrintable(error));
+        QCOMPARE(reloaded.size(), 2);
+        for (const Note &note : reloaded) {
+            QCOMPARE(note.location, QString());
+            QCOMPARE(note.inLibrary, note.id == archivedId);
+        }
+        {
+            QSqlDatabase db = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"),
+                                                        connectionName);
+            db.setDatabaseName(upgraded.databasePath());
+            QVERIFY(db.open());
+            QSqlQuery query(db);
+            QVERIFY(query.exec(QStringLiteral("PRAGMA user_version")));
+            QVERIFY(query.next());
+            QCOMPARE(query.value(0).toInt(), 4);
+            query.finish();
+            QVERIFY(query.exec(QStringLiteral("PRAGMA table_info(notes)")));
+            QStringList columns;
+            while (query.next())
+                columns.append(query.value(1).toString());
+            QVERIFY(columns.contains(QStringLiteral("in_library")));
+            QVERIFY(columns.contains(QStringLiteral("location")));
+            QVERIFY(!columns.contains(QStringLiteral("archived")));
+            db.close();
+        }
+        QSqlDatabase::removeDatabase(connectionName);
     }
 
     void migratesLegacyJsonToSqliteAndBacksUp()

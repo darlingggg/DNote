@@ -56,9 +56,14 @@ signals:
     void hideAllRequested();
 
     /**
-     * @brief Requests opening the archive.
+     * @brief Requests opening the note library.
      */
-    void archiveRequested();
+    void libraryRequested();
+
+    /**
+     * @brief Requests choosing a folder to import into the note library.
+     */
+    void importLibraryFolderRequested();
 
     /**
      * @brief Requests choosing Markdown files to import.

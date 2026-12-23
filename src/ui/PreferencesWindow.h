@@ -38,9 +38,9 @@ public:
     void setRecallShortcut(const QKeySequence &shortcut);
 
     /**
-     * @brief Updates the active/archived counts on the data page.
+     * @brief Updates the active/library counts on the data page.
      */
-    void setDataCounts(int active, int archived);
+    void setDataCounts(int active, int library);
 
     /**
      * @brief Updates the edge-docking checkbox without emitting a change.

@@ -8,8 +8,8 @@
 #include <QObject>
 
 class AiController;
-class ArchiveWindow;
 class DockRail;
+class LibraryWindow;
 class MemoryExtractor;
 class MemoryRecall;
 class MemoryStore;
@@ -24,7 +24,7 @@ class TransferProgressDialog;
 class QTimer;
 
 /**
- * @brief Owns note lifetime, windows, archive, preferences and reminders.
+ * @brief Owns note lifetime, windows, note library, preferences and reminders.
  */
 class NoteManager : public QObject
 {
@@ -52,24 +52,24 @@ public:
     void createNote(NoteColor color = NoteColor::Yellow);
 
     /**
-     * @brief Shows every non-archived note.
+     * @brief Shows every note that is not in the library.
      */
     void showAll();
 
     /**
-     * @brief Hides every non-archived note.
+     * @brief Hides every note that is not in the library.
      */
     void hideAll();
 
     /**
-     * @brief Toggles visibility of all non-archived notes.
+     * @brief Toggles visibility of all notes not in the library.
      */
     void toggleNotes();
 
     /**
-     * @brief Opens or raises the archive window.
+     * @brief Opens or raises the note library window.
      */
-    void showArchive();
+    void showLibrary();
 
     /**
      * @brief Opens or raises preferences.
@@ -87,12 +87,22 @@ public:
     void showImportMarkdownDialog();
 
     /**
+     * @brief Opens the folder chooser and imports Markdown files into the library.
+     */
+    void showImportLibraryFolderDialog();
+
+    /**
+     * @brief Imports every Markdown file under a folder into the note library.
+     */
+    void importMarkdownFolderToLibrary(const QString &directory);
+
+    /**
      * @brief Opens the note export selector and starts a batch export.
      */
     void showExportMarkdownDialog();
 
     /**
-     * @brief Starts importing explicit Markdown file paths.
+     * @brief Starts importing explicit Markdown file paths as desktop notes.
      */
     void importMarkdownFiles(const QStringList &filePaths);
 
@@ -112,12 +122,12 @@ public:
     void handleCommand(const QString &command);
 
     /**
-     * @brief Archives a note and shows the undo toast; empty notes are deleted.
+     * @brief Stores a note in the library and shows the undo toast; empty notes are deleted.
      */
-    void archiveNote(const QString &id);
+    void storeNote(const QString &id);
 
     /**
-     * @brief Restores an archived note and opens its window.
+     * @brief Takes a library note back to the desktop and opens its window.
      */
     void restoreNote(const QString &id);
 
@@ -156,24 +166,24 @@ public:
     static bool requiresDeleteConfirmation(const Note &note);
 
     /**
-     * @brief Returns all notes, including archived and hidden ones.
+     * @brief Returns all notes, including library and hidden ones.
      */
     QList<Note> notes() const { return m_notes; }
 
     /**
-     * @brief Returns archived notes sorted by modification time.
+     * @brief Returns library notes sorted by location and title.
      */
-    QList<Note> archivedNotes() const;
+    QList<Note> libraryNotes() const;
 
     /**
-     * @brief Returns the number of non-archived notes.
+     * @brief Returns the number of notes not in the library.
      */
     int activeCount() const;
 
     /**
-     * @brief Returns the number of archived notes.
+     * @brief Returns the number of notes in the library.
      */
-    int archivedCount() const;
+    int libraryCount() const;
 
     /**
      * @brief Returns the AI controller shared by note windows.
@@ -204,9 +214,9 @@ signals:
     void recallShortcutChanged(const QKeySequence &shortcut);
 
     /**
-     * @brief Emitted when active/archived counts change.
+     * @brief Emitted when active/library counts change.
      */
-    void dataCountsChanged(int active, int archived);
+    void dataCountsChanged(int active, int library);
 
     /**
      * @brief Emitted when the preferences window is shown or hidden.
@@ -226,7 +236,7 @@ private:
     NoteWindow *createWindow(Note &note);
 
     /**
-     * @brief Refreshes counts and archive/preferences UI.
+     * @brief Refreshes counts and library/preferences UI.
      */
     void updateCounts();
 
@@ -282,7 +292,7 @@ private:
     void onSaveRequested(const Note &note);
     void onManualSaveRequested(const QString &id);
     void onHideRequested(const QString &id);
-    void onArchiveRequested(const QString &id);
+    void onStoreRequested(const QString &id);
     void onReminderDue(const QString &id);
     void onDragFinished(const QString &id, const QPoint &globalPosition);
     void organizeMemories();
@@ -291,6 +301,7 @@ private:
 
     enum class TransferDirection {
         Import,
+        ImportLibrary,
         Export,
     };
     struct TransferJob
@@ -298,6 +309,7 @@ private:
         QString displayName;
         QString sourcePath;
         QString targetPath;
+        QString location;
         Note note;
     };
     void beginTransfer(TransferDirection direction, const QList<TransferJob> &jobs);
@@ -318,11 +330,11 @@ private:
     QList<Note> m_notes;
     QHash<QString, NoteWindow *> m_windows;
     QHash<QString, DockRail *> m_dockRails;
-    ArchiveWindow *m_archiveWindow = nullptr;
+    LibraryWindow *m_libraryWindow = nullptr;
     PreferencesWindow *m_preferencesWindow = nullptr;
     Toast *m_toast = nullptr;
     ReminderScheduler *m_reminderScheduler = nullptr;
-    QString m_lastArchivedId;
+    QString m_lastStoredId;
     bool m_quitting = false;
     bool m_quitWaitingForMemory = false;
 

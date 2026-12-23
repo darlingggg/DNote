@@ -289,7 +289,7 @@ void cleanupImportedAttachments(const NoteStore *store, const QString &noteId,
 bool preprocessImages(const QString &markdown, const QString &baseDirectory,
                       const QString &noteId, const NoteStore *store,
                       QString *processed, QList<ImportedImage> *images,
-                      QString *error)
+                      QString *error, bool skipBrokenImages)
 {
     QString text = markdown;
     text.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
@@ -315,8 +315,10 @@ bool preprocessImages(const QString &markdown, const QString &baseDirectory,
             output.append(line);
             continue;
         }
-        if (fenceLength > 0 || line.startsWith(QStringLiteral("    "))
-            || line.startsWith(QLatin1Char('\t'))) {
+        // DNote's Markdown loader trims list indentation, and Yuque exports
+        // nested lists with tab/four-space continuation lines that can carry
+        // images. Only fenced code blocks keep literal image syntax.
+        if (fenceLength > 0) {
             output.append(line);
             continue;
         }
@@ -361,12 +363,22 @@ bool preprocessImages(const QString &markdown, const QString &baseDirectory,
             }
             const QFileInfo source(localPath);
             if (!source.exists() || !source.isFile()) {
+                if (skipBrokenImages) {
+                    // Drop only the broken image reference; the rest of the
+                    // Markdown still imports into the note.
+                    replacements.append({span.start, span.end - span.start, QString()});
+                    continue;
+                }
                 setError(error, QStringLiteral("图片文件不存在：%1").arg(localPath));
                 cleanupImportedAttachments(store, noteId, *images);
                 return false;
             }
             const QImage probe(localPath);
             if (probe.isNull()) {
+                if (skipBrokenImages) {
+                    replacements.append({span.start, span.end - span.start, QString()});
+                    continue;
+                }
                 setError(error, QStringLiteral("图片无法读取：%1").arg(localPath));
                 cleanupImportedAttachments(store, noteId, *images);
                 return false;
@@ -486,7 +498,7 @@ void replaceSentinelImages(NoteEditor *editor, const QList<ImportedImage> &image
 
 bool MarkdownTransfer::importFile(const QString &filePath, const QString &noteId,
                                   const NoteStore *store, Note *note,
-                                  QString *error)
+                                  QString *error, bool skipBrokenImages)
 {
     if (error)
         error->clear();
@@ -526,7 +538,8 @@ bool MarkdownTransfer::importFile(const QString &filePath, const QString &noteId
     const QString baseDirectory = QFileInfo(filePath).absolutePath();
     QString processed;
     QList<ImportedImage> images;
-    if (!preprocessImages(markdown, baseDirectory, noteId, store, &processed, &images, error))
+    if (!preprocessImages(markdown, baseDirectory, noteId, store, &processed, &images, error,
+                          skipBrokenImages))
         return false;
 
     NoteEditor editor;

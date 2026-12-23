@@ -80,7 +80,7 @@ add_executable(DNote
     src/platform/X11Window.cpp
     src/platform/X11Hotkey.cpp
     src/ui/AiResultPopup.cpp
-    src/ui/ArchiveWindow.cpp
+    src/ui/LibraryWindow.cpp
     src/ui/ColorDot.cpp
     src/ui/DockRail.cpp
     src/ui/EditorToolBar.cpp
@@ -192,7 +192,7 @@ add_executable(tst_notemanager tests/tst_notemanager.cpp
     src/controller/NoteManager.cpp
     src/platform/X11Window.cpp
     src/ui/AiResultPopup.cpp
-    src/ui/ArchiveWindow.cpp
+    src/ui/LibraryWindow.cpp
     src/ui/ColorDot.cpp
     src/ui/DockRail.cpp
     src/ui/EditorToolBar.cpp

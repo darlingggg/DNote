@@ -37,6 +37,15 @@ QString dockEdgeToKey(DockEdge edge);
 DockEdge dockEdgeFromKey(const QString &key);
 
 /**
+ * @brief Normalizes a note library location path.
+ *
+ * Locations are relative folder paths separated by '/'. Backslashes are
+ * converted, empty and '.' segments are dropped, and paths containing '..'
+ * are rejected so the value can never escape the library root.
+ */
+QString normalizeNoteLocation(const QString &raw);
+
+/**
  * @brief Persistent data for one DNote note.
  *
  * The model is intentionally independent from QtWidgets so it can be stored,
@@ -49,7 +58,8 @@ struct Note {
     QString fontFamily;         ///< Optional note font family; empty for the default font.
     bool pinned = true;         ///< Whether the window stays above normal windows.
     bool hidden = false;        ///< Temporarily hidden from the desktop.
-    bool archived = false;      ///< Completed and moved to the archive.
+    bool inLibrary = false;     ///< Stored in the note library (入库).
+    QString location;           ///< Folder path inside the library, empty for root.
     DockEdge dockEdge = DockEdge::None; ///< Screen edge the note is docked to.
     QString dockScreen;         ///< Screen name for a docked note.
     QRect geometry;             ///< Last window geometry in global coordinates.
@@ -71,7 +81,7 @@ struct Note {
     bool isValid() const { return !id.isEmpty(); }
 
     /**
-     * @brief Returns the first non-empty line, used in archive and reminders.
+     * @brief Returns the first non-empty line, used in the library and reminders.
      */
     QString displayTitle() const;
 

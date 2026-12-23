@@ -145,9 +145,9 @@ signals:
     void hideRequested(const QString &id);
 
     /**
-     * @brief Requests archiving this note.
+     * @brief Requests storing this note in the library.
      */
-    void archiveRequested(const QString &id);
+    void storeRequested(const QString &id);
 
     /**
      * @brief Requests collapsing this note into the edge rail.

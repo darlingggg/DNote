@@ -13,7 +13,7 @@ enum class IconType {
     PinOff,         ///< Not pinned.
     Bell,           ///< Reminder.
     EyeOff,         ///< Hide note.
-    CheckCircle,    ///< Archive/complete.
+    CheckCircle,    ///< Store in library.
     Trash,          ///< Delete.
     ChevronDown,    ///< Drop-down indicator.
     Bold,           ///< Bold text.
@@ -39,7 +39,7 @@ enum class IconType {
     AlignCenter,    ///< Center alignment.
     AlignRight,     ///< Right alignment.
     More,           ///< Overflow menu.
-    Restore,        ///< Restore from archive.
+    Restore,        ///< Take a note out of the library.
     Folder,         ///< Data folder.
     Close,          ///< Close popup.
     Settings,       ///< Settings.

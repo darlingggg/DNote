@@ -1,7 +1,7 @@
 #include "NoteManager.h"
 
 #include "AiController.h"
-#include "ArchiveWindow.h"
+#include "LibraryWindow.h"
 #include "DockRail.h"
 #include "ExportSelectionDialog.h"
 #include "MarkdownTransfer.h"
@@ -26,6 +26,7 @@
 #include <QDebug>
 #include <QDesktopServices>
 #include <QDir>
+#include <QDirIterator>
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -46,7 +47,7 @@
 namespace {
 
 // Copies editor/window-owned fields into the stored note. Dock, hidden and
-// archive state stay owned by NoteManager so a stale window snapshot can never
+// library state stay owned by NoteManager so a stale window snapshot can never
 // bring back a previous lifecycle state.
 void applyNoteSnapshot(Note &stored, const Note &snapshot)
 {
@@ -68,8 +69,8 @@ void applyNoteSnapshot(Note &stored, const Note &snapshot)
 
 // Attachments are cleaned only after a window closes, so an empty document can
 // still list an attachment that the user just removed. Ignore that stale list
-// when deciding whether archiving should delete the note.
-bool hasEmptyArchiveContent(const Note &note)
+// when deciding whether storing the note in the library should delete it.
+bool hasEmptyStoreContent(const Note &note)
 {
     if (!note.plainText.trimmed().isEmpty())
         return false;
@@ -153,8 +154,8 @@ void NoteManager::load()
                 "<p>让重要的事，始终留在眼前。</p>"
                 "<h2>常用操作</h2>"
                 "<ul>"
-                "<li>顶栏：拖动、换色、新建、置顶、提醒、隐藏、归档</li>"
-                "<li>托盘菜单：显示/隐藏全部、归档、偏好设置、退出</li>"
+                "<li>顶栏：拖动、换色、新建、置顶、提醒、隐藏、入库</li>"
+                "<li>托盘菜单：显示/隐藏全部、便签库、偏好设置、退出</li>"
                 "<li>全局快捷键：Alt+1 新建，Alt+2 显示全部，Alt+3 隐藏全部，Ctrl+I 回忆便签</li>"
                 "</ul>"
                 "<h2>编辑</h2>"
@@ -163,15 +164,15 @@ void NoteManager::load()
                 "<li>Ctrl+B / Ctrl+U 加粗、下划线</li>"
                 "<li>底部工具栏可切换标题、列表、待办、链接和图片</li>"
                 "</ul>"
-                "<p>完成后点顶栏 ✓ 归档，4 秒内可以撤销。</p>");
+                "<p>完成后点顶栏 ✓ 入库，4 秒内可以撤销。</p>");
             note.plainText = QStringLiteral(
                 "欢迎使用 DNote\n"
                 "让重要的事，始终留在眼前。\n"
-                "常用操作：顶栏拖动、换色、新建、置顶、提醒、隐藏、归档。\n"
-                "托盘菜单：显示/隐藏全部、归档、偏好设置、退出。\n"
+                "常用操作：顶栏拖动、换色、新建、置顶、提醒、隐藏、入库。\n"
+                "托盘菜单：显示/隐藏全部、便签库、偏好设置、退出。\n"
                 "全局快捷键：Alt+1 新建，Alt+2 显示全部，Alt+3 隐藏全部，Ctrl+I 回忆便签。\n"
                 "编辑：直接输入自动保存；Ctrl+B/U 加粗、下划线；底部工具栏可切换标题、列表、待办、链接和图片。\n"
-                "完成后点顶栏 ✓ 归档，4 秒内可以撤销。");
+                "完成后点顶栏 ✓ 入库，4 秒内可以撤销。");
         }
         note.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
         note.color = NoteColor::Yellow;
@@ -186,9 +187,9 @@ void NoteManager::load()
 
     m_toast = new Toast;
     connect(m_toast, &Toast::undoClicked, this, [this] {
-        if (!m_lastArchivedId.isEmpty()) {
-            const QString id = m_lastArchivedId;
-            m_lastArchivedId.clear();
+        if (!m_lastStoredId.isEmpty()) {
+            const QString id = m_lastStoredId;
+            m_lastStoredId.clear();
             restoreNote(id);
         }
     });
@@ -197,7 +198,7 @@ void NoteManager::load()
     connect(m_reminderScheduler, &ReminderScheduler::reminderDue, this, &NoteManager::onReminderDue);
 
     for (Note &note : m_notes) {
-        if (!note.archived && !note.hidden && note.dockEdge == DockEdge::None)
+        if (!note.inLibrary && !note.hidden && note.dockEdge == DockEdge::None)
             createWindow(note);
     }
     rebuildDockRails();
@@ -217,11 +218,11 @@ void NoteManager::load()
     // DSticky shows one note when everything was hidden, so that starting the
     // application never leaves the desktop without a visible entry point.
     const bool hasDockTabs = std::any_of(m_notes.cbegin(), m_notes.cend(), [](const Note &note) {
-        return !note.archived && !note.hidden && note.dockEdge != DockEdge::None;
+        return !note.inLibrary && !note.hidden && note.dockEdge != DockEdge::None;
     });
     if (m_windows.isEmpty() && !hasDockTabs) {
         for (Note &note : m_notes) {
-            if (note.archived)
+            if (note.inLibrary)
                 continue;
             note.hidden = false;
             saveNote(note);
@@ -254,34 +255,40 @@ const Note *NoteManager::findNote(const QString &id) const
     return nullptr;
 }
 
-QList<Note> NoteManager::archivedNotes() const
+QList<Note> NoteManager::libraryNotes() const
 {
-    QList<Note> archived;
+    QList<Note> library;
     for (const Note &note : m_notes) {
-        if (note.archived)
-            archived.append(note);
+        if (note.inLibrary)
+            library.append(note);
     }
-    std::sort(archived.begin(), archived.end(), [](const Note &a, const Note &b) {
-        return a.updatedAt > b.updatedAt;
+    std::sort(library.begin(), library.end(), [](const Note &a, const Note &b) {
+        const int byLocation = QString::localeAwareCompare(a.location, b.location);
+        if (byLocation != 0)
+            return byLocation < 0;
+        const int byTitle = QString::localeAwareCompare(a.displayTitle(), b.displayTitle());
+        if (byTitle != 0)
+            return byTitle < 0;
+        return a.id < b.id;
     });
-    return archived;
+    return library;
 }
 
 int NoteManager::activeCount() const
 {
     int count = 0;
     for (const Note &note : m_notes) {
-        if (!note.archived)
+        if (!note.inLibrary)
             ++count;
     }
     return count;
 }
 
-int NoteManager::archivedCount() const
+int NoteManager::libraryCount() const
 {
     int count = 0;
     for (const Note &note : m_notes) {
-        if (note.archived)
+        if (note.inLibrary)
             ++count;
     }
     return count;
@@ -377,7 +384,7 @@ NoteWindow *NoteManager::createWindow(Note &note)
     connect(window, &NoteWindow::manualSaveRequested, this,
             &NoteManager::onManualSaveRequested);
     connect(window, &NoteWindow::hideRequested, this, &NoteManager::onHideRequested);
-    connect(window, &NoteWindow::archiveRequested, this, &NoteManager::onArchiveRequested);
+    connect(window, &NoteWindow::storeRequested, this, &NoteManager::onStoreRequested);
     connect(window, &NoteWindow::collapseRequested, this, &NoteManager::collapseNote);
     connect(window, &NoteWindow::dragFinished, this, &NoteManager::onDragFinished);
     connect(window, &NoteWindow::markdownCopied, this, [this, window] {
@@ -441,12 +448,12 @@ void NoteManager::onHideRequested(const QString &id)
     }
 }
 
-void NoteManager::onArchiveRequested(const QString &id)
+void NoteManager::onStoreRequested(const QString &id)
 {
-    archiveNote(id);
+    storeNote(id);
 }
 
-void NoteManager::archiveNote(const QString &id)
+void NoteManager::storeNote(const QString &id)
 {
     Note *note = findNote(id);
     if (!note)
@@ -457,9 +464,9 @@ void NoteManager::archiveNote(const QString &id)
     note = findNote(id);
     if (!note)
         return;
-    // An empty note has no content worth archiving: remove it directly instead
-    // of letting blank entries accumulate in the archive list.
-    if (hasEmptyArchiveContent(*note)) {
+    // An empty note has no content worth storing: remove it directly instead
+    // of letting blank entries accumulate in the library list.
+    if (hasEmptyStoreContent(*note)) {
         if (!deleteNotePermanently(id)) {
             QMessageBox::warning(m_windows.value(id), QStringLiteral("删除失败"),
                                  QStringLiteral("便签文件无法删除，请检查磁盘权限或空间。"));
@@ -471,23 +478,23 @@ void NoteManager::archiveNote(const QString &id)
     note = findNote(id);
     if (!note)
         return;
-    note->archived = true;
+    note->inLibrary = true;
     note->hidden = false;
     note->dockEdge = DockEdge::None;
     note->dockScreen.clear();
-    // Archiving completes the note, so a pending reminder must not fire later
-    // when the note is restored.
+    // Storing the note in the library completes its desktop lifecycle, so a
+    // pending reminder must not fire later after the note is taken out again.
     note->reminderAt = QDateTime();
     note->reminderFired = false;
     saveNote(*note);
-    m_lastArchivedId = id;
+    m_lastStoredId = id;
     rebuildDockRails();
     updateCounts();
     updateReminders();
-    if (m_archiveWindow && m_archiveWindow->isVisible())
-        m_archiveWindow->setNotes(archivedNotes());
+    if (m_libraryWindow && m_libraryWindow->isVisible())
+        m_libraryWindow->setNotes(libraryNotes());
     if (m_toast)
-        m_toast->showMessage(QStringLiteral("便签已归档"));
+        m_toast->showMessage(QStringLiteral("便签已入库"));
 }
 
 void NoteManager::restoreNote(const QString &id)
@@ -495,7 +502,7 @@ void NoteManager::restoreNote(const QString &id)
     Note *note = findNote(id);
     if (!note)
         return;
-    note->archived = false;
+    note->inLibrary = false;
     note->hidden = false;
     note->dockEdge = DockEdge::None;
     note->dockScreen.clear();
@@ -504,8 +511,8 @@ void NoteManager::restoreNote(const QString &id)
     rebuildDockRails();
     updateCounts();
     updateReminders();
-    if (m_archiveWindow && m_archiveWindow->isVisible())
-        m_archiveWindow->setNotes(archivedNotes());
+    if (m_libraryWindow && m_libraryWindow->isVisible())
+        m_libraryWindow->setNotes(libraryNotes());
 }
 
 bool NoteManager::openNoteById(const QString &id)
@@ -515,7 +522,7 @@ bool NoteManager::openNoteById(const QString &id)
         return false;
     if (m_recallWindow)
         m_recallWindow->hide();
-    if (note->archived) {
+    if (note->inLibrary) {
         restoreNote(id);
     } else if (note->dockEdge != DockEdge::None) {
         expandDockedNote(id);
@@ -572,7 +579,7 @@ void NoteManager::onRecallQuestion(const QString &question)
 void NoteManager::collapseNote(const QString &id)
 {
     Note *note = findNote(id);
-    if (!note || note->archived || note->dockEdge != DockEdge::None)
+    if (!note || note->inLibrary || note->dockEdge != DockEdge::None)
         return;
     NoteWindow *window = m_windows.value(id);
 
@@ -622,8 +629,8 @@ bool NoteManager::deleteNotePermanently(const QString &id)
     rebuildDockRails();
     updateCounts();
     updateReminders();
-    if (m_archiveWindow && m_archiveWindow->isVisible())
-        m_archiveWindow->setNotes(archivedNotes());
+    if (m_libraryWindow && m_libraryWindow->isVisible())
+        m_libraryWindow->setNotes(libraryNotes());
     return true;
 }
 
@@ -684,7 +691,7 @@ void NoteManager::closeWindow(const QString &id, bool allowClose)
 void NoteManager::showAll()
 {
     for (Note &note : m_notes) {
-        if (note.archived)
+        if (note.inLibrary)
             continue;
         const bool wasHidden = note.hidden;
         note.hidden = false;
@@ -701,7 +708,7 @@ void NoteManager::showAll()
 void NoteManager::hideAll()
 {
     for (Note &note : m_notes) {
-        if (note.archived)
+        if (note.inLibrary)
             continue;
         if (!note.hidden) {
             note.hidden = true;
@@ -725,7 +732,7 @@ void NoteManager::toggleNotes()
     }
     if (!anyVisible) {
         anyVisible = std::any_of(m_notes.cbegin(), m_notes.cend(), [](const Note &note) {
-            return !note.archived && !note.hidden && note.dockEdge != DockEdge::None;
+            return !note.inLibrary && !note.hidden && note.dockEdge != DockEdge::None;
         });
     }
     if (anyVisible)
@@ -734,21 +741,21 @@ void NoteManager::toggleNotes()
         showAll();
 }
 
-void NoteManager::showArchive()
+void NoteManager::showLibrary()
 {
-    if (!m_archiveWindow) {
-        m_archiveWindow = new ArchiveWindow;
-        connect(m_archiveWindow, &ArchiveWindow::restoreRequested, this, [this](const QString &id) {
+    if (!m_libraryWindow) {
+        m_libraryWindow = new LibraryWindow;
+        connect(m_libraryWindow, &LibraryWindow::restoreRequested, this, [this](const QString &id) {
             restoreNote(id);
         });
-        connect(m_archiveWindow, &ArchiveWindow::deleteRequested, this, [this](const QString &id) {
-            confirmDelete(id, m_archiveWindow);
+        connect(m_libraryWindow, &LibraryWindow::deleteRequested, this, [this](const QString &id) {
+            confirmDelete(id, m_libraryWindow);
         });
     }
-    m_archiveWindow->setNotes(archivedNotes());
-    m_archiveWindow->show();
-    m_archiveWindow->raise();
-    m_archiveWindow->activateWindow();
+    m_libraryWindow->setNotes(libraryNotes());
+    m_libraryWindow->show();
+    m_libraryWindow->raise();
+    m_libraryWindow->activateWindow();
 }
 
 void NoteManager::showPreferences()
@@ -833,7 +840,7 @@ void NoteManager::showPreferences()
                                       m_settings->hideAllShortcut());
     m_preferencesWindow->setDockAtEdges(m_settings->dockAtEdges());
     m_preferencesWindow->setDefaultFontFamily(m_settings->defaultFontFamily());
-    m_preferencesWindow->setDataCounts(activeCount(), archivedCount());
+    m_preferencesWindow->setDataCounts(activeCount(), libraryCount());
     m_preferencesWindow->setAiShortcuts(m_settings->aiTranslateShortcut(),
                                         m_settings->aiExplainShortcut());
     m_preferencesWindow->setRecallShortcut(m_settings->recallShortcut());
@@ -896,6 +903,63 @@ void NoteManager::showImportMarkdownDialog()
         QStringLiteral("Markdown 文件 (*.md *.markdown);;所有文件 (*)"));
     if (!files.isEmpty())
         importMarkdownFiles(files);
+}
+
+void NoteManager::showImportLibraryFolderDialog()
+{
+    if (m_transferDialog) {
+        m_transferDialog->raise();
+        m_transferDialog->activateWindow();
+        return;
+    }
+    const QString directory = QStandardPaths::writableLocation(
+        QStandardPaths::DocumentsLocation);
+    const QString folder = QFileDialog::getExistingDirectory(
+        nullptr, QStringLiteral("导入文件夹到便签库"), directory);
+    if (!folder.isEmpty())
+        importMarkdownFolderToLibrary(folder);
+}
+
+void NoteManager::importMarkdownFolderToLibrary(const QString &directory)
+{
+    if (directory.isEmpty())
+        return;
+    if (m_transferDialog) {
+        m_transferDialog->raise();
+        m_transferDialog->activateWindow();
+        return;
+    }
+    const QDir root(directory);
+    if (!root.exists()) {
+        QMessageBox::warning(nullptr, QStringLiteral("导入失败"),
+                             QStringLiteral("文件夹不存在：%1").arg(directory));
+        return;
+    }
+    QList<TransferJob> jobs;
+    QDirIterator iterator(directory, QDir::Files | QDir::Readable,
+                          QDirIterator::Subdirectories);
+    while (iterator.hasNext()) {
+        const QString path = iterator.next();
+        const QFileInfo info(path);
+        const QString suffix = info.suffix().toLower();
+        if (suffix != QLatin1String("md") && suffix != QLatin1String("markdown"))
+            continue;
+        const QString relative = QDir::fromNativeSeparators(root.relativeFilePath(path));
+        TransferJob job;
+        job.sourcePath = info.absoluteFilePath();
+        job.displayName = relative;
+        job.location = normalizeNoteLocation(QFileInfo(relative).path());
+        jobs.append(job);
+    }
+    if (jobs.isEmpty()) {
+        QMessageBox::information(nullptr, QStringLiteral("便签库"),
+                                 QStringLiteral("文件夹中没有找到 Markdown 文件。"));
+        return;
+    }
+    std::sort(jobs.begin(), jobs.end(), [](const TransferJob &left, const TransferJob &right) {
+        return left.displayName < right.displayName;
+    });
+    beginTransfer(TransferDirection::ImportLibrary, jobs);
 }
 
 void NoteManager::showExportMarkdownDialog()
@@ -1010,9 +1074,9 @@ void NoteManager::beginTransfer(TransferDirection direction, const QList<Transfe
     for (const TransferJob &job : jobs)
         names.append(job.displayName);
     auto *dialog = new TransferProgressDialog(
-        direction == TransferDirection::Import
-            ? TransferProgressDialog::Kind::Import
-            : TransferProgressDialog::Kind::Export,
+        direction == TransferDirection::Export
+            ? TransferProgressDialog::Kind::Export
+            : TransferProgressDialog::Kind::Import,
         names);
     m_transferDialog = dialog;
     connect(dialog, &TransferProgressDialog::closeRequested, this, [this, dialog] {
@@ -1062,15 +1126,19 @@ void NoteManager::runTransferJob(int index)
     const TransferJob &job = m_transferJobs.at(index);
     bool succeeded = false;
     QString error;
-    if (m_transferDirection == TransferDirection::Import) {
+    if (m_transferDirection == TransferDirection::Import
+        || m_transferDirection == TransferDirection::ImportLibrary) {
+        const bool toLibrary = m_transferDirection == TransferDirection::ImportLibrary;
         const QString noteId = QUuid::createUuid().toString(QUuid::WithoutBraces);
         Note note;
-        if (MarkdownTransfer::importFile(job.sourcePath, noteId, m_store, &note, &error)) {
+        if (MarkdownTransfer::importFile(job.sourcePath, noteId, m_store, &note, &error,
+                                         toLibrary)) {
             note.id = noteId;
             note.color = NoteColor::Yellow;
             note.pinned = true;
             note.hidden = false;
-            note.archived = false;
+            note.inLibrary = toLibrary;
+            note.location = toLibrary ? normalizeNoteLocation(job.location) : QString();
             note.dockEdge = DockEdge::None;
             note.dockScreen.clear();
             note.createdAt = QDateTime::currentDateTime();
@@ -1080,8 +1148,10 @@ void NoteManager::runTransferJob(int index)
             if (m_store->save(note, &saveError)) {
                 succeeded = true;
                 m_notes.append(note);
-                m_lastImportIds.append(note.id);
-                createWindow(m_notes.last());
+                if (!toLibrary) {
+                    m_lastImportIds.append(note.id);
+                    createWindow(m_notes.last());
+                }
             } else {
                 error = saveError.isEmpty() ? QStringLiteral("保存便签失败") : saveError;
                 QString cleanupError;
@@ -1108,10 +1178,13 @@ void NoteManager::finishTransfer()
     m_transferPendingRow = -1;
     if (m_transferDialog)
         m_transferDialog->finish();
-    if (m_transferDirection == TransferDirection::Import) {
+    if (m_transferDirection != TransferDirection::Export) {
         updateCounts();
         updateReminders();
     }
+    if (m_transferDirection == TransferDirection::ImportLibrary && m_libraryWindow
+        && m_libraryWindow->isVisible())
+        m_libraryWindow->setNotes(libraryNotes());
 }
 
 void NoteManager::closeTransferDialog()
@@ -1126,7 +1199,9 @@ void NoteManager::closeTransferDialog()
 
 void NoteManager::openTransferResult()
 {
-    if (m_transferDirection == TransferDirection::Import) {
+    if (m_transferDirection == TransferDirection::ImportLibrary) {
+        showLibrary();
+    } else if (m_transferDirection == TransferDirection::Import) {
         for (const QString &id : m_lastImportIds) {
             Note *note = findNote(id);
             if (!note)
@@ -1154,10 +1229,13 @@ void NoteManager::cancelTransfer()
         m_transferTimer->stop();
     m_transferJobs.clear();
     closeTransferDialog();
-    if (m_transferDirection == TransferDirection::Import && !m_lastImportIds.isEmpty()) {
+    if (m_transferDirection != TransferDirection::Export) {
         updateCounts();
         updateReminders();
     }
+    if (m_transferDirection == TransferDirection::ImportLibrary && m_libraryWindow
+        && m_libraryWindow->isVisible())
+        m_libraryWindow->setNotes(libraryNotes());
 }
 
 bool NoteManager::saveNote(Note &note)
@@ -1229,7 +1307,7 @@ void NoteManager::rebuildDockRails()
     };
     QHash<QString, Build> builds;
     for (const Note &note : m_notes) {
-        if (note.archived || note.hidden || note.dockEdge == DockEdge::None)
+        if (note.inLibrary || note.hidden || note.dockEdge == DockEdge::None)
             continue;
         QScreen *screen = nullptr;
         for (QScreen *candidate : QGuiApplication::screens()) {
@@ -1275,7 +1353,7 @@ void NoteManager::rebuildDockRails()
             rail = new DockRail(it.value().edge, it.value().screen->name());
             m_dockRails.insert(it.key(), rail);
             connect(rail, &DockRail::expandRequested, this, &NoteManager::expandDockedNote);
-            connect(rail, &DockRail::archiveRequested, this, &NoteManager::archiveNote);
+            connect(rail, &DockRail::storeRequested, this, &NoteManager::storeNote);
             connect(rail, &DockRail::deleteRequested, this, [this, rail](const QString &id) {
                 confirmDelete(id, rail);
             });
@@ -1299,7 +1377,7 @@ bool NoteManager::dockNote(const QString &id, DockEdge edge, const QString &scre
     if (edge == DockEdge::None)
         return false;
     Note *note = findNote(id);
-    if (!note || note->archived || note->hidden || note->dockEdge != DockEdge::None)
+    if (!note || note->inLibrary || note->hidden || note->dockEdge != DockEdge::None)
         return false;
     // Keep a single capsule rail: when one already exists, collapse into it
     // regardless of the edge computed from the note position.
@@ -1339,7 +1417,7 @@ bool NoteManager::dockNote(const QString &id, DockEdge edge, const QString &scre
 void NoteManager::expandDockedNote(const QString &id)
 {
     Note *note = findNote(id);
-    if (!note || note->archived)
+    if (!note || note->inLibrary)
         return;
     note->dockEdge = DockEdge::None;
     note->dockScreen.clear();
@@ -1378,7 +1456,7 @@ void NoteManager::moveDockRail(DockEdge fromEdge, const QString &fromScreen,
         return;
     bool changed = false;
     for (Note &note : m_notes) {
-        if (note.archived || note.hidden || note.dockEdge != fromEdge)
+        if (note.inLibrary || note.hidden || note.dockEdge != fromEdge)
             continue;
         if (screenNameFor(note) != fromScreen)
             continue;
@@ -1394,13 +1472,13 @@ void NoteManager::moveDockRail(DockEdge fromEdge, const QString &fromScreen,
 void NoteManager::updateCounts()
 {
     const int active = activeCount();
-    const int archived = archivedCount();
+    const int library = libraryCount();
     if (m_preferencesWindow) {
-        m_preferencesWindow->setDataCounts(active, archived);
+        m_preferencesWindow->setDataCounts(active, library);
         if (m_preferencesWindow->isVisible())
             updateMemoryStatus();
     }
-    emit dataCountsChanged(active, archived);
+    emit dataCountsChanged(active, library);
 }
 
 void NoteManager::updateReminders()
@@ -1412,7 +1490,7 @@ void NoteManager::updateReminders()
 void NoteManager::onReminderDue(const QString &id)
 {
     Note *note = findNote(id);
-    if (!note || note->archived || note->reminderFired)
+    if (!note || note->inLibrary || note->reminderFired)
         return;
     note->hidden = false;
     note->reminderFired = true;
@@ -1491,8 +1569,10 @@ void NoteManager::handleCommand(const QString &command)
         hideAll();
     else if (command == QLatin1String("toggle"))
         toggleNotes();
-    else if (command == QLatin1String("archive"))
-        showArchive();
+    else if (command == QLatin1String("library") || command == QLatin1String("archive"))
+        showLibrary();
+    else if (command.startsWith(QLatin1String("import-library:")))
+        importMarkdownFolderToLibrary(command.mid(QStringLiteral("import-library:").size()));
     else if (command == QLatin1String("preferences"))
         showPreferences();
     else if (command == QLatin1String("recall"))

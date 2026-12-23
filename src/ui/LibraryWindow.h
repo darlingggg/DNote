@@ -1,0 +1,82 @@
+#pragma once
+
+#include "model/Note.h"
+
+#include <QList>
+#include <QString>
+#include <QWidget>
+
+class QLabel;
+class QTreeWidget;
+class QVBoxLayout;
+
+/**
+ * @brief Window listing library notes organized by their folder location.
+ *
+ * The left pane is a folder tree built from Note::location and the right pane
+ * shows the notes under the selected folder (including its descendants).
+ */
+class LibraryWindow : public QWidget
+{
+    Q_OBJECT
+public:
+    /**
+     * @brief Creates an empty library window.
+     */
+    explicit LibraryWindow(QWidget *parent = nullptr);
+
+    /**
+     * @brief Replaces the visible folder tree and note rows.
+     */
+    void setNotes(const QList<Note> &notes);
+
+signals:
+    /**
+     * @brief Requests taking a library note back to the desktop.
+     */
+    void restoreRequested(const QString &id);
+
+    /**
+     * @brief Requests permanently deleting a library note.
+     */
+    void deleteRequested(const QString &id);
+
+protected:
+    /**
+     * @brief Paints the window shadow and white card.
+     */
+    void paintEvent(QPaintEvent *event) override;
+
+private:
+    /**
+     * @brief Builds the folder tree from the current notes and restores the
+     *        previous selection when the folder still exists.
+     */
+    void rebuildFolderTree();
+
+    /**
+     * @brief Filters the note rows by the selected folder tree item.
+     */
+    void applyFolderFilter();
+
+    /**
+     * @brief Hides and schedules deletion of all current note rows.
+     */
+    void clearRows();
+
+    /**
+     * @brief Rebuilds the right-hand rows for the supplied notes.
+     */
+    void setVisibleNotes(const QList<Note> &notes);
+
+    /**
+     * @brief Builds one library note row.
+     */
+    QWidget *createRow(const Note &note);
+
+    QList<Note> m_notes;
+    QTreeWidget *m_folderTree = nullptr;
+    QVBoxLayout *m_rowsLayout = nullptr;
+    QLabel *m_countLabel = nullptr;
+    QLabel *m_emptyLabel = nullptr;
+};

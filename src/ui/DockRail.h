@@ -202,9 +202,9 @@ signals:
     void expandRequested(const QString &id);
 
     /**
-     * @brief Requests archiving a docked note.
+     * @brief Requests storing a docked note in the library.
      */
-    void archiveRequested(const QString &id);
+    void storeRequested(const QString &id);
 
     /**
      * @brief Requests deleting a docked note.

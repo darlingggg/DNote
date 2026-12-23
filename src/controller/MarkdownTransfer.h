@@ -24,11 +24,14 @@ public:
      * @param store Store used to copy local image attachments.
      * @param note Receives the converted note on success.
      * @param error Optional output for the failure reason.
+     * @param skipBrokenImages Skip missing/unreadable local images instead of
+     *        failing the whole file; the remaining Markdown is still imported.
      * @return true when the file was converted successfully.
      */
     static bool importFile(const QString &filePath, const QString &noteId,
                            const NoteStore *store, Note *note,
-                           QString *error = nullptr);
+                           QString *error = nullptr,
+                           bool skipBrokenImages = false);
 
     /**
      * @brief Builds a unique Markdown file path for a note in a directory.

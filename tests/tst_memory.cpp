@@ -169,7 +169,7 @@ private slots:
             QSqlQuery query(db);
             QVERIFY(query.exec(QStringLiteral("PRAGMA user_version")));
             QVERIFY(query.next());
-            QCOMPARE(query.value(0).toInt(), 3);
+            QCOMPARE(query.value(0).toInt(), 4);
             query.finish();
             QVERIFY(query.exec(QStringLiteral(
                 "SELECT name FROM sqlite_master WHERE type='table' "
@@ -337,7 +337,7 @@ private slots:
             QSqlQuery query(db);
             QVERIFY(query.exec(QStringLiteral("PRAGMA user_version")));
             QVERIFY(query.next());
-            QCOMPARE(query.value(0).toInt(), 3);
+            QCOMPARE(query.value(0).toInt(), 4);
             query.finish();
             QVERIFY(query.exec(QStringLiteral(
                 "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'memories_fts'")));

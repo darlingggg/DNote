@@ -2,6 +2,7 @@
 #include <QCommandLineOption>
 #include <QCommandLineParser>
 #include <QDebug>
+#include <QFileInfo>
 
 #include "DNoteVersion.h"
 #include "app/AppController.h"
@@ -30,12 +31,19 @@ int main(int argc, char *argv[])
     QCommandLineOption showAllOption(QStringLiteral("show-all"), QStringLiteral("Show all notes"));
     QCommandLineOption hideAllOption(QStringLiteral("hide-all"), QStringLiteral("Hide all notes"));
     QCommandLineOption toggleOption(QStringLiteral("toggle"), QStringLiteral("Toggle all notes"));
-    QCommandLineOption archiveOption(QStringLiteral("archive"), QStringLiteral("Open archive"));
+    QCommandLineOption libraryOption(QStringLiteral("library"), QStringLiteral("Open the note library"));
+    QCommandLineOption archiveOption(QStringLiteral("archive"),
+                                     QStringLiteral("Alias for --library"));
+    archiveOption.setFlags(QCommandLineOption::HiddenFromHelp);
+    QCommandLineOption importLibraryOption(QStringLiteral("import-library"),
+                                           QStringLiteral("Import a Markdown folder into the note library"),
+                                           QStringLiteral("directory"));
     QCommandLineOption preferencesOption(QStringLiteral("preferences"), QStringLiteral("Open preferences"));
     QCommandLineOption recallOption(QStringLiteral("recall"), QStringLiteral("Open memory recall"));
     QCommandLineOption quitOption(QStringLiteral("quit"), QStringLiteral("Quit the running instance"));
     parser.addOptions({smokeOption, newOption, showAllOption, hideAllOption, toggleOption,
-                       archiveOption, preferencesOption, recallOption, quitOption});
+                       libraryOption, archiveOption, importLibraryOption,
+                       preferencesOption, recallOption, quitOption});
     parser.process(app);
 
     QString command;
@@ -47,8 +55,14 @@ int main(int argc, char *argv[])
         command = QStringLiteral("hide-all");
     else if (parser.isSet(toggleOption))
         command = QStringLiteral("toggle");
-    else if (parser.isSet(archiveOption))
-        command = QStringLiteral("archive");
+    else if (parser.isSet(libraryOption) || parser.isSet(archiveOption))
+        command = QStringLiteral("library");
+    else if (parser.isSet(importLibraryOption)) {
+        const QString folder = parser.value(importLibraryOption);
+        const QString absolute = folder.isEmpty() ? QString()
+                                                  : QFileInfo(folder).absoluteFilePath();
+        command = QStringLiteral("import-library:") + absolute;
+    }
     else if (parser.isSet(preferencesOption))
         command = QStringLiteral("preferences");
     else if (parser.isSet(recallOption))

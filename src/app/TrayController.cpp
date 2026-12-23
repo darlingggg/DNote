@@ -31,8 +31,10 @@ bool TrayController::start()
     QAction *newNote = m_menu->addAction(QStringLiteral("新建便签"));
     QAction *showAll = m_menu->addAction(QStringLiteral("显示所有便签"));
     QAction *hideAll = m_menu->addAction(QStringLiteral("隐藏所有便签"));
-    QAction *archive = m_menu->addAction(QStringLiteral("已归档的便签"));
+    QAction *library = m_menu->addAction(QStringLiteral("便签库"));
     QAction *importMarkdown = m_menu->addAction(QStringLiteral("导入 Markdown…"));
+    QAction *importLibraryFolder =
+        m_menu->addAction(QStringLiteral("导入文件夹到便签库…"));
     QAction *exportMarkdown = m_menu->addAction(QStringLiteral("导出 Markdown…"));
     m_menu->addSeparator();
     QAction *about = m_menu->addAction(QStringLiteral("关于 DNote"));
@@ -43,8 +45,10 @@ bool TrayController::start()
     connect(newNote, &QAction::triggered, this, &TrayController::newNoteRequested);
     connect(showAll, &QAction::triggered, this, &TrayController::showAllRequested);
     connect(hideAll, &QAction::triggered, this, &TrayController::hideAllRequested);
-    connect(archive, &QAction::triggered, this, &TrayController::archiveRequested);
+    connect(library, &QAction::triggered, this, &TrayController::libraryRequested);
     connect(importMarkdown, &QAction::triggered, this, &TrayController::importMarkdownRequested);
+    connect(importLibraryFolder, &QAction::triggered, this,
+            &TrayController::importLibraryFolderRequested);
     connect(exportMarkdown, &QAction::triggered, this, &TrayController::exportMarkdownRequested);
     connect(about, &QAction::triggered, this, &TrayController::aboutRequested);
     connect(quit, &QAction::triggered, this, &TrayController::quitRequested);

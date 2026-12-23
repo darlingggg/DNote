@@ -5,6 +5,7 @@
 #include "AiResultPopup.h"
 #include "IconButton.h"
 #include "IconFactory.h"
+#include "LibraryWindow.h"
 #include "NoteEditor.h"
 #include "NoteManager.h"
 #include "NoteStore.h"
@@ -26,6 +27,8 @@
 #include <QClipboard>
 #include <QComboBox>
 #include <QDateTime>
+#include <QDir>
+#include <QDirIterator>
 #include <QEvent>
 #include <QFile>
 #include <QFileInfo>
@@ -41,6 +44,7 @@
 #include <QPointer>
 #include <QPushButton>
 #include <QScreen>
+#include <QSet>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTextBlock>
@@ -48,7 +52,10 @@
 #include <QTextCursor>
 #include <QTextDocument>
 #include <QToolButton>
+#include <QTreeWidget>
 #include <QUuid>
+
+#include <functional>
 
 class TestNoteManager : public QObject
 {
@@ -156,12 +163,12 @@ private slots:
         QCOMPARE(visibleDockRails(), 0);
         QVERIFY(visibleWindowFor(id));
 
-        // Archiving a docked note must clear the dock state and remove the rail.
+        // Storing a docked note in the library clears the dock state and removes the rail.
         QVERIFY(manager.dockNote(id, DockEdge::Right, screen->name()));
         QCOMPARE(visibleDockRails(), 1);
-        manager.archiveNote(id);
+        manager.storeNote(id);
         QCOMPARE(manager.notes().first().dockEdge, DockEdge::None);
-        QVERIFY(manager.notes().first().archived);
+        QVERIFY(manager.notes().first().inLibrary);
         QCOMPARE(visibleDockRails(), 0);
     }
 
@@ -672,7 +679,7 @@ private slots:
         QCOMPARE(reloaded.first().hidden, false);
     }
 
-    void archiveRestore()
+    void libraryStoreAndRestore()
     {
         QTemporaryDir directory;
         QVERIFY(directory.isValid());
@@ -682,13 +689,13 @@ private slots:
         manager.load();
         const QString id = manager.notes().first().id;
 
-        manager.archiveNote(id);
-        QCOMPARE(manager.archivedCount(), 1);
-        QCOMPARE(store.loadAll().first().archived, true);
+        manager.storeNote(id);
+        QCOMPARE(manager.libraryCount(), 1);
+        QCOMPARE(store.loadAll().first().inLibrary, true);
 
         manager.restoreNote(id);
-        QCOMPARE(manager.archivedCount(), 0);
-        QCOMPARE(store.loadAll().first().archived, false);
+        QCOMPARE(manager.libraryCount(), 0);
+        QCOMPARE(store.loadAll().first().inLibrary, false);
     }
 
     void deleteSuccessAndFailure()
@@ -728,7 +735,7 @@ private slots:
             QVERIFY(QFile::setPermissions(path,
                                           QFileDevice::ReadOwner | QFileDevice::WriteOwner));
     }
-    void archiveEmptyNoteDeletesWithoutEnteringArchive()
+    void emptyNoteStoreDeletesWithoutEnteringLibrary()
     {
         QTemporaryDir directory;
         QVERIFY(directory.isValid());
@@ -746,15 +753,15 @@ private slots:
         QCOMPARE(manager.notes().size(), 1);
         QVERIFY(visibleWindowFor(empty.id));
 
-        manager.archiveNote(empty.id);
+        manager.storeNote(empty.id);
         QCOMPARE(manager.notes().size(), 0);
-        QCOMPARE(manager.archivedCount(), 0);
+        QCOMPARE(manager.libraryCount(), 0);
         QVERIFY(store.loadAll().isEmpty());
         QApplication::processEvents();
         QVERIFY(!visibleWindowFor(empty.id));
     }
 
-    void archiveNoteIgnoresStaleAttachmentWhenContentEmpty()
+    void storeNoteIgnoresStaleAttachmentWhenContentEmpty()
     {
         QTemporaryDir directory;
         QVERIFY(directory.isValid());
@@ -771,13 +778,13 @@ private slots:
 
         NoteManager manager(&store, &settings);
         manager.load();
-        manager.archiveNote(empty.id);
+        manager.storeNote(empty.id);
         QCOMPARE(manager.notes().size(), 0);
-        QCOMPARE(manager.archivedCount(), 0);
+        QCOMPARE(manager.libraryCount(), 0);
         QVERIFY(store.loadAll().isEmpty());
     }
 
-    void archiveUsesLatestFlushedEditorContent()
+    void storeUsesLatestFlushedEditorContent()
     {
         QTemporaryDir directory;
         QVERIFY(directory.isValid());
@@ -798,14 +805,14 @@ private slots:
         QVERIFY(window);
         NoteEditor *editor = window->findChild<NoteEditor *>();
         QVERIFY(editor);
-        // Clear in the editor and archive before the 500 ms save timer fires:
+        // Clear in the editor and store before the 500 ms save timer fires:
         // the flushed snapshot is empty, so the note must be deleted.
         editor->clear();
-        manager.archiveNote(filled.id);
+        manager.storeNote(filled.id);
         QCOMPARE(manager.notes().size(), 0);
         QVERIFY(store.loadAll().isEmpty());
 
-        // A brand-new empty note with unsaved typing must be archived, not lost.
+        // A brand-new empty note with unsaved typing must be stored, not lost.
         manager.createNote();
         QCOMPARE(manager.notes().size(), 1);
         const QString id = manager.notes().first().id;
@@ -814,12 +821,12 @@ private slots:
         NoteEditor *newEditor = newWindow->findChild<NoteEditor *>();
         QVERIFY(newEditor);
         newEditor->insertPlainText(QStringLiteral("刚刚输入"));
-        manager.archiveNote(id);
-        QCOMPARE(manager.archivedCount(), 1);
-        const QList<Note> archived = store.loadAll();
-        QCOMPARE(archived.size(), 1);
-        QVERIFY(archived.first().archived);
-        QVERIFY(archived.first().plainText.contains(QStringLiteral("刚刚输入")));
+        manager.storeNote(id);
+        QCOMPARE(manager.libraryCount(), 1);
+        const QList<Note> library = store.loadAll();
+        QCOMPARE(library.size(), 1);
+        QVERIFY(library.first().inLibrary);
+        QVERIFY(library.first().plainText.contains(QStringLiteral("刚刚输入")));
     }
 
     void emptyNotesSkipDeleteConfirmation()
@@ -2011,7 +2018,7 @@ private slots:
         QCOMPARE(recallEdit->keySequence(), QKeySequence(QStringLiteral("Ctrl+I")));
     }
 
-    void recallWindowAnswersAndRestoresArchivedNote()
+    void recallWindowAnswersAndRestoresLibraryNote()
     {
         MockHttpServer server;
         QVERIFY(server.listen());
@@ -2049,7 +2056,7 @@ private slots:
         note.createdAt = QDateTime::fromString(QStringLiteral("2026-12-21T10:00:00"),
                                                Qt::ISODate);
         note.updatedAt = note.createdAt;
-        note.archived = true;
+        note.inLibrary = true;
         note.hidden = true;
         note.contentHtml = QStringLiteral("<p>SQLite 存储迁移讨论</p>");
         note.plainText = QStringLiteral("SQLite 存储迁移讨论");
@@ -2106,13 +2113,266 @@ private slots:
         openButton->click();
         QApplication::processEvents();
         QVERIFY(visibleWindowFor(note.id));
-        bool archived = true;
+        bool inLibrary = true;
         for (const Note &candidate : manager.notes()) {
             if (candidate.id == note.id)
-                archived = candidate.archived;
+                inLibrary = candidate.inLibrary;
         }
-        QVERIFY(!archived);
+        QVERIFY(!inLibrary);
         QVERIFY(!recallWindow->isVisible());
+    }
+
+    void libraryWindowShowsFolderTreeAndFiltersNotes()
+    {
+        NoteTopBar bar;
+        bool hasStoreButton = false;
+        for (QToolButton *button : bar.findChildren<QToolButton *>()) {
+            if (button->toolTip() == QStringLiteral("入库")) {
+                hasStoreButton = true;
+                break;
+            }
+        }
+        QVERIFY(hasStoreButton);
+
+        auto makeLibraryNote = [](const QString &title, const QString &location) {
+            Note note;
+            note.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+            note.inLibrary = true;
+            note.location = location;
+            note.plainText = title;
+            note.createdAt = QDateTime::currentDateTime();
+            note.updatedAt = note.createdAt;
+            return note;
+        };
+        const Note diary = makeLibraryNote(QStringLiteral("学习日记"), QStringLiteral("学习日记"));
+        const Note grammar = makeLibraryNote(QStringLiteral("语法"), QStringLiteral("英语/语法"));
+        const Note tense =
+            makeLibraryNote(QStringLiteral("时态"), QStringLiteral("英语/语法/时态"));
+        const Note project = makeLibraryNote(QStringLiteral("项目"), QStringLiteral("实习/Project"));
+        const Note loose = makeLibraryNote(QStringLiteral("未分类笔记"), QString());
+
+        LibraryWindow window;
+        window.setNotes({diary, grammar, tense, project, loose});
+        window.show();
+        QApplication::processEvents();
+        QCOMPARE(window.windowTitle(), QStringLiteral("便签库"));
+        auto *tree = window.findChild<QTreeWidget *>(QStringLiteral("libraryFolderTree"));
+        auto *countLabel = window.findChild<QLabel *>(QStringLiteral("libraryCountLabel"));
+        QVERIFY(tree);
+        QVERIFY(countLabel);
+        QCOMPARE(countLabel->text(), QStringLiteral("5 张"));
+
+        auto findItem = [tree](const QString &prefix) {
+            std::function<QTreeWidgetItem *(QTreeWidgetItem *)> walk =
+                [&walk, &prefix](QTreeWidgetItem *item) -> QTreeWidgetItem * {
+                if (item->text(0).startsWith(prefix))
+                    return item;
+                for (int i = 0; i < item->childCount(); ++i) {
+                    if (QTreeWidgetItem *found = walk(item->child(i)))
+                        return found;
+                }
+                return nullptr;
+            };
+            for (int i = 0; i < tree->topLevelItemCount(); ++i) {
+                if (QTreeWidgetItem *found = walk(tree->topLevelItem(i)))
+                    return found;
+            }
+            return static_cast<QTreeWidgetItem *>(nullptr);
+        };
+        auto visibleIds = [&window] {
+            QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+            QApplication::processEvents();
+            QSet<QString> ids;
+            for (QWidget *row : window.findChildren<QWidget *>(QStringLiteral("libraryNoteRow"))) {
+                if (row->isVisible())
+                    ids.insert(row->property("noteId").toString());
+            }
+            return ids;
+        };
+
+        QTreeWidgetItem *allItem = findItem(QStringLiteral("全部便签 (5)"));
+        QTreeWidgetItem *diaryItem = findItem(QStringLiteral("学习日记 (1)"));
+        QTreeWidgetItem *englishItem = findItem(QStringLiteral("英语 (2)"));
+        QTreeWidgetItem *grammarItem = findItem(QStringLiteral("语法 (2)"));
+        QTreeWidgetItem *tenseItem = findItem(QStringLiteral("时态 (1)"));
+        QTreeWidgetItem *internItem = findItem(QStringLiteral("实习 (1)"));
+        QTreeWidgetItem *looseItem = findItem(QStringLiteral("未分类 (1)"));
+        QVERIFY(allItem);
+        QVERIFY(diaryItem);
+        QVERIFY(englishItem);
+        QVERIFY(grammarItem);
+        QVERIFY(tenseItem);
+        QVERIFY(internItem);
+        QVERIFY(looseItem);
+        QCOMPARE(grammarItem->parent(), englishItem);
+        QCOMPARE(tenseItem->parent(), grammarItem);
+        QCOMPARE(visibleIds(),
+                 QSet<QString>({diary.id, grammar.id, tense.id, project.id, loose.id}));
+
+        tree->setCurrentItem(grammarItem);
+        QApplication::processEvents();
+        QCOMPARE(countLabel->text(), QStringLiteral("2 张"));
+        QCOMPARE(visibleIds(), QSet<QString>({grammar.id, tense.id}));
+        tree->setCurrentItem(internItem);
+        QApplication::processEvents();
+        QCOMPARE(visibleIds(), QSet<QString>({project.id}));
+        tree->setCurrentItem(looseItem);
+        QApplication::processEvents();
+        QCOMPARE(visibleIds(), QSet<QString>({loose.id}));
+        tree->setCurrentItem(diaryItem);
+        QApplication::processEvents();
+        QCOMPARE(visibleIds(), QSet<QString>({diary.id}));
+
+        // Rebuilding with new notes keeps a nested folder selected and expands
+        // the ancestor chain needed to show it.
+        tree->setCurrentItem(grammarItem);
+        QApplication::processEvents();
+        const Note voice = makeLibraryNote(QStringLiteral("语态"), QStringLiteral("英语/语法/语态"));
+        window.setNotes({diary, grammar, tense, project, loose, voice});
+        QApplication::processEvents();
+        QTreeWidgetItem *current = tree->currentItem();
+        QVERIFY(current);
+        QCOMPARE(current->text(0), QStringLiteral("语法 (3)"));
+        QCOMPARE(countLabel->text(), QStringLiteral("3 张"));
+        QCOMPARE(visibleIds(), QSet<QString>({grammar.id, tense.id, voice.id}));
+        QVERIFY(current->parent() && current->parent()->isExpanded());
+        window.close();
+    }
+
+    void libraryFolderImportPreservesLocationsAndSkipsBrokenImages()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        NoteStore store(directory.path() + QStringLiteral("/data"));
+        Settings settings(directory.path() + QStringLiteral("/DNote.conf"));
+        settings.setFirstRun(false);
+        Note seed;
+        seed.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        seed.createdAt = QDateTime::currentDateTime();
+        seed.updatedAt = seed.createdAt;
+        seed.contentHtml = QStringLiteral("<p>seed</p>");
+        seed.plainText = QStringLiteral("seed");
+        QVERIFY(store.save(seed));
+
+        NoteManager manager(&store, &settings);
+        manager.load();
+        const QString rootPath = directory.path() + QStringLiteral("/yuque");
+        QVERIFY(QDir().mkpath(rootPath + QStringLiteral("/英语/阅读_files")));
+        QVERIFY(QDir().mkpath(rootPath + QStringLiteral("/英语/语法")));
+        QVERIFY(QDir().mkpath(rootPath + QStringLiteral("/学习日记/2026")));
+        QImage image(12, 10, QImage::Format_ARGB32);
+        image.fill(Qt::magenta);
+        QVERIFY(image.save(rootPath + QStringLiteral("/英语/阅读_files/pic.png")));
+        auto writeText = [](const QString &path, const QString &text) {
+            QFile file(path);
+            if (!file.open(QIODevice::WriteOnly))
+                return false;
+            file.write(text.toUtf8());
+            file.close();
+            return true;
+        };
+        QVERIFY(writeText(rootPath + QStringLiteral("/英语/阅读.md"),
+                          QStringLiteral("# 阅读\n\n保留正文\n\n![pic](阅读_files/pic.png)\n")));
+        QVERIFY(writeText(rootPath + QStringLiteral("/英语/语法/基础.md"),
+                          QStringLiteral("# 基础\n\n语法正文\n\n![坏图](missing.png)\n\n"
+                                         "[附件](deck.pptx)\n")));
+        QVERIFY(writeText(rootPath + QStringLiteral("/英语/语法/deck.pptx"),
+                          QStringLiteral("not copied")));
+        QVERIFY(writeText(rootPath + QStringLiteral("/学习日记/2026/计划.md"),
+                          QStringLiteral("# 计划\n\n学习计划正文\n")));
+
+        manager.importMarkdownFolderToLibrary(rootPath);
+        QPointer<TransferProgressDialog> dialog;
+        for (QWidget *widget : QApplication::topLevelWidgets()) {
+            if (auto *candidate = qobject_cast<TransferProgressDialog *>(widget);
+                candidate && candidate->isVisible()) {
+                dialog = candidate;
+                break;
+            }
+        }
+        QVERIFY(dialog);
+        QTRY_VERIFY_WITH_TIMEOUT(dialog->isFinished(), 8000);
+        QCOMPARE(dialog->count(), 3);
+        for (int i = 0; i < dialog->count(); ++i)
+            QCOMPARE(dialog->statusAt(i), TransferProgressDialog::Status::Success);
+        QCOMPARE(dialog->footerText(), QStringLiteral("导入完成"));
+        QCOMPARE(manager.libraryCount(), 3);
+        QCOMPARE(manager.activeCount(), 1);
+
+        QString readingId;
+        QString grammarId;
+        QString planId;
+        auto anyWindowForId = [](const QString &id) {
+            for (QWidget *widget : QApplication::topLevelWidgets()) {
+                if (auto *window = qobject_cast<NoteWindow *>(widget);
+                    window && window->note().id == id) {
+                    return true;
+                }
+            }
+            return false;
+        };
+        for (const Note &note : manager.notes()) {
+            if (note.plainText.contains(QStringLiteral("保留正文"))) {
+                readingId = note.id;
+                QCOMPARE(note.inLibrary, true);
+                QCOMPARE(note.location, QStringLiteral("英语"));
+                QCOMPARE(note.attachments.size(), 1);
+                QVERIFY(QFileInfo::exists(note.attachments.first()));
+                QVERIFY(!anyWindowForId(note.id));
+            } else if (note.plainText.contains(QStringLiteral("语法正文"))) {
+                grammarId = note.id;
+                QCOMPARE(note.inLibrary, true);
+                QCOMPARE(note.location, QStringLiteral("英语/语法"));
+                QVERIFY(note.attachments.isEmpty());
+                QVERIFY(note.contentHtml.contains(QStringLiteral("语法正文")));
+                QVERIFY(!anyWindowForId(note.id));
+            } else if (note.plainText.contains(QStringLiteral("学习计划正文"))) {
+                planId = note.id;
+                QCOMPARE(note.inLibrary, true);
+                QCOMPARE(note.location, QStringLiteral("学习日记/2026"));
+                QVERIFY(!anyWindowForId(note.id));
+            }
+        }
+        QVERIFY(!readingId.isEmpty());
+        QVERIFY(!grammarId.isEmpty());
+        QVERIFY(!planId.isEmpty());
+
+        QStringList copiedFiles;
+        QDirIterator files(store.attachmentsRoot(), QDir::Files, QDirIterator::Subdirectories);
+        while (files.hasNext())
+            copiedFiles.append(files.next());
+        QCOMPARE(copiedFiles.size(), 1);
+        QVERIFY(!copiedFiles.first().endsWith(QStringLiteral(".pptx")));
+
+        auto *viewButton =
+            dialog->findChild<QPushButton *>(QStringLiteral("transferViewButton"));
+        QVERIFY(viewButton);
+        QVERIFY(viewButton->isVisible());
+        viewButton->click();
+        QApplication::processEvents();
+        LibraryWindow *libraryWindow = nullptr;
+        for (QWidget *widget : QApplication::topLevelWidgets()) {
+            if (auto *candidate = qobject_cast<LibraryWindow *>(widget);
+                candidate && candidate->isVisible()) {
+                libraryWindow = candidate;
+                break;
+            }
+        }
+        QVERIFY(libraryWindow);
+        auto *tree = libraryWindow->findChild<QTreeWidget *>(QStringLiteral("libraryFolderTree"));
+        QVERIFY(tree);
+        bool hasEnglish = false;
+        bool hasDiary = false;
+        for (int i = 0; i < tree->topLevelItemCount(); ++i) {
+            const QString text = tree->topLevelItem(i)->text(0);
+            if (text == QStringLiteral("英语 (2)"))
+                hasEnglish = true;
+            if (text == QStringLiteral("学习日记 (1)"))
+                hasDiary = true;
+        }
+        QVERIFY(hasEnglish);
+        QVERIFY(hasDiary);
+        libraryWindow->close();
     }
 };
 

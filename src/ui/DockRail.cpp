@@ -528,14 +528,14 @@ void DockRail::mousePressEvent(QMouseEvent *event)
             QMenu menu(this);
             const QString id = m_tabs.at(index).id;
             QAction *expand = menu.addAction(QStringLiteral("展开便签"));
-            QAction *archive = menu.addAction(QStringLiteral("完成并归档"));
+            QAction *store = menu.addAction(QStringLiteral("入库"));
             menu.addSeparator();
             QAction *remove = menu.addAction(QStringLiteral("永久删除"));
             QAction *chosen = menu.exec(event->globalPosition().toPoint());
             if (chosen == expand)
                 emit expandRequested(id);
-            else if (chosen == archive)
-                emit archiveRequested(id);
+            else if (chosen == store)
+                emit storeRequested(id);
             else if (chosen == remove)
                 emit deleteRequested(id);
             event->accept();
