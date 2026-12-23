@@ -8,6 +8,8 @@
 #include "NoteStore.h"
 #include "mockhttpserver.h"
 
+#include <QElapsedTimer>
+#include <QEventLoop>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -15,6 +17,7 @@
 #include <QSet>
 #include <QSignalSpy>
 #include <QSqlDatabase>
+#include <QTimer>
 #include <QSqlError>
 #include <QSqlQuery>
 #include <QTemporaryDir>
@@ -473,10 +476,14 @@ private slots:
         QVERIFY(prompt.contains(QStringLiteral("summary")));
         QVERIFY(prompt.contains(QStringLiteral("event_time")));
         QVERIFY(prompt.contains(QStringLiteral("JSON")));
+        QVERIFY(prompt.contains(QStringLiteral("location")));
+        QVERIFY(prompt.contains(QStringLiteral("分类")));
+        QVERIFY(prompt.contains(QStringLiteral("短文")));
 
         MemoryExtractionInput input;
         input.key = QStringLiteral("note-1#1");
         input.title = QStringLiteral("标题");
+        input.location = QStringLiteral("英语");
         input.text = QStringLiteral("今天的会议\n讨论了记忆系统");
         input.createdAt = QDateTime::fromString(QStringLiteral("2026-12-21T10:00:00"),
                                                 Qt::ISODate);
@@ -488,6 +495,8 @@ private slots:
         QCOMPARE(notes.size(), 1);
         QCOMPARE(notes.at(0).toObject().value(QStringLiteral("note_id")).toString(),
                  QStringLiteral("note-1#1"));
+        QCOMPARE(notes.at(0).toObject().value(QStringLiteral("location")).toString(),
+                 QStringLiteral("英语"));
         QCOMPARE(notes.at(0).toObject().value(QStringLiteral("part")).toString(),
                  QStringLiteral("1/2"));
 
@@ -528,6 +537,73 @@ private slots:
             parseMemoryExtractionResponse(QStringLiteral("not json"), {QStringLiteral("a")});
         QVERIFY(!malformed.ok);
         QVERIFY(!malformed.error.isEmpty());
+    }
+
+    void extractorSendsLocationAndReextractsVersionOneNotes()
+    {
+        MockHttpServer server;
+        QVERIFY(server.listen());
+        server.responder = [](const QByteArray &body) {
+            return MockResponse{200, memoryResponseForRequestBody(body).toUtf8(),
+                                QByteArray(), 0};
+        };
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const QString configPath = directory.path() + QStringLiteral("/opencode.json");
+        const QString selectionPath = directory.path() + QStringLiteral("/ai.json");
+        writeProviderConfig(configPath, server.port());
+        writeSelection(selectionPath);
+
+        NoteStore notes(directory.path() + QStringLiteral("/data"));
+        Note note = makeNote(QStringLiteral(
+            "The sixth passage-What I choose.\n在数学考试中碰到很难的题，我们可以选择先跳过。"));
+        note.location = QStringLiteral("英语");
+        QVERIFY(notes.save(note));
+        MemoryStore store(notes.databasePath());
+        MemoryItem oldMemory;
+        oldMemory.kind = MemoryKind::Episode;
+        oldMemory.title = QStringLiteral("旧摘要");
+        oldMemory.content = QStringLiteral("数学考试相关内容");
+        QString error;
+        QVERIFY2(store.replaceNoteMemories(note.id, MemoryStore::contentHash(note.plainText),
+                                            {oldMemory}, QDateTime::currentDateTime(), 1, &error),
+                 qPrintable(error));
+        // Extractor version 2 invalidates old derived memories so the note is
+        // picked up automatically on the next organize trigger.
+        QCOMPARE(kMemoryExtractorVersion, 2);
+        QVERIFY(store.isNotePending(note));
+        QCOMPARE(store.pendingNotes({note}).size(), 1);
+
+        MemoryExtractor extractor(&store);
+        extractor.setOpenCodeConfigPath(configPath);
+        extractor.setSelectionStorePath(selectionPath);
+        QSignalSpy finishedSpy(&extractor, &MemoryExtractor::finished);
+        extractor.extractNotes({note});
+        QTRY_COMPARE_WITH_TIMEOUT(finishedSpy.count(), 1, 3000);
+        QCOMPARE(server.requests.size(), 1);
+        const QJsonObject request = requestJson(server);
+        const QJsonArray messages = request.value(QStringLiteral("messages")).toArray();
+        QVERIFY(messages.size() == 2);
+        const QString systemPrompt =
+            messages.at(0).toObject().value(QStringLiteral("content")).toString();
+        QVERIFY(systemPrompt.contains(QStringLiteral("location")));
+        QVERIFY(systemPrompt.contains(QStringLiteral("分类")));
+        const QString user = messages.at(1).toObject()
+                                 .value(QStringLiteral("content")).toString();
+        const QJsonObject payload = QJsonDocument::fromJson(user.toUtf8()).object();
+        const QJsonArray inputs = payload.value(QStringLiteral("notes")).toArray();
+        QCOMPARE(inputs.size(), 1);
+        const QJsonObject input = inputs.first().toObject();
+        QCOMPARE(input.value(QStringLiteral("note_id")).toString(), note.id);
+        QCOMPARE(input.value(QStringLiteral("location")).toString(), QStringLiteral("英语"));
+        QCOMPARE(input.value(QStringLiteral("title")).toString(),
+                 QStringLiteral("The sixth passage-What I choose."));
+
+        QVERIFY(!store.isNotePending(note));
+        const QList<MemoryItem> memories = store.loadMemories(note.id);
+        QVERIFY(!memories.isEmpty());
+        QVERIFY(!memories.first().content.contains(QStringLiteral("数学考试相关内容")));
+        QVERIFY(memories.first().content.contains(QStringLiteral("摘要:")));
     }
 
     void extractorBatchesSkipsUnchangedAndReplacesOnEdit()
@@ -999,6 +1075,55 @@ private slots:
         QVERIFY(stats.lastError.isEmpty());
     }
 
+    void extractorKeepsMainThreadResponsiveWhileExtracting()
+    {
+        MockHttpServer server;
+        QVERIFY(server.listen());
+        server.responder = [](const QByteArray &body) {
+            return MockResponse{200, memoryResponseForRequestBody(body).toUtf8(),
+                                QByteArray(), 500};
+        };
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const QString configPath = directory.path() + QStringLiteral("/opencode.json");
+        const QString selectionPath = directory.path() + QStringLiteral("/ai.json");
+        writeProviderConfig(configPath, server.port());
+        writeSelection(selectionPath);
+
+        NoteStore notes(directory.path() + QStringLiteral("/data"));
+        Note note = makeNote(QStringLiteral("后台线程响应测试"));
+        QVERIFY(notes.save(note));
+        MemoryStore store(notes.databasePath());
+        MemoryExtractor extractor(&store);
+        extractor.setOpenCodeConfigPath(configPath);
+        extractor.setSelectionStorePath(selectionPath);
+        QSignalSpy finishedSpy(&extractor, &MemoryExtractor::finished);
+
+        QElapsedTimer callTimer;
+        callTimer.start();
+        extractor.extractNotes({note});
+        QVERIFY2(callTimer.elapsed() < 500,
+                 qPrintable(QStringLiteral("extractNotes blocked: %1 ms").arg(callTimer.elapsed())));
+        QTRY_COMPARE_WITH_TIMEOUT(server.requests.size(), 1, 1500);
+        QVERIFY(extractor.isActive());
+
+        // The UI thread event loop remains responsive while the delayed model
+        // response is still pending in the worker thread.
+        QElapsedTimer timer;
+        timer.start();
+        QEventLoop loop;
+        QTimer::singleShot(50, &loop, &QEventLoop::quit);
+        loop.exec();
+        QVERIFY2(timer.elapsed() < 300,
+                 qPrintable(QStringLiteral("main loop stalled: %1 ms").arg(timer.elapsed())));
+        QVERIFY(extractor.isActive());
+
+        QTRY_COMPARE_WITH_TIMEOUT(finishedSpy.count(), 1, 3000);
+        QVERIFY(!extractor.isActive());
+        QVERIFY(!store.isNotePending(note));
+        QVERIFY(store.loadMemories(note.id).size() == 2);
+    }
+
     void extractorKeepsSmallPendingBacklogSerial()
     {
         MockHttpServer server;
@@ -1044,8 +1169,8 @@ private slots:
         QSignalSpy changedSpy(&extractor, &MemoryExtractor::changed);
         QSignalSpy finishedSpy(&extractor, &MemoryExtractor::finished);
         extractor.extractNotes(all);
-        QVERIFY(extractor.isActive());
-        QVERIFY(changedSpy.count() >= 1);
+        QTRY_VERIFY_WITH_TIMEOUT(extractor.isActive(), 1000);
+        QTRY_VERIFY_WITH_TIMEOUT(changedSpy.count() >= 1, 1000);
         QTRY_COMPARE_WITH_TIMEOUT(server.requests.size(), 1, 300);
         QTest::qWait(100);
         QCOMPARE(server.requests.size(), 1);
@@ -1112,7 +1237,9 @@ private slots:
 
         NoteStore notes(directory.path() + QStringLiteral("/data"));
         QList<Note> many;
-        for (int i = 0; i < 36; ++i) {
+        const int batchCount = MemoryExtractor::kMaxConcurrentAgents + 1;
+        const int noteCount = MemoryExtractor::kMaxConcurrentAgents * 8 + 1;
+        for (int i = 0; i < noteCount; ++i) {
             Note note = makeNote(QStringLiteral("并发上限便签 %1").arg(i));
             QVERIFY(notes.save(note));
             many.append(note);
@@ -1126,15 +1253,15 @@ private slots:
 
         extractor.extractNotes(many);
         QTRY_COMPARE_WITH_TIMEOUT(server.requests.size(),
-                                  MemoryExtractor::kMaxConcurrentAgents, 500);
+                                  MemoryExtractor::kMaxConcurrentAgents, 1000);
         QCOMPARE(server.requests.size(), MemoryExtractor::kMaxConcurrentAgents);
         QTest::qWait(100);
         QCOMPARE(server.requests.size(), MemoryExtractor::kMaxConcurrentAgents);
         QCOMPARE(finishedSpy.count(), 0);
-        QTRY_COMPARE_WITH_TIMEOUT(finishedSpy.count(), 1, 5000);
-        // 36 notes in batches of at most eight pieces need five requests:
-        // four concurrent agents followed by one dynamically scheduled batch.
-        QCOMPARE(server.requests.size(), 5);
+        QTRY_COMPARE_WITH_TIMEOUT(finishedSpy.count(), 1, 8000);
+        // kMaxConcurrentAgents full batches plus one tail batch are sent with
+        // the configured concurrency ceiling and dynamic refill.
+        QCOMPARE(server.requests.size(), batchCount);
         QVERIFY(store.pendingNotes(many).isEmpty());
         QSet<QString> uniqueKeys;
         int totalKeys = 0;
@@ -1144,8 +1271,8 @@ private slots:
                 ++totalKeys;
             }
         }
-        QCOMPARE(totalKeys, 36);
-        QCOMPARE(uniqueKeys.size(), 36);
+        QCOMPARE(totalKeys, noteCount);
+        QCOMPARE(uniqueKeys.size(), noteCount);
     }
 
     void extractorMultiAgentIsolatesParseFailureAndAutoRetries()
@@ -1205,8 +1332,10 @@ private slots:
         QVERIFY(failedFirstBatch);
         QCOMPARE(server.requests.size(), 3);
         QCOMPARE(calls, 3);
-        QCOMPARE(requestNoteKeys(server.requests.at(0)).size(), 8);
-        QCOMPARE(requestNoteKeys(server.requests.at(1)).size(), 2);
+        const int firstBatchSize = requestNoteKeys(server.requests.at(0)).size();
+        const int secondBatchSize = requestNoteKeys(server.requests.at(1)).size();
+        QVERIFY((firstBatchSize == 8 && secondBatchSize == 2)
+                || (firstBatchSize == 2 && secondBatchSize == 8));
         // Only the eight failed notes were retried; the already committed
         // batch was skipped and all notes are complete with no error left.
         QCOMPARE(requestNoteKeys(server.requests.at(2)).size(), 8);

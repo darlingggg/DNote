@@ -6,6 +6,7 @@
 #include "IconButton.h"
 #include "IconFactory.h"
 #include "LibraryWindow.h"
+#include "NewNoteLocationDialog.h"
 #include "NoteEditor.h"
 #include "NoteManager.h"
 #include "NoteStore.h"
@@ -40,7 +41,10 @@
 #include <QLabel>
 #include <QLayout>
 #include <QLineEdit>
+#include <QListWidget>
+#include <QMessageBox>
 #include <QMouseEvent>
+#include <QPalette>
 #include <QPointer>
 #include <QPushButton>
 #include <QScreen>
@@ -51,11 +55,45 @@
 #include <QTextBrowser>
 #include <QTextCursor>
 #include <QTextDocument>
+#include <QTimer>
 #include <QToolButton>
 #include <QTreeWidget>
 #include <QUuid>
 
 #include <functional>
+
+namespace {
+
+struct ScopedApplicationPalette
+{
+    explicit ScopedApplicationPalette(const QPalette &palette)
+        : original(QApplication::palette())
+    {
+        QApplication::setPalette(palette);
+    }
+
+    ~ScopedApplicationPalette()
+    {
+        QApplication::setPalette(original);
+    }
+
+    QPalette original;
+};
+
+QPalette darkTestPalette()
+{
+    QPalette palette;
+    palette.setColor(QPalette::Window, QColor(QStringLiteral("#202020")));
+    palette.setColor(QPalette::WindowText, Qt::white);
+    palette.setColor(QPalette::Base, QColor(QStringLiteral("#303030")));
+    palette.setColor(QPalette::Text, Qt::white);
+    palette.setColor(QPalette::Button, QColor(QStringLiteral("#303030")));
+    palette.setColor(QPalette::ButtonText, Qt::white);
+    palette.setColor(QPalette::PlaceholderText, QColor(QStringLiteral("#D0D0D0")));
+    return palette;
+}
+
+} // namespace
 
 class TestNoteManager : public QObject
 {
@@ -696,6 +734,499 @@ private slots:
         manager.restoreNote(id);
         QCOMPARE(manager.libraryCount(), 0);
         QCOMPARE(store.loadAll().first().inLibrary, false);
+    }
+
+    void libraryWindowViewKeepsNoteInLibrary()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        NoteStore store(directory.path());
+        Settings settings(directory.path() + QStringLiteral("/DNote.conf"));
+        settings.setFirstRun(false);
+        Note libraryNote;
+        libraryNote.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        libraryNote.inLibrary = true;
+        libraryNote.location = QStringLiteral("英语/语法");
+        libraryNote.createdAt = QDateTime::currentDateTime();
+        libraryNote.updatedAt = libraryNote.createdAt;
+        libraryNote.contentHtml = QStringLiteral("<p>语法笔记</p>");
+        libraryNote.plainText = QStringLiteral("语法笔记");
+        QVERIFY(store.save(libraryNote));
+
+        NoteManager manager(&store, &settings);
+        manager.load();
+        QCOMPARE(manager.libraryCount(), 1);
+        QCOMPARE(manager.activeCount(), 0);
+        QVERIFY(!visibleWindowFor(libraryNote.id));
+
+        manager.showLibrary();
+        LibraryWindow *libraryWindow = nullptr;
+        for (QWidget *widget : QApplication::topLevelWidgets()) {
+            if (auto *candidate = qobject_cast<LibraryWindow *>(widget);
+                candidate && candidate->isVisible()) {
+                libraryWindow = candidate;
+                break;
+            }
+        }
+        QVERIFY(libraryWindow);
+        auto *viewButton =
+            libraryWindow->findChild<QToolButton *>(QStringLiteral("libraryViewButton"));
+        auto *restoreButton =
+            libraryWindow->findChild<QToolButton *>(QStringLiteral("libraryRestoreButton"));
+        QVERIFY(viewButton);
+        QCOMPARE(viewButton->text(), QStringLiteral("查看"));
+        QVERIFY(!restoreButton);
+
+        QSignalSpy viewSpy(libraryWindow, &LibraryWindow::viewRequested);
+        viewButton->click();
+        QApplication::processEvents();
+        QCOMPARE(viewSpy.count(), 1);
+        QCOMPARE(viewSpy.takeFirst().at(0).toString(), libraryNote.id);
+        NoteWindow *window = visibleWindowFor(libraryNote.id);
+        QVERIFY(window);
+        QVERIFY(!window->isEditing());
+        QCOMPARE(manager.libraryCount(), 1);
+        QCOMPARE(manager.activeCount(), 0);
+        Note stored = store.loadAll().first();
+        QCOMPARE(stored.inLibrary, true);
+        QCOMPARE(stored.location, QStringLiteral("英语/语法"));
+        // Opening a view window must not write the note or change its timestamp.
+        QCOMPARE(stored.updatedAt, libraryNote.updatedAt);
+
+        // Saving edits inside the view window keeps the note in its folder and
+        // refreshes the visible library row without rebuilding the whole tree.
+        auto rowFor = [libraryWindow](const QString &id) -> QWidget * {
+            for (QWidget *row : libraryWindow->findChildren<QWidget *>(
+                     QStringLiteral("libraryNoteRow"))) {
+                if (row->isVisible() && row->property("noteId").toString() == id)
+                    return row;
+            }
+            return nullptr;
+        };
+        QWidget *row = rowFor(libraryNote.id);
+        QVERIFY(row);
+        auto *titleLabel = row->findChild<QLabel *>(QStringLiteral("libraryNoteTitle"));
+        auto *metaLabel = row->findChild<QLabel *>(QStringLiteral("libraryNoteMeta"));
+        QVERIFY(titleLabel);
+        QVERIFY(metaLabel);
+        QCOMPARE(titleLabel->text(), QStringLiteral("语法笔记"));
+        NoteEditor *editor = window->findChild<NoteEditor *>();
+        QVERIFY(editor);
+        window->setEditing(true);
+        editor->setFocus();
+        QApplication::processEvents();
+        QTest::keyClicks(editor, QStringLiteral(" renamed"));
+        window->flushSave();
+        QApplication::processEvents();
+        stored = store.loadAll().first();
+        QVERIFY(stored.plainText.contains(QStringLiteral("renamed")));
+        QCOMPARE(stored.inLibrary, true);
+        QCOMPARE(stored.location, QStringLiteral("英语/语法"));
+        QVERIFY(titleLabel->text().contains(QStringLiteral("renamed")));
+        QVERIFY(metaLabel->text().contains(QStringLiteral("英语/语法")));
+
+        // The window's own hide button hides the view without writing a
+        // desktop hidden flag into the library note.
+        QToolButton *hideButton = nullptr;
+        for (QToolButton *button : window->findChildren<QToolButton *>()) {
+            if (button->toolTip() == QStringLiteral("暂时收起")) {
+                hideButton = button;
+                break;
+            }
+        }
+        QVERIFY(hideButton);
+        hideButton->click();
+        QApplication::processEvents();
+        QVERIFY(!visibleWindowFor(libraryNote.id));
+        stored = store.loadAll().first();
+        QCOMPARE(stored.hidden, false);
+        QCOMPARE(stored.inLibrary, true);
+        QCOMPARE(stored.location, QStringLiteral("英语/语法"));
+
+        manager.showAll();
+        QApplication::processEvents();
+        QVERIFY(visibleWindowFor(libraryNote.id));
+        manager.hideAll();
+        QApplication::processEvents();
+        QVERIFY(!visibleWindowFor(libraryNote.id));
+        stored = store.loadAll().first();
+        QCOMPARE(stored.hidden, false);
+        QCOMPARE(stored.inLibrary, true);
+        manager.toggleNotes();
+        QApplication::processEvents();
+        QVERIFY(visibleWindowFor(libraryNote.id));
+
+        // Hitting the store button while already in the library closes only
+        // the view window and never creates a restore/undo path or toast.
+        for (QWidget *widget : QApplication::topLevelWidgets()) {
+            if (auto *toast = qobject_cast<Toast *>(widget))
+                toast->hide();
+        }
+        IconButton *storeButton = nullptr;
+        for (IconButton *button : window->findChildren<IconButton *>()) {
+            if (button->iconType() == IconType::CheckCircle) {
+                storeButton = button;
+                break;
+            }
+        }
+        QVERIFY(storeButton);
+        storeButton->click();
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        QApplication::processEvents();
+        QVERIFY(!visibleWindowFor(libraryNote.id));
+        bool hasStoreToast = false;
+        for (QWidget *widget : QApplication::topLevelWidgets()) {
+            auto *toast = qobject_cast<Toast *>(widget);
+            auto *label = toast && toast->isVisible()
+                ? toast->findChild<QLabel *>()
+                : nullptr;
+            if (label && label->text() == QStringLiteral("便签已入库"))
+                hasStoreToast = true;
+        }
+        QVERIFY(!hasStoreToast);
+        QCOMPARE(manager.libraryCount(), 1);
+        QCOMPARE(manager.activeCount(), 0);
+        stored = store.loadAll().first();
+        QCOMPARE(stored.inLibrary, true);
+        QCOMPARE(stored.location, QStringLiteral("英语/语法"));
+        libraryWindow->close();
+    }
+
+    void libraryViewEditReorganizesMemory()
+    {
+        MockHttpServer server;
+        QVERIFY(server.listen());
+        server.responder = [](const QByteArray &body) {
+            const QJsonObject request = QJsonDocument::fromJson(body).object();
+            const QJsonArray messages = request.value(QStringLiteral("messages")).toArray();
+            const QString user = messages.at(1).toObject()
+                                     .value(QStringLiteral("content")).toString();
+            const QJsonObject payload = QJsonDocument::fromJson(user.toUtf8()).object();
+            QJsonArray results;
+            for (const QJsonValue &value : payload.value(QStringLiteral("notes")).toArray()) {
+                const QString key = value.toObject()
+                                        .value(QStringLiteral("note_id")).toString();
+                QJsonArray memories;
+                memories.append(QJsonObject{{QStringLiteral("kind"), QStringLiteral("fact")},
+                                            {QStringLiteral("title"), QStringLiteral("整理结果")},
+                                            {QStringLiteral("content"), QStringLiteral("新记忆内容")}});
+                results.append(QJsonObject{
+                    {QStringLiteral("note_id"), key},
+                    {QStringLiteral("summary"), QStringLiteral("新摘要")},
+                    {QStringLiteral("event_time"), QJsonValue()},
+                    {QStringLiteral("keywords"), QJsonArray{QStringLiteral("新关键词")}},
+                    {QStringLiteral("memories"), memories}});
+            }
+            const QString content = QString::fromUtf8(
+                QJsonDocument(QJsonObject{{QStringLiteral("notes"), results}})
+                    .toJson(QJsonDocument::Compact));
+            return MockResponse{200, apiSuccessBody(content).toUtf8(), QByteArray(), 0};
+        };
+
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const QString configPath = directory.path() + QStringLiteral("/opencode.json");
+        const QString selectionPath = directory.path() + QStringLiteral("/ai.json");
+        QJsonObject options;
+        options.insert(QStringLiteral("baseURL"),
+                       QStringLiteral("http://127.0.0.1:%1/v1").arg(server.port()));
+        options.insert(QStringLiteral("apiKey"), QStringLiteral("test-key"));
+        QJsonObject provider;
+        provider.insert(QStringLiteral("name"), QStringLiteral("Good"));
+        provider.insert(QStringLiteral("npm"), QStringLiteral("@ai-sdk/openai-compatible"));
+        provider.insert(QStringLiteral("options"), options);
+        provider.insert(QStringLiteral("models"),
+                        QJsonObject{{QStringLiteral("model-a"), QJsonObject()}});
+        QFile configFile(configPath);
+        QVERIFY(configFile.open(QIODevice::WriteOnly));
+        configFile.write(QJsonDocument(QJsonObject{
+            {QStringLiteral("provider"),
+             QJsonObject{{QStringLiteral("good"), provider}}}}).toJson(QJsonDocument::Compact));
+        configFile.close();
+
+        NoteStore store(directory.path() + QStringLiteral("/data"));
+        Settings settings(directory.path() + QStringLiteral("/DNote.conf"));
+        settings.setFirstRun(false);
+        Note note;
+        note.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        note.createdAt = QDateTime::currentDateTime();
+        note.updatedAt = note.createdAt;
+        note.inLibrary = true;
+        note.location = QStringLiteral("学习/复习");
+        note.contentHtml = QStringLiteral("<p>原始记忆</p>");
+        note.plainText = QStringLiteral("原始记忆");
+        QVERIFY(store.save(note));
+        MemoryStore memoryStore(store.databasePath());
+        MemoryItem oldMemory;
+        oldMemory.kind = MemoryKind::Fact;
+        oldMemory.title = QStringLiteral("旧记忆");
+        oldMemory.content = QStringLiteral("旧记忆内容");
+        QString memoryError;
+        QVERIFY2(memoryStore.replaceNoteMemories(
+                     note.id, MemoryStore::contentHash(note.plainText), {oldMemory},
+                     QDateTime::currentDateTime(), kMemoryExtractorVersion, &memoryError),
+                 qPrintable(memoryError));
+        QVERIFY(!memoryStore.isNotePending(note));
+
+        NoteManager manager(&store, &settings);
+        manager.aiController()->setOpenCodeConfigPath(configPath);
+        manager.aiController()->setSelectionStorePath(selectionPath);
+        manager.memoryExtractor()->setOpenCodeConfigPath(configPath);
+        manager.memoryExtractor()->setSelectionStorePath(selectionPath);
+        QVERIFY(manager.aiController()->saveSelection(QStringLiteral("good"),
+                                                      QStringLiteral("model-a")));
+        manager.load();
+        QVERIFY(!visibleWindowFor(note.id));
+
+        manager.viewLibraryNote(note.id);
+        QApplication::processEvents();
+        NoteWindow *window = visibleWindowFor(note.id);
+        QVERIFY(window);
+        QVERIFY(!window->isEditing());
+        NoteEditor *editor = window->findChild<NoteEditor *>();
+        QVERIFY(editor);
+        window->activateWindow();
+        window->setEditing(true);
+        editor->setFocus();
+        QApplication::processEvents();
+
+        QSignalSpy finishedSpy(manager.memoryExtractor(), &MemoryExtractor::finished);
+        QTest::keyClicks(editor, QStringLiteral(" updated"));
+        // Debounced autosave alone must not send a model request.
+        QTest::qWait(650);
+        QCOMPARE(server.requests.size(), 0);
+        Note stored = store.loadAll().first();
+        QVERIFY(stored.plainText.contains(QStringLiteral("updated")));
+        QVERIFY(memoryStore.isNotePending(stored));
+
+        QTest::keyClick(editor, Qt::Key_S, Qt::ControlModifier);
+        QTRY_COMPARE_WITH_TIMEOUT(finishedSpy.count(), 1, 3000);
+        QCOMPARE(server.requests.size(), 1);
+        stored = store.loadAll().first();
+        QCOMPARE(stored.inLibrary, true);
+        QCOMPARE(stored.location, QStringLiteral("学习/复习"));
+        QVERIFY(!memoryStore.isNotePending(stored));
+        const QList<MemoryItem> memories = memoryStore.loadMemories(note.id);
+        QCOMPARE(memories.size(), 2);
+        bool hasOldMemory = false;
+        bool hasNewMemory = false;
+        for (const MemoryItem &item : memories) {
+            if (item.content == QStringLiteral("旧记忆内容"))
+                hasOldMemory = true;
+            if (item.content == QStringLiteral("新记忆内容"))
+                hasNewMemory = true;
+        }
+        QVERIFY(!hasOldMemory);
+        QVERIFY(hasNewMemory);
+
+        // Disabled memory still saves on Ctrl+S but sends no model request.
+        settings.setMemoryEnabled(false);
+        window->setEditing(true);
+        editor->setFocus();
+        QApplication::processEvents();
+        QTest::keyClicks(editor, QStringLiteral(" disabled"));
+        QTest::keyClick(editor, Qt::Key_S, Qt::ControlModifier);
+        QApplication::processEvents();
+        QCOMPARE(server.requests.size(), 1);
+        stored = store.loadAll().first();
+        QVERIFY(stored.plainText.contains(QStringLiteral("disabled")));
+        QCOMPARE(stored.inLibrary, true);
+        QCOMPARE(stored.location, QStringLiteral("学习/复习"));
+        QVERIFY(memoryStore.isNotePending(stored));
+
+        // Re-enabling and editing without Ctrl+S: quitting saves the edit but
+        // does not wait for model extraction; the note stays pending.
+        settings.setMemoryEnabled(true);
+        window->setEditing(true);
+        editor->setFocus();
+        QApplication::processEvents();
+        QTest::keyClicks(editor, QStringLiteral(" before-quit"));
+        manager.quit();
+        QApplication::processEvents();
+        QCOMPARE(server.requests.size(), 1);
+        QCOMPARE(finishedSpy.count(), 1);
+        stored = store.loadAll().first();
+        QVERIFY(stored.plainText.contains(QStringLiteral("before-quit")));
+        QCOMPARE(stored.inLibrary, true);
+        QCOMPARE(stored.location, QStringLiteral("学习/复习"));
+        QVERIFY(memoryStore.isNotePending(stored));
+        QVERIFY(!visibleWindowFor(note.id));
+    }
+
+    void libraryViewCollapseClosesPreviewAndKeepsLibraryState()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        NoteStore store(directory.path());
+        Settings settings(directory.path() + QStringLiteral("/DNote.conf"));
+        settings.setFirstRun(false);
+        Note libraryNote;
+        libraryNote.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        libraryNote.inLibrary = true;
+        libraryNote.location = QStringLiteral("英语/语法");
+        libraryNote.geometry = QRect(120, 140, Theme::NoteDefaultWidth, Theme::NoteDefaultHeight);
+        libraryNote.createdAt = QDateTime::currentDateTime();
+        libraryNote.updatedAt = libraryNote.createdAt;
+        libraryNote.contentHtml = QStringLiteral("<p>语法笔记</p>");
+        libraryNote.plainText = QStringLiteral("语法笔记");
+        QVERIFY(store.save(libraryNote));
+
+        NoteManager manager(&store, &settings);
+        manager.load();
+        manager.showLibrary();
+        LibraryWindow *libraryWindow = nullptr;
+        for (QWidget *widget : QApplication::topLevelWidgets()) {
+            if (auto *candidate = qobject_cast<LibraryWindow *>(widget);
+                candidate && candidate->isVisible()) {
+                libraryWindow = candidate;
+                break;
+            }
+        }
+        QVERIFY(libraryWindow);
+
+        manager.viewLibraryNote(libraryNote.id);
+        QApplication::processEvents();
+        NoteWindow *window = visibleWindowFor(libraryNote.id);
+        QVERIFY(window);
+        const QDateTime updatedBefore = store.loadAll().first().updatedAt;
+
+        QToolButton *collapseButton = nullptr;
+        for (QToolButton *button : window->findChildren<QToolButton *>()) {
+            if (button->toolTip() == QStringLiteral("收起")) {
+                collapseButton = button;
+                break;
+            }
+        }
+        QVERIFY(collapseButton);
+        collapseButton->click();
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        QApplication::processEvents();
+        QVERIFY(!visibleWindowFor(libraryNote.id));
+        QVERIFY(libraryWindow->isVisible());
+        QCOMPARE(manager.libraryCount(), 1);
+        QCOMPARE(manager.activeCount(), 0);
+        Note stored = store.loadAll().first();
+        QCOMPARE(stored.inLibrary, true);
+        QCOMPARE(stored.location, QStringLiteral("英语/语法"));
+        // Collapsing an untouched preview must not write the note back.
+        QCOMPARE(stored.updatedAt, updatedBefore);
+
+        // The note can be viewed again after collapsing the preview.
+        manager.viewLibraryNote(libraryNote.id);
+        QApplication::processEvents();
+        window = visibleWindowFor(libraryNote.id);
+        QVERIFY(window);
+        NoteEditor *editor = window->findChild<NoteEditor *>();
+        QVERIFY(editor);
+        window->setEditing(true);
+        editor->setFocus();
+        QApplication::processEvents();
+        QTest::keyClicks(editor, QStringLiteral(" collapsed"));
+        collapseButton = nullptr;
+        for (QToolButton *button : window->findChildren<QToolButton *>()) {
+            if (button->toolTip() == QStringLiteral("收起")) {
+                collapseButton = button;
+                break;
+            }
+        }
+        QVERIFY(collapseButton);
+        collapseButton->click();
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        QApplication::processEvents();
+        QVERIFY(!visibleWindowFor(libraryNote.id));
+        stored = store.loadAll().first();
+        QVERIFY(stored.plainText.contains(QStringLiteral("collapsed")));
+        QCOMPARE(stored.inLibrary, true);
+        QCOMPARE(stored.location, QStringLiteral("英语/语法"));
+
+        // Esc uses the same collapse path and saves edits before leaving.
+        manager.viewLibraryNote(libraryNote.id);
+        QApplication::processEvents();
+        window = visibleWindowFor(libraryNote.id);
+        QVERIFY(window);
+        editor = window->findChild<NoteEditor *>();
+        QVERIFY(editor);
+        window->setEditing(true);
+        editor->setFocus();
+        QApplication::processEvents();
+        QTest::keyClicks(editor, QStringLiteral(" esc-saved"));
+        QTest::keyClick(editor, Qt::Key_Escape);
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        QApplication::processEvents();
+        QVERIFY(!visibleWindowFor(libraryNote.id));
+        QCOMPARE(manager.libraryCount(), 1);
+        QCOMPARE(manager.activeCount(), 0);
+        stored = store.loadAll().first();
+        QVERIFY(stored.plainText.contains(QStringLiteral("esc-saved")));
+        QCOMPARE(stored.inLibrary, true);
+        QCOMPARE(stored.location, QStringLiteral("英语/语法"));
+        libraryWindow->close();
+    }
+
+    void libraryViewCollapseSavesPendingGeometryAndCleansAttachments()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        NoteStore store(directory.path());
+        Settings settings(directory.path() + QStringLiteral("/DNote.conf"));
+        settings.setFirstRun(false);
+        Note libraryNote;
+        libraryNote.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        libraryNote.inLibrary = true;
+        libraryNote.location = QStringLiteral("英语/语法");
+        libraryNote.geometry = QRect(120, 140, Theme::NoteDefaultWidth, Theme::NoteDefaultHeight);
+        libraryNote.createdAt = QDateTime::currentDateTime();
+        libraryNote.updatedAt = libraryNote.createdAt;
+        libraryNote.contentHtml = QStringLiteral("<p>附件笔记</p>");
+        libraryNote.plainText = QStringLiteral("附件笔记");
+        QVERIFY(store.save(libraryNote));
+
+        const QString sourcePath = directory.path() + QStringLiteral("/stale.txt");
+        QFile source(sourcePath);
+        QVERIFY(source.open(QIODevice::WriteOnly));
+        source.write("stale");
+        source.close();
+        QString attachmentError;
+        const QString attachmentPath = store.addAttachment(libraryNote.id, sourcePath, &attachmentError);
+        QVERIFY2(!attachmentPath.isEmpty(), qPrintable(attachmentError));
+        QVERIFY(QFileInfo::exists(attachmentPath));
+        libraryNote.attachments.append(attachmentPath);
+        QVERIFY(store.save(libraryNote));
+
+        NoteManager manager(&store, &settings);
+        manager.load();
+        manager.viewLibraryNote(libraryNote.id);
+        QApplication::processEvents();
+        NoteWindow *window = visibleWindowFor(libraryNote.id);
+        QVERIFY(window);
+        const QDateTime updatedBefore = store.loadAll().first().updatedAt;
+        manager.collapseNote(libraryNote.id);
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        QApplication::processEvents();
+        QVERIFY(!visibleWindowFor(libraryNote.id));
+        Note stored = store.loadAll().first();
+        QCOMPARE(stored.inLibrary, true);
+        QCOMPARE(stored.location, QStringLiteral("英语/语法"));
+        QCOMPARE(stored.updatedAt, updatedBefore);
+        QVERIFY(stored.attachments.isEmpty());
+        QVERIFY(!QFileInfo::exists(attachmentPath));
+
+        // A move within the 400ms geometry debounce must still be saved on collapse.
+        manager.viewLibraryNote(libraryNote.id);
+        QApplication::processEvents();
+        window = visibleWindowFor(libraryNote.id);
+        QVERIFY(window);
+        window->move(window->geometry().topLeft() + QPoint(35, 25));
+        QCoreApplication::processEvents();
+        const QRect movedGeometry = window->geometry();
+        manager.collapseNote(libraryNote.id);
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        QApplication::processEvents();
+        QVERIFY(!visibleWindowFor(libraryNote.id));
+        stored = store.loadAll().first();
+        QCOMPARE(stored.geometry, movedGeometry);
+        QCOMPARE(stored.inLibrary, true);
+        QCOMPARE(stored.location, QStringLiteral("英语/语法"));
     }
 
     void deleteSuccessAndFailure()
@@ -1852,7 +2383,7 @@ private slots:
         preferences->hide();
     }
 
-    void memoryExtractsOnCtrlSAndExitSilently()
+    void memoryExtractsOnCtrlSAndStartupSilently()
     {
         MockHttpServer server;
         QVERIFY(server.listen());
@@ -1982,15 +2513,107 @@ private slots:
         QCOMPARE(server.requests.size(), 2);
         QVERIFY(memoryStore.isNotePending(storedFirst()));
 
-        // Re-enable for exit: all dirty notes are extracted silently in batch.
+        // Re-enabling and editing without Ctrl+S: quitting saves the edit and
+        // cancels extraction without waiting for model requests.
         settings.setMemoryEnabled(true);
-        const int finishedBeforeQuit = finishedSpy.count();
+        window->setEditing(true);
+        editor->setFocus();
+        QApplication::processEvents();
+        QTest::keyClicks(editor, QStringLiteral(" before-startup"));
         manager.quit();
-        QTRY_VERIFY_WITH_TIMEOUT(finishedSpy.count() > finishedBeforeQuit, 3000);
-        QTRY_VERIFY_WITH_TIMEOUT(store.loadAll().size() == 2, 1000);
+        QApplication::processEvents();
+        QCOMPARE(server.requests.size(), 2);
+        QCOMPARE(finishedSpy.count(), 3);
+        QCOMPARE(store.loadAll().size(), 2);
+        QVERIFY(storedFirst().plainText.contains(QStringLiteral("before-startup")));
+        QVERIFY(memoryStore.isNotePending(storedFirst()));
+        QVERIFY(memoryStore.isNotePending(second));
+        QVERIFY(!visibleWindowFor(first.id));
+
+        // A new startup organizes all pending notes silently in the background.
+        NoteManager restarted(&store, &settings);
+        restarted.aiController()->setOpenCodeConfigPath(configPath);
+        restarted.aiController()->setSelectionStorePath(selectionPath);
+        restarted.memoryExtractor()->setOpenCodeConfigPath(configPath);
+        restarted.memoryExtractor()->setSelectionStorePath(selectionPath);
+        QVERIFY(restarted.aiController()->saveSelection(QStringLiteral("good"),
+                                                       QStringLiteral("model-a")));
+        restarted.load();
+        settings.setMemoryEnabled(false);
+        restarted.startMemoryExtractionOnStartup();
+        QTest::qWait(50);
+        QCOMPARE(server.requests.size(), 2);
+        QVERIFY(!restarted.memoryExtractor()->isActive());
+        settings.setMemoryEnabled(true);
+        QSignalSpy restartedSpy(restarted.memoryExtractor(), &MemoryExtractor::finished);
+        restarted.startMemoryExtractionOnStartup();
+        QTRY_COMPARE_WITH_TIMEOUT(restartedSpy.count(), 1, 3000);
         QCOMPARE(server.requests.size(), 3);
         QVERIFY(memoryStore.pendingNotes(store.loadAll()).isEmpty());
-        QVERIFY(!visibleWindowFor(first.id));
+    }
+
+    void destroyingManagerCancelsInFlightExtractionSafely()
+    {
+        MockHttpServer server;
+        QVERIFY(server.listen());
+        server.responder = [](const QByteArray &) {
+            return MockResponse{200, apiSuccessBody(QStringLiteral("{}")).toUtf8(),
+                                QByteArray(), 500};
+        };
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const QString configPath = directory.path() + QStringLiteral("/opencode.json");
+        const QString selectionPath = directory.path() + QStringLiteral("/ai.json");
+        QJsonObject options;
+        options.insert(QStringLiteral("baseURL"),
+                       QStringLiteral("http://127.0.0.1:%1/v1").arg(server.port()));
+        options.insert(QStringLiteral("apiKey"), QStringLiteral("test-key"));
+        QJsonObject provider;
+        provider.insert(QStringLiteral("name"), QStringLiteral("Good"));
+        provider.insert(QStringLiteral("npm"), QStringLiteral("@ai-sdk/openai-compatible"));
+        provider.insert(QStringLiteral("options"), options);
+        provider.insert(QStringLiteral("models"),
+                        QJsonObject{{QStringLiteral("model-a"), QJsonObject()}});
+        QFile configFile(configPath);
+        QVERIFY(configFile.open(QIODevice::WriteOnly));
+        configFile.write(QJsonDocument(QJsonObject{
+            {QStringLiteral("provider"),
+             QJsonObject{{QStringLiteral("good"), provider}}}}).toJson(QJsonDocument::Compact));
+        configFile.close();
+
+        NoteStore store(directory.path() + QStringLiteral("/data"));
+        Settings settings(directory.path() + QStringLiteral("/DNote.conf"));
+        settings.setFirstRun(false);
+        Note note;
+        note.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        note.createdAt = QDateTime::currentDateTime();
+        note.updatedAt = note.createdAt;
+        note.inLibrary = true;
+        note.location = QStringLiteral("英语");
+        note.contentHtml = QStringLiteral("<p>析构测试</p>");
+        note.plainText = QStringLiteral("析构测试");
+        QVERIFY(store.save(note));
+
+        auto *manager = new NoteManager(&store, &settings);
+        manager->aiController()->setOpenCodeConfigPath(configPath);
+        manager->aiController()->setSelectionStorePath(selectionPath);
+        manager->memoryExtractor()->setOpenCodeConfigPath(configPath);
+        manager->memoryExtractor()->setSelectionStorePath(selectionPath);
+        QVERIFY(manager->aiController()->saveSelection(QStringLiteral("good"),
+                                                       QStringLiteral("model-a")));
+        manager->load();
+        manager->startMemoryExtractionOnStartup();
+        QTRY_COMPARE_WITH_TIMEOUT(server.requests.size(), 1, 1500);
+        QVERIFY(manager->memoryExtractor()->isActive());
+
+        // Destroying the manager must stop and join the worker before its
+        // MemoryStore is released; no callback may touch freed memory later.
+        delete manager;
+        QTest::qWait(650);
+        MemoryStore memoryStore(store.databasePath());
+        QVERIFY(memoryStore.isNotePending(note));
+        QVERIFY(memoryStore.loadMemories(note.id).isEmpty());
+        QCOMPARE(server.requests.size(), 1);
     }
 
     void openNoteByIdShowsHiddenAndDockedNotes()
@@ -2045,14 +2668,20 @@ private slots:
         RecallSource source;
         source.index = 2;
         source.title = QStringLiteral("来源标题");
+        source.date = QStringLiteral("2026-12-22");
+        source.location = QStringLiteral("英语");
         source.snippet = QStringLiteral("来源摘要");
         window.showAnswer(QStringLiteral("回答 [2]"), {source});
         bool foundNumberedSource = false;
+        bool foundSourceMeta = false;
         for (QLabel *label : window.findChildren<QLabel *>()) {
             if (label->text() == QStringLiteral("[2] 来源标题"))
                 foundNumberedSource = true;
+            if (label->text() == QStringLiteral("英语 · 2026-12-22"))
+                foundSourceMeta = true;
         }
         QVERIFY(foundNumberedSource);
+        QVERIFY(foundSourceMeta);
         QSignalSpy submitted(&window, &RecallWindow::questionSubmitted);
         QSignalSpy cancelled(&window, &RecallWindow::cancelRequested);
         window.setQuestionText(QString(1500, QLatin1Char('a')));
@@ -2372,6 +3001,38 @@ private slots:
         window.close();
     }
 
+    void libraryFolderTreeHoverStyleIsReadableInDarkTheme()
+    {
+        ScopedApplicationPalette darkScope(darkTestPalette());
+        QVERIFY(QApplication::palette().color(QPalette::Text).lightness() > 200);
+        QVERIFY(QApplication::palette().color(QPalette::Base).lightness() < 100);
+
+        Note note;
+        note.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        note.inLibrary = true;
+        note.location = QStringLiteral("英语/语法");
+        note.plainText = QStringLiteral("语法");
+        note.createdAt = QDateTime::currentDateTime();
+        note.updatedAt = note.createdAt;
+
+        LibraryWindow window;
+        window.setNotes({note});
+        window.show();
+        QApplication::processEvents();
+        auto *tree = window.findChild<QTreeWidget *>(QStringLiteral("libraryFolderTree"));
+        QVERIFY(tree);
+        QVERIFY(tree->palette().color(QPalette::Text).lightness() < 120);
+        QVERIFY(tree->palette().color(QPalette::Base).lightness() > 200);
+        QVERIFY(tree->viewport()->palette().color(QPalette::Text).lightness() < 120);
+        QVERIFY(tree->viewport()->palette().color(QPalette::Base).lightness() > 200);
+        const QString style = tree->styleSheet();
+        QVERIFY(style.contains(QStringLiteral("QTreeWidget::item:hover")));
+        QVERIFY(style.contains(QStringLiteral("QTreeWidget::item:selected:hover")));
+        QVERIFY(style.contains(QStringLiteral("rgba(47,111,235,0.06)")));
+        QVERIFY(style.contains(QStringLiteral("color: #2B2B2B")));
+        window.close();
+    }
+
     void libraryFolderImportPreservesLocationsAndSkipsBrokenImages()
     {
         QTemporaryDir directory;
@@ -2506,6 +3167,365 @@ private slots:
         QVERIFY(hasEnglish);
         QVERIFY(hasDiary);
         libraryWindow->close();
+    }
+
+    void newNoteLocationDialogCompletesAndValidatesPaths()
+    {
+        // Prove the dialog overrides an inherited dark theme instead of only
+        // looking dark under the default light test palette.
+        ScopedApplicationPalette darkScope(darkTestPalette());
+        QVERIFY(QApplication::palette().color(QPalette::Text).lightness() > 200);
+        QVERIFY(QApplication::palette().color(QPalette::Base).lightness() < 100);
+
+        QList<Note> notes;
+        Note english;
+        english.location = QStringLiteral("英语/语法");
+        notes.append(english);
+        Note cpp;
+        cpp.location = QStringLiteral("C++/C++11新特性");
+        notes.append(cpp);
+
+        const QStringList existing = NewNoteLocationDialog::existingLocations(notes);
+        QVERIFY(existing.contains(QStringLiteral("英语")));
+        QVERIFY(existing.contains(QStringLiteral("英语/语法")));
+        QVERIFY(existing.contains(QStringLiteral("C++")));
+        QVERIFY(existing.contains(QStringLiteral("C++/C++11新特性")));
+
+        NewNoteLocationDialog dialog(notes);
+        dialog.show();
+        QApplication::processEvents();
+        auto *input = dialog.findChild<QLineEdit *>(QStringLiteral("locationPathInput"));
+        auto *list = dialog.findChild<QListWidget *>(QStringLiteral("locationSuggestionsList"));
+        auto *confirm = dialog.findChild<QPushButton *>(QStringLiteral("locationConfirmButton"));
+        auto *cancel = dialog.findChild<QPushButton *>(QStringLiteral("locationCancelButton"));
+        QVERIFY(input);
+        QVERIFY(list);
+        QVERIFY(confirm);
+        QVERIFY(cancel);
+        auto textIsDark = [](const QPalette &palette, QPalette::ColorRole role) {
+            return palette.color(role).lightness() < 120;
+        };
+        QVERIFY(textIsDark(input->palette(), QPalette::Text));
+        QVERIFY(input->palette().color(QPalette::Base).lightness() > 200);
+        QVERIFY(textIsDark(list->palette(), QPalette::Text));
+        QVERIFY(list->palette().color(QPalette::Base).lightness() > 200);
+        QVERIFY(textIsDark(list->viewport()->palette(), QPalette::Text));
+        QVERIFY(list->viewport()->palette().color(QPalette::Base).lightness() > 200);
+        QCOMPARE(list->count(), 5);
+        QCOMPARE(list->item(0)->text(), QStringLiteral("未分类"));
+
+        input->setText(QStringLiteral("英语"));
+        QApplication::processEvents();
+        QCOMPARE(list->count(), 2);
+        QCOMPARE(list->item(0)->text(), QStringLiteral("/英语"));
+        QCOMPARE(list->item(1)->text(), QStringLiteral("/英语/语法"));
+
+        input->setText(QStringLiteral("/C++/C"));
+        input->setFocus();
+        QTest::keyClick(input, Qt::Key_Tab);
+        QCOMPARE(input->text(), QStringLiteral("/C++/C++11新特性"));
+
+        input->setText(QStringLiteral("/英"));
+        QTest::keyClick(input, Qt::Key_Tab);
+        QCOMPARE(input->text(), QStringLiteral("/英语"));
+
+        input->setText(QStringLiteral("/不存在"));
+        QTest::keyClick(input, Qt::Key_Tab);
+        QCOMPARE(input->text(), QStringLiteral("/不存在"));
+
+        input->clear();
+        QApplication::processEvents();
+        QListWidgetItem *grammar = nullptr;
+        for (int i = 0; i < list->count(); ++i) {
+            if (list->item(i)->text() == QStringLiteral("/英语/语法")) {
+                grammar = list->item(i);
+                break;
+            }
+        }
+        QVERIFY(grammar);
+        QTest::mouseClick(list->viewport(), Qt::LeftButton, Qt::NoModifier,
+                          list->visualItemRect(grammar).center());
+        QApplication::processEvents();
+        QCOMPARE(input->text(), QStringLiteral("/英语/语法"));
+        confirm->click();
+        QCOMPARE(dialog.result(), int(QDialog::Accepted));
+        QCOMPARE(dialog.selectedLocation(), QStringLiteral("英语/语法"));
+
+        NewNoteLocationDialog emptyDialog(notes);
+        emptyDialog.show();
+        QApplication::processEvents();
+        auto *emptyConfirm =
+            emptyDialog.findChild<QPushButton *>(QStringLiteral("locationConfirmButton"));
+        QVERIFY(emptyConfirm);
+        emptyConfirm->click();
+        QCOMPARE(emptyDialog.result(), int(QDialog::Accepted));
+        QCOMPARE(emptyDialog.selectedLocation(), QString());
+    }
+
+    void newNoteLocationDialogConfirmsMissingPathCreation()
+    {
+        ScopedApplicationPalette darkScope(darkTestPalette());
+        QList<Note> notes;
+        Note english;
+        english.location = QStringLiteral("英语");
+        notes.append(english);
+
+        NewNoteLocationDialog dialog(notes);
+        dialog.show();
+        QApplication::processEvents();
+        auto *input = dialog.findChild<QLineEdit *>(QStringLiteral("locationPathInput"));
+        auto *confirm = dialog.findChild<QPushButton *>(QStringLiteral("locationConfirmButton"));
+        QVERIFY(input);
+        QVERIFY(confirm);
+        input->setText(QStringLiteral("/新目录/子项"));
+
+        QString prompt;
+        bool promptPaletteOk = false;
+        QTimer::singleShot(0, [&prompt, &promptPaletteOk] {
+            for (QWidget *widget : QApplication::topLevelWidgets()) {
+                auto *box = qobject_cast<QMessageBox *>(widget);
+                if (!box || !box->isVisible())
+                    continue;
+                prompt = box->text();
+                promptPaletteOk = box->palette().color(QPalette::Text).lightness() < 120
+                    && box->palette().color(QPalette::Base).lightness() > 200;
+                if (QAbstractButton *yes = box->button(QMessageBox::Yes))
+                    yes->click();
+                return;
+            }
+        });
+        confirm->click();
+        QApplication::processEvents();
+        QCOMPARE(prompt, QStringLiteral("该路径不存在，是否创建？"));
+        QVERIFY(promptPaletteOk);
+        QCOMPARE(dialog.result(), int(QDialog::Accepted));
+        QCOMPARE(dialog.selectedLocation(), QStringLiteral("新目录/子项"));
+
+        NewNoteLocationDialog noDialog(notes);
+        noDialog.show();
+        QApplication::processEvents();
+        auto *noInput = noDialog.findChild<QLineEdit *>(QStringLiteral("locationPathInput"));
+        auto *noConfirm =
+            noDialog.findChild<QPushButton *>(QStringLiteral("locationConfirmButton"));
+        QVERIFY(noInput);
+        QVERIFY(noConfirm);
+        noInput->setText(QStringLiteral("/新建目录"));
+        QTimer::singleShot(0, [&prompt, &promptPaletteOk] {
+            promptPaletteOk = false;
+            for (QWidget *widget : QApplication::topLevelWidgets()) {
+                auto *box = qobject_cast<QMessageBox *>(widget);
+                if (!box || !box->isVisible())
+                    continue;
+                prompt = box->text();
+                promptPaletteOk = box->palette().color(QPalette::Text).lightness() < 120
+                    && box->palette().color(QPalette::Base).lightness() > 200;
+                if (QAbstractButton *no = box->button(QMessageBox::No))
+                    no->click();
+                return;
+            }
+        });
+        noConfirm->click();
+        QApplication::processEvents();
+        QCOMPARE(prompt, QStringLiteral("该路径不存在，是否创建？"));
+        QVERIFY(promptPaletteOk);
+        QVERIFY(noDialog.isVisible());
+        QVERIFY(noDialog.result() != int(QDialog::Accepted));
+
+        bool warningPaletteOk = false;
+        QTimer::singleShot(0, [&warningPaletteOk] {
+            for (QWidget *widget : QApplication::topLevelWidgets()) {
+                auto *box = qobject_cast<QMessageBox *>(widget);
+                if (!box || !box->isVisible())
+                    continue;
+                warningPaletteOk =
+                    box->palette().color(QPalette::Text).lightness() < 120
+                    && box->palette().color(QPalette::Base).lightness() > 200;
+                if (QAbstractButton *ok = box->button(QMessageBox::Ok))
+                    ok->click();
+                return;
+            }
+        });
+        noInput->setText(QStringLiteral("../非法"));
+        noConfirm->click();
+        QApplication::processEvents();
+        QVERIFY(warningPaletteOk);
+        QVERIFY(noDialog.isVisible());
+        QVERIFY(noDialog.selectedLocation().isEmpty());
+
+        noInput->setText(QStringLiteral("/英语"));
+        noConfirm->click();
+        QCOMPARE(noDialog.result(), int(QDialog::Accepted));
+        QCOMPARE(noDialog.selectedLocation(), QStringLiteral("英语"));
+        noDialog.close();
+        dialog.close();
+    }
+
+    void newNoteDialogCreatesNoteWithSelectedLocation()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        NoteStore store(directory.path());
+        Settings settings(directory.path() + QStringLiteral("/DNote.conf"));
+        settings.setFirstRun(false);
+        Note seed;
+        seed.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        seed.inLibrary = true;
+        seed.location = QStringLiteral("英语/语法");
+        seed.createdAt = QDateTime::currentDateTime();
+        seed.updatedAt = seed.createdAt;
+        seed.contentHtml = QStringLiteral("<p>existing</p>");
+        seed.plainText = QStringLiteral("existing");
+        QVERIFY(store.save(seed));
+
+        NoteManager manager(&store, &settings);
+        manager.load();
+        QCOMPARE(manager.notes().size(), 1);
+
+        bool sawDialog = false;
+        QString pathPrompt;
+        QTimer::singleShot(0, [&sawDialog, &pathPrompt] {
+            for (QWidget *widget : QApplication::topLevelWidgets()) {
+                auto *dialog = qobject_cast<NewNoteLocationDialog *>(widget);
+                if (!dialog || !dialog->isVisible())
+                    continue;
+                sawDialog = true;
+                auto *input =
+                    dialog->findChild<QLineEdit *>(QStringLiteral("locationPathInput"));
+                auto *confirm =
+                    dialog->findChild<QPushButton *>(QStringLiteral("locationConfirmButton"));
+                if (!input || !confirm)
+                    return;
+                input->setText(QStringLiteral("/新目录/子项"));
+                QTimer::singleShot(0, [&pathPrompt] {
+                    for (QWidget *promptWidget : QApplication::topLevelWidgets()) {
+                        auto *box = qobject_cast<QMessageBox *>(promptWidget);
+                        if (!box || !box->isVisible())
+                            continue;
+                        pathPrompt = box->text();
+                        if (QAbstractButton *yes = box->button(QMessageBox::Yes))
+                            yes->click();
+                        return;
+                    }
+                });
+                confirm->click();
+                return;
+            }
+        });
+        manager.handleCommand(QStringLiteral("new"));
+        QVERIFY(sawDialog);
+        QCOMPARE(pathPrompt, QStringLiteral("该路径不存在，是否创建？"));
+        QCOMPARE(manager.notes().size(), 2);
+        const Note created = manager.notes().last();
+        QVERIFY(!created.inLibrary);
+        QCOMPARE(created.location, QStringLiteral("新目录/子项"));
+        NoteWindow *window = visibleWindowFor(created.id);
+        QVERIFY(window);
+        QVERIFY(window->isEditing());
+        QVERIFY(NewNoteLocationDialog::existingLocations(manager.notes())
+                    .contains(QStringLiteral("新目录/子项")));
+        NoteEditor *editor = window->findChild<NoteEditor *>();
+        QVERIFY(editor);
+        editor->insertPlainText(QStringLiteral("按位置新建"));
+        manager.storeNote(created.id);
+        QApplication::processEvents();
+        bool foundLibrary = false;
+        for (const Note &note : store.loadAll()) {
+            if (note.id != created.id)
+                continue;
+            foundLibrary = note.inLibrary;
+            QCOMPARE(note.location, QStringLiteral("新目录/子项"));
+            QVERIFY(note.plainText.contains(QStringLiteral("按位置新建")));
+        }
+        QVERIFY(foundLibrary);
+    }
+
+    void newNoteDialogCancelAndUnclassifiedEntry()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        NoteStore store(directory.path());
+        Settings settings(directory.path() + QStringLiteral("/DNote.conf"));
+        settings.setFirstRun(false);
+        NoteManager manager(&store, &settings);
+        manager.load();
+
+        bool sawDialog = false;
+        QTimer::singleShot(0, [&sawDialog] {
+            for (QWidget *widget : QApplication::topLevelWidgets()) {
+                auto *dialog = qobject_cast<NewNoteLocationDialog *>(widget);
+                if (!dialog || !dialog->isVisible())
+                    continue;
+                sawDialog = true;
+                if (auto *cancel =
+                        dialog->findChild<QPushButton *>(QStringLiteral("locationCancelButton")))
+                    cancel->click();
+                return;
+            }
+        });
+        manager.handleCommand(QStringLiteral("new"));
+        QVERIFY(sawDialog);
+        // load() creates the initial empty note when the store is empty.
+        QCOMPARE(manager.notes().size(), 1);
+
+        bool createdDialog = false;
+        QTimer::singleShot(0, [&createdDialog] {
+            for (QWidget *widget : QApplication::topLevelWidgets()) {
+                auto *dialog = qobject_cast<NewNoteLocationDialog *>(widget);
+                if (!dialog || !dialog->isVisible())
+                    continue;
+                createdDialog = true;
+                if (auto *confirm =
+                        dialog->findChild<QPushButton *>(QStringLiteral("locationConfirmButton")))
+                    confirm->click();
+                return;
+            }
+        });
+        manager.handleCommand(QStringLiteral("new"));
+        QVERIFY(createdDialog);
+        QCOMPARE(manager.notes().size(), 2);
+        const Note created = manager.notes().last();
+        QCOMPARE(created.location, QString());
+        NoteWindow *window = visibleWindowFor(created.id);
+        QVERIFY(window);
+
+        QToolButton *plus = nullptr;
+        for (QToolButton *button : window->findChildren<QToolButton *>()) {
+            if (button->toolTip() == QStringLiteral("新建便签")) {
+                plus = button;
+                break;
+            }
+        }
+        QVERIFY(plus);
+        bool plusSawDialog = false;
+        QTimer::singleShot(0, [&plusSawDialog] {
+            for (QWidget *widget : QApplication::topLevelWidgets()) {
+                auto *dialog = qobject_cast<NewNoteLocationDialog *>(widget);
+                if (!dialog || !dialog->isVisible())
+                    continue;
+                plusSawDialog = true;
+                if (auto *cancel =
+                        dialog->findChild<QPushButton *>(QStringLiteral("locationCancelButton")))
+                    cancel->click();
+                return;
+            }
+        });
+        plus->click();
+        QVERIFY(plusSawDialog);
+        QCOMPARE(manager.notes().size(), 2);
+
+        NoteEditor *editor = window->findChild<NoteEditor *>();
+        QVERIFY(editor);
+        editor->insertPlainText(QStringLiteral("未分类新建"));
+        manager.storeNote(created.id);
+        QApplication::processEvents();
+        bool foundLibrary = false;
+        for (const Note &note : store.loadAll()) {
+            if (note.id != created.id)
+                continue;
+            foundLibrary = note.inLibrary;
+            QCOMPARE(note.location, QString());
+        }
+        QVERIFY(foundLibrary);
     }
 };
 

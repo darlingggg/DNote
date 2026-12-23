@@ -60,7 +60,7 @@ std::unique_ptr<SqliteConnection> openDatabase(const QString &databasePath, QStr
 }
 
 constexpr auto kFtsMetaKey = "memory_fts_version";
-constexpr auto kFtsVersion = "3";
+constexpr auto kFtsVersion = "4";
 
 QString safeLeftText(const QString &text, int limit)
 {
@@ -94,13 +94,16 @@ bool ftsTableExists(QSqlDatabase &db)
         && query.next();
 }
 
-bool insertFtsRow(QSqlQuery &insert, const MemoryItem &item)
+bool insertFtsRow(QSqlQuery &insert, const MemoryItem &item, const QString &location)
 {
+    QString keywordsText = item.keywords.join(QLatin1Char(' '));
+    if (!location.trimmed().isEmpty())
+        keywordsText += QLatin1Char(' ') + location.trimmed();
     insert.bindValue(0, item.id);
     insert.bindValue(1, item.noteId);
     insert.bindValue(2, memoryIndexTokenText(item.title));
     insert.bindValue(3, memoryIndexTokenText(item.content));
-    insert.bindValue(4, memoryIndexTokenText(item.keywords.join(QLatin1Char(' '))));
+    insert.bindValue(4, memoryIndexTokenText(keywordsText));
     return insert.exec();
 }
 
@@ -152,7 +155,8 @@ bool ensureFtsIndex(QSqlDatabase &db)
     }
     QSqlQuery select(db);
     if (!select.exec(QStringLiteral(
-            "SELECT id, note_id, title, content, keywords_json FROM memories"))) {
+            "SELECT m.id, m.note_id, m.title, m.content, m.keywords_json, n.location "
+            "FROM memories m LEFT JOIN notes n ON n.id = m.note_id"))) {
         db.rollback();
         return false;
     }
@@ -167,7 +171,7 @@ bool ensureFtsIndex(QSqlDatabase &db)
         item.title = select.value(2).toString();
         item.content = select.value(3).toString();
         item.keywords = parseKeywords(select.value(4).toString());
-        if (!insertFtsRow(insert, item)) {
+        if (!insertFtsRow(insert, item, select.value(5).toString())) {
             db.rollback();
             return false;
         }
@@ -213,7 +217,7 @@ QList<MemorySearchHit> scanMemoriesFallback(QSqlDatabase &db, const MemoryQuery 
         QStringLiteral("m.title"), QStringLiteral("m.content"), QStringLiteral("m.event_time"),
         QStringLiteral("m.keywords_json"), QStringLiteral("m.source_hash"),
         QStringLiteral("m.created_at"), QStringLiteral("n.plain_text"),
-        QStringLiteral("n.created_at")};
+        QStringLiteral("n.created_at"), QStringLiteral("n.location")};
     QString sql = QStringLiteral("SELECT %1 FROM memories m JOIN notes n ON n.id = m.note_id")
                       .arg(columns.join(QStringLiteral(", ")));
     if (query.hasDate()) {
@@ -233,11 +237,13 @@ QList<MemorySearchHit> scanMemoriesFallback(QSqlDatabase &db, const MemoryQuery 
         hit.memory = memoryFromQuery(rows, 0);
         hit.notePlainText = rows.value(9).toString();
         hit.noteCreatedAt = parseDateTime(rows.value(10).toString());
+        hit.noteLocation = rows.value(11).toString();
         hit.noteTitle = noteTitleFromPlainText(hit.notePlainText);
         int matched = 0;
         if (!tokens.isEmpty()) {
             const QString haystack = (hit.memory.title + QLatin1Char(' ') + hit.memory.content
                                       + QLatin1Char(' ') + hit.memory.keywords.join(QLatin1Char(' '))
+                                      + QLatin1Char(' ') + hit.noteLocation
                                       + QLatin1Char(' ') + hit.notePlainText)
                                          .toLower();
             for (const QString &token : tokens) {
@@ -346,7 +352,7 @@ bool MemoryStore::loadPendingNote(const QString &noteId, Note *note, QString *ha
         return false;
     QSqlQuery noteQuery(connection->db());
     noteQuery.prepare(QStringLiteral(
-        "SELECT id, plain_text, created_at, updated_at FROM notes WHERE id = ?"));
+        "SELECT id, plain_text, created_at, updated_at, location FROM notes WHERE id = ?"));
     noteQuery.addBindValue(noteId);
     if (!noteQuery.exec()) {
         setError(error, QStringLiteral("读取便签失败: %1").arg(noteQuery.lastError().text()));
@@ -359,6 +365,7 @@ bool MemoryStore::loadPendingNote(const QString &noteId, Note *note, QString *ha
     loaded.plainText = noteQuery.value(1).toString();
     loaded.createdAt = parseDateTime(noteQuery.value(2).toString());
     loaded.updatedAt = parseDateTime(noteQuery.value(3).toString());
+    loaded.location = noteQuery.value(4).toString();
     const QString currentHash = contentHash(loaded.plainText);
 
     QSqlQuery processingQuery(connection->db());
@@ -443,7 +450,7 @@ bool MemoryStore::replaceNoteMemories(const QString &noteId, const QString &sour
         return false;
     }
     QSqlQuery exists(db);
-    exists.prepare(QStringLiteral("SELECT plain_text FROM notes WHERE id = ?"));
+    exists.prepare(QStringLiteral("SELECT plain_text, location FROM notes WHERE id = ?"));
     exists.addBindValue(noteId);
     if (!exists.exec()) {
         setError(error, QStringLiteral("读取来源便签失败: %1").arg(exists.lastError().text()));
@@ -456,6 +463,7 @@ bool MemoryStore::replaceNoteMemories(const QString &noteId, const QString &sour
         return false;
     }
     const QString currentHash = contentHash(exists.value(0).toString());
+    const QString noteLocation = exists.value(1).toString();
     exists.finish();
     if (currentHash != sourceHash) {
         setError(error, QStringLiteral("来源便签内容已变化"));
@@ -515,7 +523,7 @@ bool MemoryStore::replaceNoteMemories(const QString &noteId, const QString &sour
             db.rollback();
             return false;
         }
-        if (hasFts && !insertFtsRow(ftsInsert, item)) {
+        if (hasFts && !insertFtsRow(ftsInsert, item, noteLocation)) {
             setError(error, QStringLiteral("写入记忆索引失败: %1")
                                .arg(ftsInsert.lastError().text()));
             db.rollback();
@@ -678,7 +686,7 @@ QList<MemorySearchHit> MemoryStore::searchMemories(const MemoryQuery &query, int
         QString sql = QStringLiteral(
             "SELECT m.id, m.note_id, m.kind, m.title, m.content, m.event_time, "
             "m.keywords_json, m.source_hash, m.created_at, n.plain_text, n.created_at, "
-            "bm25(memories_fts, 0.0, 0.0, 3.0, 1.0, 2.0) AS rank "
+            "n.location, bm25(memories_fts, 0.0, 0.0, 3.0, 1.0, 2.0) AS rank "
             "FROM memories_fts JOIN memories m ON m.id = memories_fts.memory_id "
             "JOIN notes n ON n.id = m.note_id WHERE memories_fts MATCH ?");
         if (query.hasDate())
@@ -698,8 +706,9 @@ QList<MemorySearchHit> MemoryStore::searchMemories(const MemoryQuery &query, int
                 hit.memory = memoryFromQuery(ftsQuery, 0);
                 hit.notePlainText = ftsQuery.value(9).toString();
                 hit.noteCreatedAt = parseDateTime(ftsQuery.value(10).toString());
+                hit.noteLocation = ftsQuery.value(11).toString();
                 hit.noteTitle = noteTitleFromPlainText(hit.notePlainText);
-                hit.score = -ftsQuery.value(11).toDouble();
+                hit.score = -ftsQuery.value(12).toDouble();
                 hits.append(hit);
             }
             if (!hits.isEmpty())
@@ -711,9 +720,10 @@ QList<MemorySearchHit> MemoryStore::searchMemories(const MemoryQuery &query, int
         QSqlQuery dateQuery(db);
         dateQuery.prepare(QStringLiteral(
             "SELECT m.id, m.note_id, m.kind, m.title, m.content, m.event_time, "
-            "m.keywords_json, m.source_hash, m.created_at, n.plain_text, n.created_at "
-            "FROM memories m JOIN notes n ON n.id = m.note_id WHERE %1 BETWEEN ? AND ? "
-            "ORDER BY %1 DESC, m.created_at DESC LIMIT ?").arg(memoryDateExpression()));
+            "m.keywords_json, m.source_hash, m.created_at, n.plain_text, n.created_at, "
+            "n.location FROM memories m JOIN notes n ON n.id = m.note_id "
+            "WHERE %1 BETWEEN ? AND ? ORDER BY %1 DESC, m.created_at DESC LIMIT ?")
+                                .arg(memoryDateExpression()));
         dateQuery.addBindValue(query.from.toString(Qt::ISODate));
         dateQuery.addBindValue(query.to.toString(Qt::ISODate));
         dateQuery.addBindValue(limit);
@@ -723,6 +733,7 @@ QList<MemorySearchHit> MemoryStore::searchMemories(const MemoryQuery &query, int
                 hit.memory = memoryFromQuery(dateQuery, 0);
                 hit.notePlainText = dateQuery.value(9).toString();
                 hit.noteCreatedAt = parseDateTime(dateQuery.value(10).toString());
+                hit.noteLocation = dateQuery.value(11).toString();
                 hit.noteTitle = noteTitleFromPlainText(hit.notePlainText);
                 hits.append(hit);
             }

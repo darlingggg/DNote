@@ -15,11 +15,12 @@
  */
 struct MemorySearchHit
 {
-    MemoryItem memory;      ///< Matching memory record.
-    QString noteTitle;      ///< Source note title derived from its plain text.
+    MemoryItem memory;       ///< Matching memory record.
+    QString noteTitle;       ///< Source note title derived from its plain text.
+    QString noteLocation;    ///< Source note library folder when stored.
     QDateTime noteCreatedAt; ///< Source note creation time.
-    QString notePlainText;  ///< Current source note plain text.
-    double score = 0.0;     ///< Higher is more relevant.
+    QString notePlainText;   ///< Current source note plain text.
+    double score = 0.0;      ///< Higher is more relevant.
 };
 
 /**

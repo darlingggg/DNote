@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(DNote VERSION 0.6.48 LANGUAGES CXX)
+project(DNote VERSION 0.6.51 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -87,6 +87,7 @@ add_executable(DNote
     src/ui/ExportSelectionDialog.cpp
     src/ui/IconButton.cpp
     src/ui/IconFactory.cpp
+    src/ui/NewNoteLocationDialog.cpp
     src/ui/NoteEditor.cpp
     src/ui/NoteTopBar.cpp
     src/ui/NoteWindow.cpp
@@ -199,6 +200,7 @@ add_executable(tst_notemanager tests/tst_notemanager.cpp
     src/ui/ExportSelectionDialog.cpp
     src/ui/IconButton.cpp
     src/ui/IconFactory.cpp
+    src/ui/NewNoteLocationDialog.cpp
     src/ui/NoteEditor.cpp
     src/ui/NoteTopBar.cpp
     src/ui/NoteWindow.cpp

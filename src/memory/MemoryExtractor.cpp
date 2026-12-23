@@ -6,7 +6,11 @@
 
 #include <QDateTime>
 #include <QDebug>
+#include <QSet>
+#include <QThread>
 #include <QTimer>
+
+#include <utility>
 
 namespace {
 
@@ -31,49 +35,174 @@ int encodedJsonCost(QChar ch)
 
 } // namespace
 
-MemoryExtractor::MemoryExtractor(MemoryStore *store, QObject *parent)
-    : QObject(parent)
-    , m_store(store)
-    , m_client(new AiClient(this))
-    , m_retryTimer(new QTimer(this))
+/**
+ * @brief Worker-thread implementation of memory extraction.
+ *
+ * Lives in a dedicated QThread with its own event loop. All network requests,
+ * parsing, retry timers and SQLite calls happen on this thread; the public
+ * MemoryExtractor facade only forwards requests and signal notifications.
+ */
+class MemoryExtractorCore : public QObject
 {
-    m_retryTimer->setSingleShot(true);
-    connect(m_client, &AiClient::rawFinished, this, &MemoryExtractor::onRawFinished);
-    connect(m_client, &AiClient::rawFailed, this, &MemoryExtractor::onRawFailed);
-    connect(m_retryTimer, &QTimer::timeout, this, &MemoryExtractor::onRetryTimeout);
-}
-
-MemoryExtractor::~MemoryExtractor()
-{
-    if (m_retryTimer)
-        m_retryTimer->stop();
-    if (m_client) {
-        disconnect(m_client, nullptr, this, nullptr);
-        m_client->cancelAll();
+    Q_OBJECT
+public:
+    explicit MemoryExtractorCore(MemoryStore *store,
+                                 std::shared_ptr<std::atomic_bool> active,
+                                 QObject *parent = nullptr)
+        : QObject(parent)
+        , m_store(store)
+        , m_active(std::move(active))
+    {
+        m_active->store(false, std::memory_order_release);
     }
-}
 
-void MemoryExtractor::setOpenCodeConfigPath(const QString &path)
+    ~MemoryExtractorCore() override
+    {
+        shutdown();
+    }
+
+    void initialize();
+    void setOpenCodeConfigPath(const QString &path) { m_configPath = path; }
+    void setSelectionStorePath(const QString &path) { m_selectionPath = path; }
+    void setTimeoutMs(int timeoutMs);
+    void setRetryBaseDelayMs(int delayMs);
+    void extractNotes(const QList<Note> &notes);
+    void forgetNote(const QString &noteId);
+    void cancelAll();
+    void shutdown();
+
+signals:
+    void changed();
+    void finished();
+
+private:
+    struct Chunk
+    {
+        QString key;
+        int index = 0;
+        int count = 1;
+        QString text;
+    };
+
+    struct NoteJob
+    {
+        Note note;
+        QString hash;
+        QList<Chunk> chunks;
+        QHash<int, ParsedMemoryEntry> results;
+        int remainingChunks = 0;
+    };
+
+    struct WorkRef
+    {
+        QString noteId;
+        int chunkIndex = 0;
+    };
+
+    struct BatchRef
+    {
+        QString key;
+        QString noteId;
+        int chunkIndex = 0;
+    };
+
+    struct InFlightBatch
+    {
+        quint64 requestId = 0;
+        int clientIndex = 0;
+        QList<BatchRef> refs;
+        QList<MemoryExtractionInput> inputs;
+    };
+
+    struct Provider
+    {
+        QString baseUrl;
+        QString apiKey;
+        QString model;
+    };
+
+    bool resolveProvider(Provider *provider, QString *error) const;
+    void schedulePump();
+    void pump();
+    bool prepareNextNote();
+    QList<BatchRef> buildBatch();
+    MemoryExtractionInput inputFor(const NoteJob &job, const Chunk &chunk) const;
+    void sendBatch(const QList<BatchRef> &refs, const Provider &provider);
+    void onRawFinished(quint64 requestId, const QString &content);
+    void onRawFailed(quint64 requestId, AiError error, const QString &message);
+    int inFlightIndex(quint64 requestId) const;
+    int freeClientIndex() const;
+    void cancelAllClients();
+    void abortActiveRequests();
+    void requestRetryOrFinish();
+    void onRetryTimeout();
+    bool scheduleAutoRetry();
+    bool hasPendingPassNotes(QHash<QString, Note> *pending = nullptr) const;
+    void refreshTargetConcurrency();
+    void recordBatchFailures(const QList<BatchRef> &refs, const QString &message,
+                             const QDateTime &attemptedAt);
+    void finishPass();
+    void resetPassState();
+    void clearWork();
+    static QStringList splitText(const QString &text);
+    static QList<MemoryItem> buildItems(const NoteJob &job);
+    static bool isRetryableError(AiError error);
+
+    MemoryStore *m_store = nullptr;
+    std::shared_ptr<std::atomic_bool> m_active;
+    QList<AiClient *> m_clients;
+    QTimer *m_retryTimer = nullptr;
+    QString m_configPath;
+    QString m_selectionPath;
+    bool m_passActive = false;
+    bool m_pumpScheduled = false;
+    bool m_retryPending = false;
+    bool m_retryableError = false;
+    int m_retryRound = 0;
+    int m_targetConcurrency = 1;
+    int m_retryBaseDelayMs = 1000;
+    int m_timeoutMs = 30000;
+    quint64 m_nextRequestId = 0;
+    QList<InFlightBatch> m_inFlight;
+    QHash<QString, Note> m_passNotes;
+    QHash<QString, Note> m_queuedNotes;
+    QStringList m_queuedOrder;
+    QList<WorkRef> m_workQueue;
+    QHash<QString, NoteJob> m_jobs;
+    QList<MemoryExtractionInput> m_batchInputs;
+};
+
+void MemoryExtractorCore::initialize()
 {
-    m_configPath = path;
+    if (!m_clients.isEmpty())
+        return;
+    // One client per concurrent agent gives each request its own connection
+    // pool, so the full concurrency ceiling is reachable against one host.
+    for (int i = 0; i < MemoryExtractor::kMaxConcurrentAgents; ++i) {
+        auto *client = new AiClient(this);
+        client->setTimeoutMs(m_timeoutMs);
+        connect(client, &AiClient::rawFinished, this, &MemoryExtractorCore::onRawFinished);
+        connect(client, &AiClient::rawFailed, this, &MemoryExtractorCore::onRawFailed);
+        m_clients.append(client);
+    }
+    m_retryTimer = new QTimer(this);
+    m_retryTimer->setSingleShot(true);
+    connect(m_retryTimer, &QTimer::timeout, this, &MemoryExtractorCore::onRetryTimeout);
 }
 
-void MemoryExtractor::setSelectionStorePath(const QString &path)
+void MemoryExtractorCore::setTimeoutMs(int timeoutMs)
 {
-    m_selectionPath = path;
+    m_timeoutMs = qMax(1, timeoutMs);
+    for (AiClient *client : m_clients)
+        client->setTimeoutMs(m_timeoutMs);
 }
 
-void MemoryExtractor::setTimeoutMs(int timeoutMs)
-{
-    m_client->setTimeoutMs(timeoutMs);
-}
-
-void MemoryExtractor::setRetryBaseDelayMs(int delayMs)
+void MemoryExtractorCore::setRetryBaseDelayMs(int delayMs)
 {
     m_retryBaseDelayMs = qMax(1, delayMs);
 }
 
-bool MemoryExtractor::isRetryableError(AiError error)
+bool MemoryExtractorCore::isRetryableError(AiError error)
 {
     switch (error) {
     case AiError::Network:
@@ -87,7 +216,7 @@ bool MemoryExtractor::isRetryableError(AiError error)
     }
 }
 
-void MemoryExtractor::extractNotes(const QList<Note> &notes)
+void MemoryExtractorCore::extractNotes(const QList<Note> &notes)
 {
     const bool wasActive = m_passActive;
     if (!wasActive)
@@ -105,13 +234,14 @@ void MemoryExtractor::extractNotes(const QList<Note> &notes)
     if (!added)
         return;
     m_passActive = true;
+    m_active->store(true, std::memory_order_release);
     refreshTargetConcurrency();
     if (!wasActive)
         emit changed();
     schedulePump();
 }
 
-void MemoryExtractor::forgetNote(const QString &noteId)
+void MemoryExtractorCore::forgetNote(const QString &noteId)
 {
     if (noteId.isEmpty())
         return;
@@ -125,23 +255,40 @@ void MemoryExtractor::forgetNote(const QString &noteId)
     }
 }
 
-void MemoryExtractor::cancelAll()
+void MemoryExtractorCore::cancelAll()
 {
     const bool wasActive = m_passActive;
     resetPassState();
-    if (m_client)
-        m_client->cancelAll();
+    cancelAllClients();
     if (wasActive) {
         emit changed();
         emit finished();
     }
 }
 
-void MemoryExtractor::resetPassState()
+void MemoryExtractorCore::cancelAllClients()
+{
+    for (AiClient *client : m_clients)
+        client->cancelAll();
+}
+
+void MemoryExtractorCore::shutdown()
+{
+    if (m_retryTimer)
+        m_retryTimer->stop();
+    for (AiClient *client : m_clients) {
+        disconnect(client, nullptr, this, nullptr);
+        client->cancelAll();
+    }
+    resetPassState();
+}
+
+void MemoryExtractorCore::resetPassState()
 {
     if (m_retryTimer)
         m_retryTimer->stop();
     m_passActive = false;
+    m_active->store(false, std::memory_order_release);
     m_retryPending = false;
     m_retryableError = false;
     m_retryRound = 0;
@@ -155,7 +302,7 @@ void MemoryExtractor::resetPassState()
     m_batchInputs.clear();
 }
 
-void MemoryExtractor::clearWork()
+void MemoryExtractorCore::clearWork()
 {
     m_queuedNotes.clear();
     m_queuedOrder.clear();
@@ -164,15 +311,15 @@ void MemoryExtractor::clearWork()
     m_batchInputs.clear();
 }
 
-void MemoryExtractor::schedulePump()
+void MemoryExtractorCore::schedulePump()
 {
     if (m_pumpScheduled)
         return;
     m_pumpScheduled = true;
-    QTimer::singleShot(0, this, &MemoryExtractor::pump);
+    QTimer::singleShot(0, this, &MemoryExtractorCore::pump);
 }
 
-void MemoryExtractor::refreshTargetConcurrency()
+void MemoryExtractorCore::refreshTargetConcurrency()
 {
     if (!m_store) {
         m_targetConcurrency = 1;
@@ -180,10 +327,12 @@ void MemoryExtractor::refreshTargetConcurrency()
     }
     const int pending = m_store->pendingNotes(m_passNotes.values()).size();
     m_targetConcurrency =
-        pending >= kMultiAgentThreshold ? kMaxConcurrentAgents : 1;
+        pending >= MemoryExtractor::kMultiAgentThreshold
+            ? MemoryExtractor::kMaxConcurrentAgents
+            : 1;
 }
 
-bool MemoryExtractor::hasPendingPassNotes(QHash<QString, Note> *pending) const
+bool MemoryExtractorCore::hasPendingPassNotes(QHash<QString, Note> *pending) const
 {
     QHash<QString, Note> found;
     if (m_store) {
@@ -200,7 +349,7 @@ bool MemoryExtractor::hasPendingPassNotes(QHash<QString, Note> *pending) const
     return !found.isEmpty();
 }
 
-bool MemoryExtractor::resolveProvider(Provider *provider, QString *error) const
+bool MemoryExtractorCore::resolveProvider(Provider *provider, QString *error) const
 {
     OpenCodeProvider selected;
     QString model;
@@ -214,7 +363,7 @@ bool MemoryExtractor::resolveProvider(Provider *provider, QString *error) const
     return true;
 }
 
-void MemoryExtractor::pump()
+void MemoryExtractorCore::pump()
 {
     m_pumpScheduled = false;
     if (m_retryPending)
@@ -224,6 +373,7 @@ void MemoryExtractor::pump()
             && m_inFlight.isEmpty())
             return;
         m_passActive = true;
+        m_active->store(true, std::memory_order_release);
     }
 
     while (m_inFlight.size() < m_targetConcurrency) {
@@ -264,7 +414,7 @@ void MemoryExtractor::pump()
     }
 }
 
-bool MemoryExtractor::prepareNextNote()
+bool MemoryExtractorCore::prepareNextNote()
 {
     for (int i = 0; i < m_queuedOrder.size();) {
         const QString id = m_queuedOrder.at(i);
@@ -317,11 +467,12 @@ bool MemoryExtractor::prepareNextNote()
     return false;
 }
 
-MemoryExtractionInput MemoryExtractor::inputFor(const NoteJob &job, const Chunk &chunk) const
+MemoryExtractionInput MemoryExtractorCore::inputFor(const NoteJob &job, const Chunk &chunk) const
 {
     MemoryExtractionInput input;
     input.key = chunk.key;
     input.title = job.note.displayTitle().left(120);
+    input.location = job.note.location;
     input.text = chunk.text;
     input.createdAt = job.note.createdAt;
     input.updatedAt = job.note.updatedAt;
@@ -330,7 +481,7 @@ MemoryExtractionInput MemoryExtractor::inputFor(const NoteJob &job, const Chunk 
     return input;
 }
 
-QList<MemoryExtractor::BatchRef> MemoryExtractor::buildBatch()
+QList<MemoryExtractorCore::BatchRef> MemoryExtractorCore::buildBatch()
 {
     QList<BatchRef> refs;
     QList<MemoryExtractionInput> inputs;
@@ -394,20 +545,31 @@ QList<MemoryExtractor::BatchRef> MemoryExtractor::buildBatch()
     return refs;
 }
 
-void MemoryExtractor::sendBatch(const QList<BatchRef> &refs, const Provider &provider)
+void MemoryExtractorCore::sendBatch(const QList<BatchRef> &refs, const Provider &provider)
 {
+    if (m_clients.isEmpty())
+        initialize();
     InFlightBatch batch;
     batch.requestId = ++m_nextRequestId;
+    batch.clientIndex = freeClientIndex();
     batch.refs = refs;
     batch.inputs = m_batchInputs;
     m_batchInputs.clear();
     const QString payload = memoryExtractionUserPayload(batch.inputs);
+    if (batch.clientIndex < 0) {
+        const QDateTime now = QDateTime::currentDateTime();
+        recordBatchFailures(refs, QStringLiteral("整理并发槽位不可用"), now);
+        for (const BatchRef &ref : refs)
+            m_jobs.remove(ref.noteId);
+        return;
+    }
     m_inFlight.append(batch);
-    m_client->sendRaw(batch.requestId, memoryExtractionSystemPrompt(), payload,
-                      provider.baseUrl, provider.apiKey, provider.model);
+    m_clients.at(batch.clientIndex)
+        ->sendRaw(batch.requestId, memoryExtractionSystemPrompt(), payload,
+                  provider.baseUrl, provider.apiKey, provider.model);
 }
 
-int MemoryExtractor::inFlightIndex(quint64 requestId) const
+int MemoryExtractorCore::inFlightIndex(quint64 requestId) const
 {
     for (int i = 0; i < m_inFlight.size(); ++i) {
         if (m_inFlight.at(i).requestId == requestId)
@@ -416,23 +578,35 @@ int MemoryExtractor::inFlightIndex(quint64 requestId) const
     return -1;
 }
 
-void MemoryExtractor::abortActiveRequests()
+int MemoryExtractorCore::freeClientIndex() const
 {
-    m_inFlight.clear();
-    if (m_client)
-        m_client->cancelAll();
+    QSet<int> used;
+    for (const InFlightBatch &batch : m_inFlight)
+        used.insert(batch.clientIndex);
+    for (int i = 0; i < m_clients.size(); ++i) {
+        if (!used.contains(i))
+            return i;
+    }
+    return -1;
 }
 
-void MemoryExtractor::requestRetryOrFinish()
+void MemoryExtractorCore::abortActiveRequests()
+{
+    m_inFlight.clear();
+    cancelAllClients();
+}
+
+void MemoryExtractorCore::requestRetryOrFinish()
 {
     if (!m_inFlight.isEmpty())
         return;
-    if (m_retryableError && m_retryRound < kMaxAutoRetryRounds && scheduleAutoRetry())
+    if (m_retryableError && m_retryRound < MemoryExtractor::kMaxAutoRetryRounds
+        && scheduleAutoRetry())
         return;
     finishPass();
 }
 
-bool MemoryExtractor::scheduleAutoRetry()
+bool MemoryExtractorCore::scheduleAutoRetry()
 {
     QHash<QString, Note> pending;
     if (!hasPendingPassNotes(&pending))
@@ -461,7 +635,7 @@ bool MemoryExtractor::scheduleAutoRetry()
     return true;
 }
 
-void MemoryExtractor::onRetryTimeout()
+void MemoryExtractorCore::onRetryTimeout()
 {
     if (!m_retryPending)
         return;
@@ -478,8 +652,8 @@ void MemoryExtractor::onRetryTimeout()
     schedulePump();
 }
 
-void MemoryExtractor::recordBatchFailures(const QList<BatchRef> &refs, const QString &message,
-                                          const QDateTime &attemptedAt)
+void MemoryExtractorCore::recordBatchFailures(const QList<BatchRef> &refs, const QString &message,
+                                              const QDateTime &attemptedAt)
 {
     QStringList noteIds;
     for (const BatchRef &ref : refs) {
@@ -491,7 +665,7 @@ void MemoryExtractor::recordBatchFailures(const QList<BatchRef> &refs, const QSt
         qWarning() << "DNote: memory failure record failed:" << error;
 }
 
-void MemoryExtractor::onRawFailed(quint64 requestId, AiError error, const QString &message)
+void MemoryExtractorCore::onRawFailed(quint64 requestId, AiError error, const QString &message)
 {
     const int index = inFlightIndex(requestId);
     if (index < 0)
@@ -518,7 +692,7 @@ void MemoryExtractor::onRawFailed(quint64 requestId, AiError error, const QStrin
     requestRetryOrFinish();
 }
 
-void MemoryExtractor::onRawFinished(quint64 requestId, const QString &content)
+void MemoryExtractorCore::onRawFinished(quint64 requestId, const QString &content)
 {
     const int index = inFlightIndex(requestId);
     if (index < 0)
@@ -594,7 +768,7 @@ void MemoryExtractor::onRawFinished(quint64 requestId, const QString &content)
     schedulePump();
 }
 
-QStringList MemoryExtractor::splitText(const QString &text)
+QStringList MemoryExtractorCore::splitText(const QString &text)
 {
     if (text.isEmpty())
         return {text};
@@ -630,7 +804,7 @@ QStringList MemoryExtractor::splitText(const QString &text)
     return chunks;
 }
 
-QList<MemoryItem> MemoryExtractor::buildItems(const NoteJob &job)
+QList<MemoryItem> MemoryExtractorCore::buildItems(const NoteJob &job)
 {
     QList<MemoryItem> items;
     const QString noteTitle = job.note.displayTitle().left(100);
@@ -662,7 +836,7 @@ QList<MemoryItem> MemoryExtractor::buildItems(const NoteJob &job)
     return items;
 }
 
-void MemoryExtractor::finishPass()
+void MemoryExtractorCore::finishPass()
 {
     if (!m_passActive)
         return;
@@ -670,3 +844,104 @@ void MemoryExtractor::finishPass()
     emit changed();
     emit finished();
 }
+
+MemoryExtractor::MemoryExtractor(MemoryStore *store, QObject *parent)
+    : QObject(parent)
+    , m_active(std::make_shared<std::atomic_bool>(false))
+    , m_thread(new QThread(this))
+    , m_core(new MemoryExtractorCore(store, m_active))
+{
+    m_core->moveToThread(m_thread);
+    connect(m_thread, &QThread::started, m_core,
+            [core = m_core] { core->initialize(); });
+    connect(m_core, &MemoryExtractorCore::changed, this, &MemoryExtractor::changed);
+    connect(m_core, &MemoryExtractorCore::finished, this, &MemoryExtractor::finished);
+    connect(m_thread, &QThread::finished, m_core, &QObject::deleteLater);
+    m_thread->start();
+}
+
+MemoryExtractor::~MemoryExtractor()
+{
+    if (!m_thread)
+        return;
+    if (m_core)
+        disconnect(m_core, nullptr, this, nullptr);
+    if (m_core && m_thread->isRunning()) {
+        QMetaObject::invokeMethod(m_core, [core = m_core] { core->shutdown(); },
+                                  Qt::BlockingQueuedConnection);
+    }
+    if (m_thread->isRunning()) {
+        m_thread->quit();
+        m_thread->wait();
+    }
+    m_core = nullptr;
+}
+
+void MemoryExtractor::setOpenCodeConfigPath(const QString &path)
+{
+    if (!m_core)
+        return;
+    QMetaObject::invokeMethod(m_core, [core = m_core, path] {
+        core->setOpenCodeConfigPath(path);
+    }, Qt::QueuedConnection);
+}
+
+void MemoryExtractor::setSelectionStorePath(const QString &path)
+{
+    if (!m_core)
+        return;
+    QMetaObject::invokeMethod(m_core, [core = m_core, path] {
+        core->setSelectionStorePath(path);
+    }, Qt::QueuedConnection);
+}
+
+void MemoryExtractor::setTimeoutMs(int timeoutMs)
+{
+    if (!m_core)
+        return;
+    QMetaObject::invokeMethod(m_core, [core = m_core, timeoutMs] {
+        core->setTimeoutMs(timeoutMs);
+    }, Qt::QueuedConnection);
+}
+
+void MemoryExtractor::setRetryBaseDelayMs(int delayMs)
+{
+    if (!m_core)
+        return;
+    QMetaObject::invokeMethod(m_core, [core = m_core, delayMs] {
+        core->setRetryBaseDelayMs(delayMs);
+    }, Qt::QueuedConnection);
+}
+
+void MemoryExtractor::extractNotes(const QList<Note> &notes)
+{
+    if (!m_core)
+        return;
+    QMetaObject::invokeMethod(m_core, [core = m_core, notes] {
+        core->extractNotes(notes);
+    }, Qt::QueuedConnection);
+}
+
+void MemoryExtractor::forgetNote(const QString &noteId)
+{
+    if (!m_core)
+        return;
+    QMetaObject::invokeMethod(m_core, [core = m_core, noteId] {
+        core->forgetNote(noteId);
+    }, Qt::QueuedConnection);
+}
+
+void MemoryExtractor::cancelAll()
+{
+    if (!m_core)
+        return;
+    QMetaObject::invokeMethod(m_core, [core = m_core] { core->cancelAll(); },
+                              Qt::QueuedConnection);
+}
+
+bool MemoryExtractor::isActive() const
+{
+    return m_active && m_active->load(std::memory_order_acquire);
+}
+
+#include "MemoryExtractor.moc"

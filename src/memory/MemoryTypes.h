@@ -58,7 +58,7 @@ struct MemoryStats
 /**
  * @brief Version of the extraction prompt/schema stored with each note.
  */
-constexpr int kMemoryExtractorVersion = 1;
+constexpr int kMemoryExtractorVersion = 2;
 
 /**
  * @brief Converts a memory kind to/from its stored key.

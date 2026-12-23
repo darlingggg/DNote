@@ -46,23 +46,36 @@ public:
     void load();
 
     /**
-     * @brief Creates and opens a new note.
-     * @param color Initial background color.
+     * @brief Silently starts organizing pending memories after app startup.
      */
-    void createNote(NoteColor color = NoteColor::Yellow);
+    void startMemoryExtractionOnStartup();
 
     /**
-     * @brief Shows every note that is not in the library.
+     * @brief Creates and opens a new note.
+     * @param color Initial background color.
+     * @param location Normalized library location; empty for unclassified.
+     */
+    void createNote(NoteColor color = NoteColor::Yellow,
+                    const QString &location = QString());
+
+    /**
+     * @brief Shows the new-note location dialog and creates a note on accept.
+     * @param color Initial background color.
+     */
+    void showNewNoteDialog(NoteColor color = NoteColor::Yellow);
+
+    /**
+     * @brief Shows every desktop note and any open library view window.
      */
     void showAll();
 
     /**
-     * @brief Hides every note that is not in the library.
+     * @brief Hides every desktop note and any open library view window.
      */
     void hideAll();
 
     /**
-     * @brief Toggles visibility of all notes not in the library.
+     * @brief Toggles visibility of desktop notes and open library view windows.
      */
     void toggleNotes();
 
@@ -125,6 +138,11 @@ public:
      * @brief Stores a note in the library and shows the undo toast; empty notes are deleted.
      */
     void storeNote(const QString &id);
+
+    /**
+     * @brief Opens a note window for a library note while keeping it in the library.
+     */
+    void viewLibraryNote(const QString &id);
 
     /**
      * @brief Takes a library note back to the desktop and opens its window.
@@ -251,6 +269,11 @@ private:
     bool saveNote(Note &note);
 
     /**
+     * @brief Returns whether attachments contain stale files or stale entries.
+     */
+    bool needsAttachmentReconcile(const Note &note) const;
+
+    /**
      * @brief Deletes attachments the saved document no longer references.
      *
      * Only called once a window is closed, because an open undo stack can still
@@ -335,8 +358,8 @@ private:
     Toast *m_toast = nullptr;
     ReminderScheduler *m_reminderScheduler = nullptr;
     QString m_lastStoredId;
+    bool m_creatingNote = false;
     bool m_quitting = false;
-    bool m_quitWaitingForMemory = false;
 
     TransferDirection m_transferDirection = TransferDirection::Import;
     QList<TransferJob> m_transferJobs;
