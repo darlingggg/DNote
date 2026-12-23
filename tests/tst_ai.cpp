@@ -7,8 +7,10 @@
 #include "controller/AiController.h"
 #include "mockhttpserver.h"
 
+#include <QDir>
 #include <QEventLoop>
 #include <QFile>
+#include <QFileInfo>
 #include <QTemporaryDir>
 #include <QTimer>
 
@@ -153,6 +155,41 @@ private slots:
         qunsetenv("DNOTE_TEST_AI_KEY");
     }
 
+    void openCodeConfigDefaultPathUsesPlatformRules()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const QString configBase = QDir(directory.path()).filePath(QStringLiteral("xdg"));
+        const QByteArray savedOverride = qgetenv("OPENCODE_CONFIG");
+        const QByteArray savedConfigDir = qgetenv("OPENCODE_CONFIG_DIR");
+        const QByteArray savedXdg = qgetenv("XDG_CONFIG_HOME");
+        const bool hadOverride = qEnvironmentVariableIsSet("OPENCODE_CONFIG");
+        const bool hadConfigDir = qEnvironmentVariableIsSet("OPENCODE_CONFIG_DIR");
+        const bool hadXdg = qEnvironmentVariableIsSet("XDG_CONFIG_HOME");
+
+        qunsetenv("OPENCODE_CONFIG");
+        qunsetenv("OPENCODE_CONFIG_DIR");
+        qputenv("XDG_CONFIG_HOME", configBase.toUtf8());
+
+        const QString configFile =
+            QDir(configBase).filePath(QStringLiteral("opencode/opencode.json"));
+        QCOMPARE(OpenCodeConfig::defaultPath(), configFile);
+
+        const QString overridePath = QDir(directory.path()).filePath(QStringLiteral("custom.json"));
+        qputenv("OPENCODE_CONFIG", overridePath.toUtf8());
+        QCOMPARE(OpenCodeConfig::defaultPath(), QDir::cleanPath(overridePath));
+
+        const auto restore = [](const char *name, const QByteArray &value, bool hadValue) {
+            if (hadValue)
+                qputenv(name, value);
+            else
+                qunsetenv(name);
+        };
+        restore("OPENCODE_CONFIG", savedOverride, hadOverride);
+        restore("OPENCODE_CONFIG_DIR", savedConfigDir, hadConfigDir);
+        restore("XDG_CONFIG_HOME", savedXdg, hadXdg);
+    }
+
     void openCodeEndpointValidation()
     {
         QString error;
@@ -192,9 +229,11 @@ private slots:
         selection.model = QStringLiteral("model-a");
         QVERIFY2(store.save(selection, &error), qPrintable(error));
         QVERIFY(QFile::exists(path));
+#ifndef Q_OS_WIN
         QVERIFY((QFileInfo(path).permissions()
                  & (QFileDevice::ReadGroup | QFileDevice::WriteGroup
                     | QFileDevice::ReadOther | QFileDevice::WriteOther)) == 0);
+#endif
         QFile savedFile(path);
         QVERIFY(savedFile.open(QIODevice::ReadOnly));
         const QByteArray json = savedFile.readAll();

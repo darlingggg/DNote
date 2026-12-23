@@ -97,7 +97,9 @@ bool AiSelectionStore::save(const AiSelection &selection, QString *error) const
         setError(error, QStringLiteral("保存失败 %1：%2").arg(m_filePath, file.errorString()));
         return false;
     }
+#ifndef Q_OS_WIN
     QFile::setPermissions(m_filePath, QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+#endif
     if (error)
         error->clear();
     return true;

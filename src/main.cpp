@@ -8,12 +8,13 @@
 #include "app/AppController.h"
 #include "app/SingleInstance.h"
 #include "app/SmokeTest.h"
+#include "platform/Console.h"
+#include "platform/UserIdentity.h"
 #include "ui/Theme.h"
-
-#include <unistd.h>
 
 int main(int argc, char *argv[])
 {
+    Platform::Console::attachParent();
     QApplication app(argc, argv);
     QApplication::setApplicationName(QStringLiteral("DNote"));
     QApplication::setApplicationVersion(QStringLiteral(DNOTE_VERSION));
@@ -23,7 +24,7 @@ int main(int argc, char *argv[])
     QApplication::setFont(Theme::uiFont());
 
     QCommandLineParser parser;
-    parser.setApplicationDescription(QStringLiteral("DNote - DSticky for Linux"));
+    parser.setApplicationDescription(QStringLiteral("DNote - desktop sticky notes"));
     parser.addHelpOption();
     parser.addVersionOption();
     QCommandLineOption smokeOption(QStringLiteral("smoke-test"), QStringLiteral("Run headless smoke test"));
@@ -73,7 +74,7 @@ int main(int argc, char *argv[])
     if (parser.isSet(smokeOption))
         return SmokeTest::run();
 
-    const QString instanceKey = QStringLiteral("DNote-") + QString::number(static_cast<qulonglong>(getuid()));
+    const QString instanceKey = QStringLiteral("DNote-") + Platform::currentUserToken();
     SingleInstance instance(instanceKey);
     if (!instance.acquire()) {
         if (!instance.notifyExisting(command.isEmpty() ? QStringLiteral("show-all") : command)) {

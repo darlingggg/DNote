@@ -2,12 +2,11 @@
 
 #include <QObject>
 
-class DBusMenu;
 class QMenu;
-class StatusNotifierItem;
+class TrayBackend;
 
 /**
- * @brief DDE tray icon and menu controller.
+ * @brief Platform-neutral tray icon and menu controller.
  */
 class TrayController : public QObject
 {
@@ -19,7 +18,7 @@ public:
     explicit TrayController(QObject *parent = nullptr);
 
     /**
-     * @brief Unregisters the SNI item and destroys the menu.
+     * @brief Unregisters the tray item and destroys the menu.
      */
     ~TrayController() override;
 
@@ -91,8 +90,6 @@ private:
      */
     void showMenu();
 
-    StatusNotifierItem *m_item = nullptr;
+    TrayBackend *m_backend = nullptr;
     QMenu *m_menu = nullptr;
-    DBusMenu *m_dbusMenu = nullptr;
-    bool m_menuExported = false;
 };

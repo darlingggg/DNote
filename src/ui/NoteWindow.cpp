@@ -7,7 +7,7 @@
 #include "ReminderPopup.h"
 #include "Theme.h"
 #include "controller/AiController.h"
-#include "platform/X11Window.h"
+#include "platform/WindowIntegration.h"
 
 #include <QApplication>
 #include <QClipboard>
@@ -100,9 +100,7 @@ NoteWindow::NoteWindow(const Note &note, QWidget *parent)
     m_note.plainText = m_editor->toPlainText();
     m_note.collapsedTodos = m_editor->collapsedTodoIndexes();
 
-    winId();
-    X11Window::setWindowTypeNormal(winId());
-    X11Window::setAllDesktops(winId(), true);
+    Platform::Window::prepare(this, Platform::Window::Role::Note);
 
     m_saveTimer.setSingleShot(true);
     m_saveTimer.setInterval(500);
@@ -622,8 +620,7 @@ void NoteWindow::applyColor()
 void NoteWindow::applyPinned()
 {
     m_topBar->setPinned(m_note.pinned);
-    if (X11Window::isAvailable())
-        X11Window::setAbove(winId(), m_note.pinned);
+    Platform::Window::setPinned(this, m_note.pinned);
     if (m_note.pinned)
         raise();
 }
@@ -795,18 +792,7 @@ void NoteWindow::showEvent(QShowEvent *event)
     QWidget::showEvent(event);
     m_active = isActiveWindow();
     setChromeVisible(true);
-    X11Window::setWindowTypeNormal(winId());
-    X11Window::setAllDesktops(winId(), true);
-    X11Window::setSkipTaskbar(winId(), true);
-    X11Window::setAbove(winId(), m_note.pinned);
-    QTimer::singleShot(0, this, [this] {
-        X11Window::setWindowTypeNormal(winId());
-        X11Window::setSkipTaskbar(winId(), true);
-        X11Window::setAbove(winId(), m_note.pinned);
-    });
-    QTimer::singleShot(200, this, [this] {
-        X11Window::setWindowTypeNormal(winId());
-    });
+    Platform::Window::scheduleRefresh(this, Platform::Window::Role::Note, m_note.pinned);
 }
 
 void NoteWindow::mousePressEvent(QMouseEvent *event)

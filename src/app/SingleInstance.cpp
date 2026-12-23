@@ -1,8 +1,12 @@
 #include "SingleInstance.h"
 
+#include <QCoreApplication>
 #include <QDebug>
+#include <QElapsedTimer>
 #include <QLocalServer>
 #include <QLocalSocket>
+
+#include <memory>
 
 namespace {
 
@@ -63,7 +67,16 @@ bool SingleInstance::notifyExisting(const QString &command)
     if (socket.write(payload) != payload.size())
         return false;
     socket.flush();
-    socket.waitForBytesWritten(500);
+    // On Windows the pipe write is asynchronous: give the event loop a chance
+    // to flush (and, when the server shares this process as in tests, to
+    // accept the connection) before closing the socket.
+    QElapsedTimer timer;
+    timer.start();
+    while (socket.bytesToWrite() > 0
+           && socket.state() == QLocalSocket::ConnectedState
+           && timer.elapsed() < 500) {
+        QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents, 20);
+    }
     socket.disconnectFromServer();
     return true;
 }
@@ -72,21 +85,28 @@ void SingleInstance::handleConnection()
 {
     while (m_server->hasPendingConnections()) {
         QLocalSocket *socket = m_server->nextPendingConnection();
-        connect(socket, &QLocalSocket::disconnected, socket, &QLocalSocket::deleteLater);
-        // Read asynchronously: a blocking wait would freeze the GUI thread and
-        // silently drop commands from a slow peer.
-        connect(socket, &QLocalSocket::readyRead, this, [this, socket] {
-            const QByteArray buffer = socket->read(MaxCommandBytes);
-            const int lastNewline = buffer.lastIndexOf('\n');
+        auto buffer = std::make_shared<QByteArray>();
+        const auto dispatch = [this, socket, buffer] {
+            if (buffer->size() < MaxCommandBytes)
+                buffer->append(socket->read(MaxCommandBytes - buffer->size()));
+            const int lastNewline = buffer->lastIndexOf('\n');
             if (lastNewline < 0)
                 return; // wait for the rest of the line
-            const QList<QByteArray> lines = buffer.left(lastNewline + 1).split('\n');
+            const QList<QByteArray> lines = buffer->left(lastNewline + 1).split('\n');
+            buffer->remove(0, lastNewline + 1);
             for (int i = 0; i < lines.size() && i < MaxCommandsPerConnection; ++i) {
                 const QString command = QString::fromUtf8(lines.at(i)).trimmed();
                 if (!command.isEmpty())
                     emit commandReceived(command);
             }
             socket->disconnectFromServer();
-        });
+        };
+        connect(socket, &QLocalSocket::readyRead, this, dispatch);
+        connect(socket, &QLocalSocket::disconnected, socket, &QLocalSocket::deleteLater);
+        // On Windows a peer may write and disconnect before the readyRead
+        // notification is connected, leaving the bytes already buffered.
+        connect(socket, &QLocalSocket::disconnected, this, dispatch);
+        if (socket->bytesAvailable() > 0)
+            dispatch();
     }
 }

@@ -1370,7 +1370,7 @@ private slots:
         QVERIFY(NoteManager::requiresDeleteConfirmation(withText));
 
         Note withImage = empty;
-        withImage.attachments = {QStringLiteral("/tmp/image.png")};
+        withImage.attachments = {QDir::temp().filePath(QStringLiteral("image.png"))};
         QVERIFY(NoteManager::requiresDeleteConfirmation(withImage));
 
         Note withTable = empty;

@@ -9,7 +9,7 @@
 #include "memory/MemoryExtractor.h"
 #include "memory/MemoryRecall.h"
 #include "memory/MemoryStore.h"
-#include "Notification.h"
+#include "platform/Notification.h"
 #include "NewNoteLocationDialog.h"
 #include "NoteStore.h"
 #include "NoteWindow.h"
@@ -1622,7 +1622,7 @@ void NoteManager::onReminderDue(const QString &id)
     saveNote(*note);
     updateCounts();
     updateReminders();
-    Notification::send(QStringLiteral("DNote 提醒"), note->displayTitle());
+    Platform::Notification::send(QStringLiteral("DNote 提醒"), note->displayTitle());
 }
 
 void NoteManager::quit()

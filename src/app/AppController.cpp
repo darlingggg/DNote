@@ -5,7 +5,7 @@
 #include "NoteStore.h"
 #include "Settings.h"
 #include "TrayController.h"
-#include "platform/X11Hotkey.h"
+#include "platform/GlobalHotkey.h"
 
 #include <QApplication>
 #include <QDebug>
@@ -20,7 +20,8 @@ AppController::~AppController()
 {
     if (m_hotkey) {
         m_hotkey->stop();
-        m_hotkey->wait();
+        delete m_hotkey;
+        m_hotkey = nullptr;
     }
 }
 
@@ -46,7 +47,6 @@ void AppController::start()
             return;
         if (visible) {
             m_hotkey->stop();
-            m_hotkey->wait();
         } else {
             restartHotkeys();
         }
@@ -71,8 +71,8 @@ void AppController::start()
     if (!m_tray->start())
         qWarning() << "DNote: tray unavailable; app still running";
 
-    m_hotkey = new X11Hotkey(this);
-    connect(m_hotkey, &X11Hotkey::triggered, this, &AppController::handleCommand);
+    m_hotkey = createGlobalHotkey(this);
+    connect(m_hotkey, &GlobalHotkey::triggered, this, &AppController::handleCommand);
     restartHotkeys();
     m_manager->startMemoryExtractionOnStartup();
 }
@@ -82,15 +82,13 @@ void AppController::restartHotkeys()
     if (!m_hotkey || !m_settings)
         return;
     m_hotkey->stop();
-    m_hotkey->wait();
     QMap<QString, QKeySequence> bindings;
     bindings.insert(QStringLiteral("new"), m_settings->newShortcut());
     bindings.insert(QStringLiteral("show-all"), m_settings->showAllShortcut());
     bindings.insert(QStringLiteral("hide-all"), m_settings->hideAllShortcut());
     bindings.insert(QStringLiteral("recall"), m_settings->recallShortcut());
-    m_hotkey->setBindings(bindings);
-    m_hotkey->prepareStart();
-    m_hotkey->start();
+    if (!m_hotkey->start(bindings))
+        qWarning() << "DNote: global shortcuts unavailable" << m_hotkey->lastError();
 }
 
 void AppController::handleCommand(const QString &command)
@@ -107,7 +105,7 @@ void AppController::showAbout()
 {
     QMessageBox::about(nullptr, QStringLiteral("关于 DNote"),
                        QStringLiteral("<h3>DNote %1</h3>"
-                                      "<p>DSticky 的 Linux 复刻。</p>"
-                                      "<p>Qt 6 Widgets · X11 · 数据全部保存在本机。</p>")
+                                      "<p>DSticky 风格的跨平台桌面便签。</p>"
+                                      "<p>Qt 6 Widgets · 数据全部保存在本机。</p>")
                            .arg(QStringLiteral(DNOTE_VERSION)));
 }

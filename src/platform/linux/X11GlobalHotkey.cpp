@@ -1,4 +1,4 @@
-#include "X11Hotkey.h"
+#include "platform/linux/X11GlobalHotkey.h"
 
 #include <QDebug>
 #include <QSet>
@@ -76,33 +76,33 @@ unsigned int modifiersToX11(Qt::KeyboardModifiers modifiers)
 
 } // namespace
 
-X11Hotkey::X11Hotkey(QObject *parent)
+X11HotkeyWorker::X11HotkeyWorker(QObject *parent)
     : QThread(parent)
 {
 }
 
-X11Hotkey::~X11Hotkey()
+X11HotkeyWorker::~X11HotkeyWorker()
 {
     stop();
     wait();
 }
 
-void X11Hotkey::setBindings(const QMap<QString, QKeySequence> &bindings)
+void X11HotkeyWorker::setBindings(const QMap<QString, QKeySequence> &bindings)
 {
     m_bindings = bindings;
 }
 
-void X11Hotkey::prepareStart()
+void X11HotkeyWorker::prepareStart()
 {
     m_stop = false;
 }
 
-void X11Hotkey::stop()
+void X11HotkeyWorker::stop()
 {
     m_stop = true;
 }
 
-void X11Hotkey::run()
+void X11HotkeyWorker::run()
 {
     Display *display = XOpenDisplay(nullptr);
     if (!display) {
@@ -193,4 +193,44 @@ void X11Hotkey::run()
     }
     XCloseDisplay(display);
     qInfo() << "DNote: global shortcuts stopped";
+}
+
+X11GlobalHotkey::X11GlobalHotkey(QObject *parent)
+    : GlobalHotkey(parent)
+{
+    m_worker = new X11HotkeyWorker(this);
+    connect(m_worker, &X11HotkeyWorker::triggered, this, &GlobalHotkey::triggered);
+}
+
+X11GlobalHotkey::~X11GlobalHotkey()
+{
+    stop();
+}
+
+bool X11GlobalHotkey::start(const QMap<QString, QKeySequence> &bindings)
+{
+    stop();
+    m_lastError.clear();
+    m_worker->setBindings(bindings);
+    m_worker->prepareStart();
+    m_worker->start();
+    return true;
+}
+
+void X11GlobalHotkey::stop()
+{
+    if (!m_worker)
+        return;
+    m_worker->stop();
+    m_worker->wait();
+}
+
+QString X11GlobalHotkey::lastError() const
+{
+    return m_lastError;
+}
+
+GlobalHotkey *createGlobalHotkey(QObject *parent)
+{
+    return new X11GlobalHotkey(parent);
 }

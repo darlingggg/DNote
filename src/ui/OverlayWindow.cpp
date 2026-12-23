@@ -1,38 +1,17 @@
 #include "OverlayWindow.h"
 
-#include "platform/X11Window.h"
-
-#include <QTimer>
-#include <QWidget>
+#include "platform/WindowIntegration.h"
 
 namespace OverlayWindow {
 
 void apply(QWidget *window)
 {
-    if (!window || !X11Window::isAvailable())
-        return;
-    const WId id = window->winId();
-    X11Window::setWindowTypeNormal(id);
-    X11Window::setAllDesktops(id, true);
-    X11Window::setSkipTaskbar(id, true);
-    X11Window::setAbove(id, true);
+    Platform::Window::prepare(window, Platform::Window::Role::Overlay);
 }
 
 void schedule(QWidget *window)
 {
-    if (!window)
-        return;
-    apply(window);
-    // KWin drops EWMH messages sent before the window is mapped; re-apply them
-    // once the event loop has mapped the overlay window.
-    QTimer::singleShot(0, window, [window] {
-        if (window->isVisible())
-            apply(window);
-    });
-    QTimer::singleShot(200, window, [window] {
-        if (window->isVisible())
-            apply(window);
-    });
+    Platform::Window::scheduleRefresh(window, Platform::Window::Role::Overlay);
 }
 
 } // namespace OverlayWindow

@@ -1,4 +1,4 @@
-#include "Notification.h"
+#include "platform/Notification.h"
 
 #include <QDBusConnection>
 #include <QDBusMessage>
@@ -8,10 +8,13 @@
 #include <QStringList>
 #include <QVariantMap>
 
-namespace Notification {
+namespace Platform::Notification {
 
 void send(const QString &title, const QString &body, const QString &icon)
 {
+    const QString iconName = icon.isEmpty()
+        ? QStringLiteral("dialog-information")
+        : icon;
     QDBusMessage message = QDBusMessage::createMethodCall(
         QStringLiteral("org.freedesktop.Notifications"),
         QStringLiteral("/org/freedesktop/Notifications"),
@@ -19,7 +22,7 @@ void send(const QString &title, const QString &body, const QString &icon)
         QStringLiteral("Notify"));
     message << QStringLiteral("DNote")
             << 0u
-            << icon
+            << iconName
             << title
             << body
             << QStringList()
@@ -36,4 +39,4 @@ void send(const QString &title, const QString &body, const QString &icon)
                      });
 }
 
-} // namespace Notification
+} // namespace Platform::Notification

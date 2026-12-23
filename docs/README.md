@@ -1,6 +1,6 @@
 # DNote
 
-DNote 是 macOS 便签工具 [DSticky](https://juejin.cn/post/7685559824034316339) 的 Linux（X11/DDE）复刻，使用 Qt 6 Widgets + C++17 编写，数据全部保存在本机。
+DNote 是桌面便签应用 [DSticky](https://juejin.cn/post/7685559824034316339) 的跨平台复刻，支持 Linux X11（X11/DDE）和 Windows 10/11，使用 Qt 6 Widgets + C++17 编写，数据全部保存在本机。
 
 ## 功能
 
@@ -8,16 +8,16 @@ DNote 是 macOS 便签工具 [DSticky](https://juejin.cn/post/768555982403431633
 - 顶栏：拖动、换色、外观（透明度/字号/编辑切换）、新建、置顶、提醒、暂时收起、入库、收纳到边缘条。
 - 圆角卡片、轻阴影、四边四角缩放、位置尺寸记忆。
 - 新建便签：从托盘、顶栏“+”或全局快捷键新建时弹出位置选择窗，可输入或从已有 location 列表选择，支持 Tab 补全路径；留空或选择“未分类”归入未分类，不存在的路径二次确认后创建；新建便签记录 location，入库后显示在对应文件夹。
-- 置顶切换、跨虚拟桌面常驻、不进入任务栏和多任务视图。
+- 置顶切换；Linux 下支持跨虚拟桌面常驻、不进入任务栏和多任务视图；Windows 下隐藏任务栏入口，在当前虚拟桌面置顶（详见「平台说明」）。
 - 富文本编辑器：正文/H1–H3、加粗、斜体、下划线、删除线、四色高亮、无序/有序/待办列表、行内代码、代码块、引用、链接、图片、分隔线、撤销/重做、清除格式。
-- 默认字体：内置 JetBrains Mono（含 Regular/Bold/Italic/Bold Italic，SIL OFL 1.1），中文优先回退 WenQuanYi Micro Hei，再回退 Source Han Sans SC / Noto Sans CJK SC；可在偏好设置中更换默认正文字体，或在单张便签中覆盖字体，字号、加粗/斜体等格式保持不变。
+- 默认字体：内置 JetBrains Mono（含 Regular/Bold/Italic/Bold Italic，SIL OFL 1.1），中文回退字体按平台选择：Linux 优先 WenQuanYi Micro Hei，再回退 Source Han Sans SC / Noto Sans CJK SC；Windows 使用 Microsoft YaHei UI / Microsoft YaHei / SimHei；可在偏好设置中更换默认正文字体，或在单张便签中覆盖字体，字号、加粗/斜体等格式保持不变。
 - 排版与语雀笔记对齐：正文 11pt（15px）/行高 26.1px，H1–H3 为 28/24/20px（行高 38/34/30px），段后 7.83px、列表项 3.915px；引用 2px 竖条、16px 圆角待办框、圆角代码块卡片与行号、表格网格线和 1px 全宽分隔线；旧便签加载时自动迁移，保存/加载往返保持。
 - 全部工具栏、顶栏和菜单图标使用 Lucide 0.545.0 线性 SVG（ISC 许可），按当前文字颜色渲染并适配高分屏。
 - 斜杠命令：行首或空格后输入 `/` 唤起命令面板，`/1` `/2` `/3` 回车出标题，可过滤、方向键选择、Esc 取消。
 - 常用 Markdown 输入与快捷键（Ctrl+F 查找当前便签并黄色高亮，Ctrl+E 切换行内代码；斜体通过工具栏切换，Ctrl+I 为回忆便签）；工具栏随窗口宽度自动收起。
 - 编辑/查看双模式：默认查看，点击正文进入编辑，Esc 或失焦退出；失焦后保留顶栏，只隐藏底部编辑工具栏、滚动条和提醒标签。
 - 顶部“更多”菜单可调每张便签的背景透明度和正文字号；右键图片可调整宽度、替换或删除。
-- AI 助手：便签中左键划词后按 `Alt+4` 翻译（中英互译）、`Alt+5` 翻译讲解（英文句型结构、一词多义、固定搭配与易错点，中文给出英文表达），翻译结果可复制或替换选区，讲解结果可复制/关闭；仅当前激活便签响应，可在“偏好设置 → AI”修改快捷键和选择 OpenCode provider/model。结果在小浮层中预览，替换后单步可撤销；结果窗口可拖动、可拖拽边缘或右下角调整大小；API Key 实时只读自 `~/.config/opencode/opencode.json`，不由 DNote 保存。
+- AI 助手：便签中左键划词后按 `Alt+4` 翻译（中英互译）、`Alt+5` 翻译讲解（英文句型结构、一词多义、固定搭配与易错点，中文给出英文表达），翻译结果可复制或替换选区，讲解结果可复制/关闭；仅当前激活便签响应，可在“偏好设置 → AI”修改快捷键和选择 OpenCode provider/model。结果在小浮层中预览，替换后单步可撤销；结果窗口可拖动、可拖拽边缘或右下角调整大小；API Key 实时只读自 OpenCode 配置（Linux 默认 `~/.config/opencode/opencode.json`；Windows 默认 `%USERPROFILE%\.config\opencode\opencode.json`，均支持 `XDG_CONFIG_HOME`、`OPENCODE_CONFIG` 与 `OPENCODE_CONFIG_DIR`），不由 DNote 保存。
 - AI 记忆：在本地 SQLite 中保存从便签提炼的记忆（摘要、事实、偏好、实体与事件时间）；应用启动后、或按 `Ctrl+S` 保存当前便签后静默批量抽取有变化的便签（无数量上限、无进度弹窗，抽取在独立后台线程执行，不阻塞编辑），只对 `plainText` 哈希或抽取器版本变化的便签重新请求模型，抽取时会把待整理便签纯文本、标题与便签库文件夹（location）发送到 OpenCode 所选 provider；待整理便签达到 10 篇时自动启用最多 10 个整理 Agent 并发协同、动态分批并合并分块结果，出现可重试错误且仍有未整理便签时最多自动重试 2 轮，失败或取消后保留待整理状态。退出应用不再等待记忆整理完成。抽取提示词按 location/标题/正文优先识别英语学习等便签用途与分类，关键词包含分类词并区分短文/范文观点与个人经历；抽取器版本升级后旧便签会在下次整理时自动重抽。可在“偏好设置 → AI”关闭自动整理、查看已整理/待整理数量、手动“立即整理”；整理及自动重试期间状态显示“正在整理...”，不保留旧错误说明，结束后恢复计数并仅在仍有失败时显示最新错误。
 - 回忆便签：独立“回忆”小窗，可通过托盘菜单“回忆便签…”、全局快捷键 `Ctrl+I`（可在偏好设置修改）或 `DNote --recall` 打开。本地解析日期与关键词并优先用 SQLite FTS5 检索记忆，本地检索无结果时再调用模型解析查询；问题与命中的便签片段发送到 OpenCode 所选模型，回答下方展示来源便签卡片，点击可打开原便签（便签库中便签会取出并打开）。单轮问答，不保存问答历史。
 - 待办支持 Tab/Shift+Tab 缩进；拖拽靠近屏幕边缘自动吸附。
@@ -25,12 +25,14 @@ DNote 是 macOS 便签工具 [DSticky](https://juejin.cn/post/768555982403431633
 - 提醒：15 分钟后、1 小时后、明天 9 点、自定义时间；到点重新显示便签并发送系统通知。
 - 生命周期：暂时隐藏、收纳到边缘条、入库（4 秒撤销）、永久删除；便签库按文件夹层级展示入库便签，支持查看/删除（查看不取出，便签仍保存在便签库），支持“导入文件夹到便签库…”保留源目录层级并同步笔记位置。
 - 边缘条：点击顶栏收纳按钮或把便签拖到屏幕边缘都会收纳；边缘条本身可拖动，松手吸附最近屏幕边缘；悬停收纳标签会显示与 Win 分支一致的预览卡片（纸色竖条 + 两行正文摘要），随标签位置展开并限制在屏幕工作区内，离开、拖动或点击时隐藏。
-- DDE 托盘 SNI 菜单：偏好设置、回忆便签、新建、显示/隐藏全部、便签库、导入 Markdown、导入文件夹到便签库、导出 Markdown、关于、退出。
-- 单实例：再次启动通过本地 socket 发送命令，不重复开进程；支持 `--new`、`--show-all`、`--hide-all`、`--toggle`、`--library`（`--archive` 为兼容别名）、`--import-library <目录>`、`--preferences`、`--recall`、`--quit`。
+- 托盘菜单：Linux 使用 DDE SNI（`org.kde.StatusNotifierItem`），Windows 使用系统托盘图标；菜单均包含偏好设置、回忆便签、新建、显示/隐藏全部、便签库、导入 Markdown、导入文件夹到便签库、导出 Markdown、关于、退出。Windows 托盘左键/右键弹出菜单，双击新建便签。
+- 单实例：再次启动通过本地 socket/命名管道发送命令，不重复开进程；支持 `--new`、`--show-all`、`--hide-all`、`--toggle`、`--library`（`--archive` 为兼容别名）、`--import-library <目录>`、`--preferences`、`--recall`、`--quit`。Windows 单实例 key 按当前用户 SID 隔离。
 - 偏好设置：快捷键（Alt+1/2/3 与 Ctrl+I 回忆便签）、默认正文字体（默认显示“JetBrains Mono（内置）”，可恢复内置字体）、边缘收纳、数据目录与数量、AI 页（OpenCode provider/model、划词翻译/翻译讲解快捷键、便签记忆开关与整理状态）。
 - 本地优先：无账号、无云同步、无广告/统计。
 
 ## 构建与运行
+
+### Linux
 
 ```bash
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug
@@ -40,12 +42,35 @@ cmake --build build -j"$(nproc)"
 
 依赖：Qt 6.5+（Widgets、Gui、Core、DBus、Network、Sql、Svg、Test）及 QSQLITE 驱动、CMake 3.21+、Ninja、X11 开发库。
 
+### Windows
+
+依赖：MSVC 2022 64-bit、Qt 6.5+（Widgets、Gui、Core、Network、Sql、Svg、Test）及 QSQLITE 驱动、CMake 3.21+。Visual Studio 生成器或 Ninja 均可；Qt 路径需要显式传入，避免使用系统里残留的旧 `QTDIR`。
+
+```powershell
+cmake -S . -B build-win -G "Visual Studio 17 2022" -A x64 -DCMAKE_PREFIX_PATH "<Qt>/msvc2022_64"
+cmake --build build-win --config Debug
+.\build-win\Debug\DNote.exe
+```
+
 ## 测试
+
+### Linux
 
 ```bash
 ctest --test-dir build --output-on-failure
 QT_QPA_PLATFORM=offscreen ./build/DNote --smoke-test
 ```
+
+### Windows
+
+```powershell
+$env:PATH = "<Qt>\msvc2022_64\bin;$env:PATH"
+ctest --test-dir build-win -C Debug --output-on-failure
+$env:QT_QPA_PLATFORM = "offscreen"
+.\build-win\Debug\DNote.exe --smoke-test
+```
+
+`tst_tray` 仅在 Linux 构建和运行；其余通用测试在两个平台运行。
 
 ## 打包 deb
 
@@ -73,18 +98,56 @@ sudo apt install ./build-deb/dnote_<版本>_<架构>.deb
 
 安装后可从应用菜单启动 DNote，或直接执行 `DNote`。
 
+## 打包 Windows 便携包
+
+在 PowerShell 中执行（版本号自动从 `CMakeLists.txt` 读取）：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\package-windows.ps1 -QtPrefix "<Qt>\msvc2022_64"
+```
+
+脚本会执行 Release 配置、构建、完整 `ctest` 和 smoke 检查，然后通过 `windeployqt` 收集运行依赖并复制 MSVC 运行库，输出：
+
+- 便携目录：`dist/DNote-<版本>-windows-x64/`
+- 压缩包：`dist/DNote-<版本>-windows-x64.zip`
+
+目录中包含 `DNote.exe`、Qt DLL、`platforms/qwindows.dll`、`sqldrivers/qsqlite.dll`、`docs/README.md`、`README.md` 和 `docs/licenses/`。解压后可直接运行 `DNote.exe`，无需安装 Qt。加 `-SkipTests` 可跳过 `ctest`（仍会执行 smoke 检查）。
+
 ## 数据位置
 
-- 便签数据库：`~/.local/share/DNote/dnote.db`（含便签、`note_processing` 抽取状态、`memories` 记忆表与 `memories_fts` 检索索引）
+### Linux
+
+- 便签数据库：`~/.local/share/DNote/dnote.db`（含便签、`note_processing` 抽取状态、`memories` 记忆表与 `memories_fts` 检索索引）；设置 `XDG_DATA_HOME` 时为 `$XDG_DATA_HOME/DNote/`
 - 附件：`~/.local/share/DNote/attachments/<id>/`
 - 旧版 JSON 迁移备份：`~/.local/share/DNote/backup/notes-<时间戳>/`
-- 设置：`~/.config/DNote/DNote.conf`
+- 设置：`~/.config/DNote/DNote.conf`；设置 `XDG_CONFIG_HOME` 时为 `$XDG_CONFIG_HOME/DNote/DNote.conf`
 - AI 选择：`~/.config/DNote/ai.json`（仅保存所选 OpenCode provider/model，不含 Key）
 
+### Windows
+
+- 便签数据库：`%LOCALAPPDATA%\DNote\dnote.db`
+- 附件：`%LOCALAPPDATA%\DNote\attachments\<id>\`
+- 旧版 JSON 迁移备份：`%LOCALAPPDATA%\DNote\backup\notes-<时间戳>\`
+- 设置：`%APPDATA%\DNote\DNote.conf`
+- AI 选择：`%APPDATA%\DNote\ai.json`（仅保存所选 OpenCode provider/model，不含 Key）
+- OpenCode 配置：默认 `%USERPROFILE%\.config\opencode\opencode.json`，也支持 `%APPDATA%\opencode\`、`%LOCALAPPDATA%\opencode\`、`XDG_CONFIG_HOME`、`OPENCODE_CONFIG`（配置文件路径）和 `OPENCODE_CONFIG_DIR`（配置目录）。找不到配置时偏好设置 AI 页会显示缺失路径和配置提示。
+
 ## 平台说明
+
+### Linux
 
 - 当前只支持 X11；Wayland 下的跨虚拟桌面、全屏置顶需要合成器协议支持，未实现。
 - 托盘使用 SNI（`org.kde.StatusNotifierItem`），依赖 DDE 的 `org.kde.StatusNotifierWatcher`。
 - 全局快捷键使用 X11 `XGrabKey`；如与系统快捷键冲突，可在偏好设置中修改。
 - “全屏应用之上可见”依赖 KWin 对 `_NET_WM_STATE_ABOVE` 的处理，真实全屏应用仍需实机回归。
 - 第三方资源许可证随包安装到 `/usr/share/doc/dnote/licenses/`（JetBrains Mono OFL、Lucide ISC）。
+
+### Windows
+
+- 窗口使用 Win32 原生样式隐藏任务栏入口并支持当前虚拟桌面置顶；**不支持跨虚拟桌面常驻**，全屏应用之上可见未做保证（已确认的首期降级范围）。
+- 托盘使用 `QSystemTrayIcon`，与通知共享同一个托盘图标；左键/右键弹出菜单，双击新建便签。
+- 全局快捷键使用 `RegisterHotKey`（默认 `Alt+1/2/3` 与 `Ctrl+I`）；被系统或其他应用占用时该组合键注册失败并记录警告，其余功能不受影响，可在偏好设置中修改。
+- 提醒通知通过 `QSystemTrayIcon::showMessage` 发送，可能受 Windows 专注助手/通知设置影响；通知发送失败不影响便签重新显示。
+- 字体使用内置 JetBrains Mono + Windows 中文字体回退（Microsoft YaHei UI / Microsoft YaHei / SimHei）。
+- 可执行文件为 Windows GUI 子系统程序，双击或从开始菜单启动不会弹出控制台窗口；从 PowerShell/终端启动时仍会连接父终端，正常显示 `--help`、`--version`、`--smoke-test` 输出和运行日志。
+- 便携包中的第三方资源许可证位于 `docs/licenses/`（JetBrains Mono OFL、Lucide ISC）。

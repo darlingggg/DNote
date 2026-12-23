@@ -1,7 +1,7 @@
 #include <QtTest>
 
-#include "DBusMenu.h"
-#include "StatusNotifierItem.h"
+#include "platform/linux/DBusMenu.h"
+#include "platform/linux/StatusNotifierItem.h"
 
 #include <QAction>
 #include <QDBusArgument>

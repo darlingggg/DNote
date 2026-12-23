@@ -22,9 +22,15 @@ const QStringList &cjkFallbacks()
     // stay aligned with the text baseline. Keep the other CJK fonts as
     // fallbacks for glyphs WenQuanYi lacks.
     static const QStringList families = {
+#ifdef Q_OS_WIN
+        QStringLiteral("Microsoft YaHei UI"),
+        QStringLiteral("Microsoft YaHei"),
+        QStringLiteral("SimHei"),
+#else
         QStringLiteral("WenQuanYi Micro Hei"),
         QStringLiteral("Source Han Sans SC"),
         QStringLiteral("Noto Sans CJK SC"),
+#endif
     };
     return families;
 }
@@ -264,8 +270,13 @@ QStringList codeFontFamilies()
     ensureFontsLoaded();
     QStringList families = {
         bundledFamily(),
+#ifdef Q_OS_WIN
+        QStringLiteral("Cascadia Mono"),
+        QStringLiteral("Consolas"),
+#else
         QStringLiteral("Noto Sans Mono"),
         QStringLiteral("DejaVu Sans Mono"),
+#endif
     };
     families.append(cjkFallbacks());
     return families;

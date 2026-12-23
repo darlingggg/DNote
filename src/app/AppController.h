@@ -2,11 +2,11 @@
 
 #include <QObject>
 
+class GlobalHotkey;
 class NoteManager;
 class NoteStore;
 class Settings;
 class TrayController;
-class X11Hotkey;
 
 /**
  * @brief Application composition root: notes, tray and global shortcuts.
@@ -21,7 +21,7 @@ public:
     explicit AppController(QObject *parent = nullptr);
 
     /**
-     * @brief Stops the hotkey thread.
+     * @brief Stops the global shortcut service.
      */
     ~AppController() override;
 
@@ -44,7 +44,7 @@ public:
 
 private:
     /**
-     * @brief Stops and restarts the X11 shortcut thread with current settings.
+     * @brief Stops and restarts global shortcuts with current settings.
      */
     void restartHotkeys();
 
@@ -52,6 +52,6 @@ private:
     Settings *m_settings = nullptr;
     NoteManager *m_manager = nullptr;
     TrayController *m_tray = nullptr;
-    X11Hotkey *m_hotkey = nullptr;
+    GlobalHotkey *m_hotkey = nullptr;
     bool m_preferencesVisible = false;
 };

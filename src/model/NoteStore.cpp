@@ -36,12 +36,23 @@ bool isValidNoteId(const QString &id)
 
 bool isPathInside(const QString &root, const QString &target)
 {
-    const QString canonicalRoot = QFileInfo(root).canonicalFilePath();
-    const QString canonicalTarget = QFileInfo(target).canonicalFilePath();
+    const QString canonicalRoot =
+        QDir::fromNativeSeparators(QDir::cleanPath(QFileInfo(root).canonicalFilePath()));
+    const QString canonicalTarget =
+        QDir::fromNativeSeparators(QDir::cleanPath(QFileInfo(target).canonicalFilePath()));
     if (canonicalRoot.isEmpty() || canonicalTarget.isEmpty())
         return false;
+    const Qt::CaseSensitivity sensitivity =
+#ifdef Q_OS_WIN
+        Qt::CaseInsensitive;
+#else
+        Qt::CaseSensitive;
+#endif
+    const QString prefix = canonicalRoot.endsWith(QLatin1Char('/'))
+        ? canonicalRoot
+        : canonicalRoot + QLatin1Char('/');
     return canonicalTarget != canonicalRoot
-        && canonicalTarget.startsWith(canonicalRoot + QDir::separator());
+        && canonicalTarget.startsWith(prefix, sensitivity);
 }
 
 void setError(QString *error, const QString &message)
@@ -726,7 +737,9 @@ QString NoteStore::addAttachment(const QString &noteId, const QString &sourcePat
         setError(error, QStringLiteral("无法复制附件到 %1").arg(target));
         return QString();
     }
+#ifndef Q_OS_WIN
     QFile::setPermissions(target, QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+#endif
     return target;
 }
 
@@ -756,7 +769,9 @@ QString NoteStore::addImageAttachment(const QString &noteId, const QImage &image
         setError(error, QStringLiteral("无法保存图片到 %1").arg(target));
         return QString();
     }
+#ifndef Q_OS_WIN
     QFile::setPermissions(target, QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+#endif
     return target;
 }
 

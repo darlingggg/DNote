@@ -2001,8 +2001,11 @@ private slots:
             + (codeMetrics.descent() - codeMetrics.ascent()) / 2.0;
         const int sampleY = qRound(codeCenter - pillHeight / 2.0 + 3.0);
         const int periodX = editor.cursorRect(periodStart).x();
-        for (int dx = 1; dx <= 4; ++dx) {
-            const int x = periodX + dx;
+        // Sample the gap between the painted pill's edge and the following
+        // punctuation position. The punctuation glyph's left side bearing is
+        // font-specific, so only the layout gap is guaranteed to be paper.
+        const int firstGapX = qFloor(pillRight) + 1;
+        for (int x = firstGapX; x <= periodX; ++x) {
             QVERIFY(x >= 0 && x < image.width());
             const QColor pixel = image.pixelColor(x, sampleY);
             QVERIFY2(qAbs(pixel.red() - paper.red()) <= 4
@@ -4513,11 +4516,22 @@ private slots:
         QVERIFY(Theme::ensureFontsLoaded()); // idempotent after the first load
         QCOMPARE(Theme::defaultFontFamily(), QStringLiteral("JetBrains Mono"));
         QCOMPARE(Theme::builtinFontDisplayName(), QStringLiteral("JetBrains Mono（内置）"));
-        QCOMPARE(Theme::defaultFontFamilies(),
-                 QStringList({QStringLiteral("JetBrains Mono"),
-                              QStringLiteral("WenQuanYi Micro Hei"),
-                              QStringLiteral("Source Han Sans SC"),
-                              QStringLiteral("Noto Sans CJK SC")}));
+#ifdef Q_OS_WIN
+        const QStringList expectedFamilies = {
+            QStringLiteral("JetBrains Mono"),
+            QStringLiteral("Microsoft YaHei UI"),
+            QStringLiteral("Microsoft YaHei"),
+            QStringLiteral("SimHei"),
+        };
+#else
+        const QStringList expectedFamilies = {
+            QStringLiteral("JetBrains Mono"),
+            QStringLiteral("WenQuanYi Micro Hei"),
+            QStringLiteral("Source Han Sans SC"),
+            QStringLiteral("Noto Sans CJK SC"),
+        };
+#endif
+        QCOMPARE(Theme::defaultFontFamilies(), expectedFamilies);
 
         const QStringList families = QFontDatabase::families();
         QVERIFY(families.contains(QStringLiteral("JetBrains Mono")));

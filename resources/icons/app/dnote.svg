@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 256 256">
+  <title>DNote</title>
+  <defs>
+    <linearGradient id="paper" gradientUnits="userSpaceOnUse" x1="42" y1="25" x2="212" y2="235">
+      <stop stop-color="#FFF9E2"/>
+      <stop offset=".46" stop-color="#FFEBB1"/>
+      <stop offset="1" stop-color="#F4BF5C"/>
+    </linearGradient>
+    <linearGradient id="edge" x2="76%" y2="100%">
+      <stop stop-color="#EAD28A"/>
+      <stop offset="1" stop-color="#C59038"/>
+    </linearGradient>
+    <filter id="shadow" x="-12%" y="-10%" width="124%" height="126%">
+      <feDropShadow dx="0" dy="3" stdDeviation="3" flood-color="#5D4723" flood-opacity=".18"/>
+    </filter>
+  </defs>
+  <rect x="22" y="16" width="212" height="222" rx="35" fill="url(#paper)"
+        stroke="url(#edge)" stroke-width="2.5" filter="url(#shadow)"/>
+  <g fill="none" stroke="#B78C36" stroke-width="7" stroke-linecap="round">
+    <path d="M54 54h148" opacity=".60"/>
+    <path d="M54 76h113" opacity=".45"/>
+    <path d="M54 98h131" opacity=".33"/>
+  </g>
+  <path fill="#70521C" fill-rule="evenodd"
+        d="M98 130h25c25 0 42 14 42 39s-17 40-42 40H98q-2 0-2-2v-75q0-2 2-2z
+           M112 145v49h11c16 0 25-9 25-25s-9-24-25-24z"/>
+</svg>

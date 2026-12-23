@@ -31,8 +31,10 @@ SqliteConnection::SqliteConnection(const QString &databasePath, QString *error)
                            .arg(databasePath, m_db.lastError().text()));
         return;
     }
+#ifndef Q_OS_WIN
     // Notes are private: keep them readable by the owner only.
     QFile::setPermissions(databasePath, QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+#endif
     QSqlQuery pragma(m_db);
     pragma.exec(QStringLiteral("PRAGMA journal_mode = WAL"));
     pragma.exec(QStringLiteral("PRAGMA synchronous = NORMAL"));

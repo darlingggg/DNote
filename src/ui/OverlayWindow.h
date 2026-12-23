@@ -3,7 +3,7 @@
 class QWidget;
 
 /**
- * @brief X11 state helpers shared by transparent desktop overlays.
+ * @brief Platform state helpers shared by transparent desktop overlays.
  */
 namespace OverlayWindow {
 

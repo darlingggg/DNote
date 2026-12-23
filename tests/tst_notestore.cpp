@@ -53,7 +53,7 @@ private slots:
         note.reminderFired = true;
         note.contentHtml = QStringLiteral("<p>你好</p>");
         note.plainText = QStringLiteral("你好");
-        note.attachments = {QStringLiteral("/tmp/a.png")};
+        note.attachments = {QDir(directory.path()).filePath(QStringLiteral("a.png"))};
         note.collapsedTodos = {QStringLiteral("0")};
         note.opacity = 0.7;
         note.fontPointSize = 16;
@@ -61,10 +61,12 @@ private slots:
         QString error;
         QVERIFY2(store.save(note, &error), qPrintable(error));
         QVERIFY(QFile::exists(store.databasePath()));
+#ifndef Q_OS_WIN
         QVERIFY2((QFileInfo(store.databasePath()).permissions()
                   & (QFileDevice::ReadGroup | QFileDevice::WriteGroup
                      | QFileDevice::ReadOther | QFileDevice::WriteOther)) == 0,
                  "database should not be group/world readable");
+#endif
         const QList<Note> loaded = store.loadAll(&error);
         QVERIFY2(loaded.size() == 1, qPrintable(error));
         QCOMPARE(loaded.first().id, note.id);
@@ -213,7 +215,7 @@ private slots:
         first.geometry = QRect(12, 34, 420, 520);
         first.contentHtml = QStringLiteral("<p>first</p>");
         first.plainText = QStringLiteral("first");
-        first.attachments = {QStringLiteral("/tmp/first.png")};
+        first.attachments = {QDir(directory.path()).filePath(QStringLiteral("first.png"))};
         first.collapsedTodos = {QStringLiteral("0"), QStringLiteral("2")};
         first.fontPointSize = 14;
         first.layoutVersion = 2;
@@ -495,6 +497,8 @@ private slots:
     // points at, so a missed reference would silently destroy a live image.
     void referencedImagesCoversEveryLocalSource()
     {
+        // /tmp/... here are file:// URL literals for parser tests, not
+        // filesystem paths that are created or accessed.
         const QString html = QStringLiteral(
             "<p><img src=\"file:///tmp/a.png\" width=\"10\"><img src='file:///tmp/b%20c.png'></p>"
             "<p><img src=\"https://example.com/remote.png\"><img src=\"relative.png\"></p>"
@@ -508,6 +512,7 @@ private slots:
 
     void referencedImagesIgnoresTextThatOnlyLooksLikeAnImage()
     {
+        // file:// URL literal for parser tests; not a filesystem path.
         QCOMPARE(NoteStore::referencedImages(QStringLiteral("<p>src=\"file:///tmp/a.png\"</p>")),
                  QStringList());
         QCOMPARE(NoteStore::referencedImages(QString()), QStringList());

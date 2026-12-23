@@ -1,6 +1,7 @@
 #include "OpenCodeConfig.h"
 
 #include "ai/AiSelectionStore.h"
+#include "util/Paths.h"
 
 #include <QDir>
 #include <QFile>
@@ -69,10 +70,7 @@ bool containsControlCharacter(const QString &text)
 
 QString OpenCodeConfig::defaultPath()
 {
-    QString configRoot = qEnvironmentVariable("XDG_CONFIG_HOME");
-    if (configRoot.isEmpty())
-        configRoot = QDir::homePath() + QStringLiteral("/.config");
-    return QDir(configRoot).filePath(QStringLiteral("opencode/opencode.json"));
+    return Paths::openCodeConfigPath();
 }
 
 QList<OpenCodeProvider> OpenCodeConfig::load(const QString &filePath, QString *error)
@@ -81,7 +79,10 @@ QList<OpenCodeProvider> OpenCodeConfig::load(const QString &filePath, QString *e
     const QString path = filePath.isEmpty() ? defaultPath() : filePath;
     QFile file(path);
     if (!file.exists()) {
-        setError(error, QStringLiteral("未找到 OpenCode 配置：%1").arg(path));
+        setError(error, QStringLiteral(
+                           "未找到 OpenCode 配置：%1（请确认 OpenCode 已安装，"
+                           "或设置 OPENCODE_CONFIG / OPENCODE_CONFIG_DIR 指向配置文件）")
+                           .arg(path));
         return providers;
     }
     if (!file.open(QIODevice::ReadOnly)) {
