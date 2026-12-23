@@ -1555,8 +1555,9 @@ void NoteManager::updateMemoryStatus()
     if (!m_preferencesWindow || !m_memoryStore)
         return;
     const MemoryStats stats = m_memoryStore->stats(m_notes);
+    const bool organizing = m_memoryExtractor && m_memoryExtractor->isActive();
     m_preferencesWindow->setMemoryStatus(stats.extractedNotes, stats.pendingNotes,
-                                         stats.lastError);
+                                         stats.lastError, organizing);
 }
 
 void NoteManager::handleCommand(const QString &command)

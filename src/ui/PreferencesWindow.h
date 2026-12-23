@@ -81,8 +81,10 @@ public:
 
     /**
      * @brief Updates memory coverage counts and the latest pending error.
+     * @param organizing Shows the organizing status instead of stale error text.
      */
-    void setMemoryStatus(int extractedNotes, int pendingNotes, const QString &lastError);
+    void setMemoryStatus(int extractedNotes, int pendingNotes, const QString &lastError,
+                         bool organizing = false);
 
 signals:
     /**

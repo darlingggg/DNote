@@ -35,13 +35,18 @@ MemoryExtractor::MemoryExtractor(MemoryStore *store, QObject *parent)
     : QObject(parent)
     , m_store(store)
     , m_client(new AiClient(this))
+    , m_retryTimer(new QTimer(this))
 {
+    m_retryTimer->setSingleShot(true);
     connect(m_client, &AiClient::rawFinished, this, &MemoryExtractor::onRawFinished);
     connect(m_client, &AiClient::rawFailed, this, &MemoryExtractor::onRawFailed);
+    connect(m_retryTimer, &QTimer::timeout, this, &MemoryExtractor::onRetryTimeout);
 }
 
 MemoryExtractor::~MemoryExtractor()
 {
+    if (m_retryTimer)
+        m_retryTimer->stop();
     if (m_client) {
         disconnect(m_client, nullptr, this, nullptr);
         m_client->cancelAll();
@@ -63,8 +68,30 @@ void MemoryExtractor::setTimeoutMs(int timeoutMs)
     m_client->setTimeoutMs(timeoutMs);
 }
 
+void MemoryExtractor::setRetryBaseDelayMs(int delayMs)
+{
+    m_retryBaseDelayMs = qMax(1, delayMs);
+}
+
+bool MemoryExtractor::isRetryableError(AiError error)
+{
+    switch (error) {
+    case AiError::Network:
+    case AiError::Timeout:
+    case AiError::RateLimit:
+    case AiError::Server:
+    case AiError::Protocol:
+        return true;
+    default:
+        return false;
+    }
+}
+
 void MemoryExtractor::extractNotes(const QList<Note> &notes)
 {
+    const bool wasActive = m_passActive;
+    if (!wasActive)
+        resetPassState();
     bool added = false;
     for (const Note &note : notes) {
         if (note.id.isEmpty())
@@ -72,11 +99,15 @@ void MemoryExtractor::extractNotes(const QList<Note> &notes)
         if (!m_queuedNotes.contains(note.id))
             m_queuedOrder.append(note.id);
         m_queuedNotes.insert(note.id, note);
+        m_passNotes.insert(note.id, note);
         added = true;
     }
     if (!added)
         return;
     m_passActive = true;
+    refreshTargetConcurrency();
+    if (!wasActive)
+        emit changed();
     schedulePump();
 }
 
@@ -87,6 +118,7 @@ void MemoryExtractor::forgetNote(const QString &noteId)
     m_queuedNotes.remove(noteId);
     m_queuedOrder.removeAll(noteId);
     m_jobs.remove(noteId);
+    m_passNotes.remove(noteId);
     for (int i = m_workQueue.size() - 1; i >= 0; --i) {
         if (m_workQueue.at(i).noteId == noteId)
             m_workQueue.removeAt(i);
@@ -95,18 +127,32 @@ void MemoryExtractor::forgetNote(const QString &noteId)
 
 void MemoryExtractor::cancelAll()
 {
-    clearWork();
-    m_batchRefs.clear();
-    m_batchInputs.clear();
-    m_inFlight = false;
-    m_currentRequestId = 0;
+    const bool wasActive = m_passActive;
+    resetPassState();
     if (m_client)
         m_client->cancelAll();
-    if (m_passActive) {
-        m_passActive = false;
+    if (wasActive) {
         emit changed();
         emit finished();
     }
+}
+
+void MemoryExtractor::resetPassState()
+{
+    if (m_retryTimer)
+        m_retryTimer->stop();
+    m_passActive = false;
+    m_retryPending = false;
+    m_retryableError = false;
+    m_retryRound = 0;
+    m_targetConcurrency = 1;
+    m_inFlight.clear();
+    m_passNotes.clear();
+    m_queuedNotes.clear();
+    m_queuedOrder.clear();
+    m_workQueue.clear();
+    m_jobs.clear();
+    m_batchInputs.clear();
 }
 
 void MemoryExtractor::clearWork()
@@ -115,6 +161,7 @@ void MemoryExtractor::clearWork()
     m_queuedOrder.clear();
     m_workQueue.clear();
     m_jobs.clear();
+    m_batchInputs.clear();
 }
 
 void MemoryExtractor::schedulePump()
@@ -123,6 +170,34 @@ void MemoryExtractor::schedulePump()
         return;
     m_pumpScheduled = true;
     QTimer::singleShot(0, this, &MemoryExtractor::pump);
+}
+
+void MemoryExtractor::refreshTargetConcurrency()
+{
+    if (!m_store) {
+        m_targetConcurrency = 1;
+        return;
+    }
+    const int pending = m_store->pendingNotes(m_passNotes.values()).size();
+    m_targetConcurrency =
+        pending >= kMultiAgentThreshold ? kMaxConcurrentAgents : 1;
+}
+
+bool MemoryExtractor::hasPendingPassNotes(QHash<QString, Note> *pending) const
+{
+    QHash<QString, Note> found;
+    if (m_store) {
+        for (auto it = m_passNotes.cbegin(); it != m_passNotes.cend(); ++it) {
+            Note note;
+            QString hash;
+            QString error;
+            if (m_store->loadPendingNote(it.key(), &note, &hash, &error))
+                found.insert(it.key(), note);
+        }
+    }
+    if (pending)
+        *pending = found;
+    return !found.isEmpty();
 }
 
 bool MemoryExtractor::resolveProvider(Provider *provider, QString *error) const
@@ -142,51 +217,51 @@ bool MemoryExtractor::resolveProvider(Provider *provider, QString *error) const
 void MemoryExtractor::pump()
 {
     m_pumpScheduled = false;
-    if (m_inFlight)
+    if (m_retryPending)
         return;
     if (!m_passActive) {
-        if (m_queuedOrder.isEmpty() && m_workQueue.isEmpty() && m_jobs.isEmpty())
+        if (m_queuedOrder.isEmpty() && m_workQueue.isEmpty() && m_jobs.isEmpty()
+            && m_inFlight.isEmpty())
             return;
         m_passActive = true;
     }
-    if (m_workQueue.isEmpty() && m_queuedOrder.isEmpty() && m_jobs.isEmpty()) {
-        finishPass();
-        return;
+
+    while (m_inFlight.size() < m_targetConcurrency) {
+        const QList<BatchRef> refs = buildBatch();
+        if (refs.isEmpty())
+            break;
+
+        Provider provider;
+        QString error;
+        if (!resolveProvider(&provider, &error)) {
+            qWarning() << "DNote: memory extraction skipped:" << error;
+            QStringList noteIds;
+            for (const QString &id : m_queuedOrder) {
+                Note pendingNote;
+                if (m_store->loadPendingNote(id, &pendingNote))
+                    noteIds.append(id);
+            }
+            for (auto it = m_jobs.cbegin(); it != m_jobs.cend(); ++it)
+                noteIds.append(it.key());
+            QString recordError;
+            if (!m_store->recordFailures(noteIds, error, QDateTime::currentDateTime(),
+                                         &recordError)) {
+                qWarning() << "DNote: memory failure record failed:" << recordError;
+            }
+            // Configuration failures are deterministic and are not retried automatically.
+            m_retryableError = false;
+            abortActiveRequests();
+            clearWork();
+            requestRetryOrFinish();
+            return;
+        }
+        sendBatch(refs, provider);
     }
 
-    const QList<BatchRef> refs = buildBatch();
-    if (refs.isEmpty()) {
-        if (m_workQueue.isEmpty() && m_queuedOrder.isEmpty() && m_jobs.isEmpty())
-            finishPass();
-        else
-            schedulePump();
-        return;
+    if (m_inFlight.isEmpty() && m_workQueue.isEmpty() && m_queuedOrder.isEmpty()
+        && m_jobs.isEmpty()) {
+        requestRetryOrFinish();
     }
-
-    Provider provider;
-    QString error;
-    if (!resolveProvider(&provider, &error)) {
-        qWarning() << "DNote: memory extraction skipped:" << error;
-        QStringList noteIds;
-        for (const QString &id : m_queuedOrder) {
-            Note pendingNote;
-            if (m_store->loadPendingNote(id, &pendingNote))
-                noteIds.append(id);
-        }
-        for (auto it = m_jobs.cbegin(); it != m_jobs.cend(); ++it)
-            noteIds.append(it.key());
-        QString recordError;
-        if (!m_store->recordFailures(noteIds, error, QDateTime::currentDateTime(),
-                                     &recordError)) {
-            qWarning() << "DNote: memory failure record failed:" << recordError;
-        }
-        clearWork();
-        m_batchRefs.clear();
-        m_batchInputs.clear();
-        finishPass();
-        return;
-    }
-    sendBatch(refs, provider);
 }
 
 bool MemoryExtractor::prepareNextNote()
@@ -321,12 +396,86 @@ QList<MemoryExtractor::BatchRef> MemoryExtractor::buildBatch()
 
 void MemoryExtractor::sendBatch(const QList<BatchRef> &refs, const Provider &provider)
 {
-    m_batchRefs = refs;
-    m_currentRequestId = ++m_nextRequestId;
-    m_inFlight = true;
-    const QString payload = memoryExtractionUserPayload(m_batchInputs);
-    m_client->sendRaw(m_currentRequestId, memoryExtractionSystemPrompt(), payload,
+    InFlightBatch batch;
+    batch.requestId = ++m_nextRequestId;
+    batch.refs = refs;
+    batch.inputs = m_batchInputs;
+    m_batchInputs.clear();
+    const QString payload = memoryExtractionUserPayload(batch.inputs);
+    m_inFlight.append(batch);
+    m_client->sendRaw(batch.requestId, memoryExtractionSystemPrompt(), payload,
                       provider.baseUrl, provider.apiKey, provider.model);
+}
+
+int MemoryExtractor::inFlightIndex(quint64 requestId) const
+{
+    for (int i = 0; i < m_inFlight.size(); ++i) {
+        if (m_inFlight.at(i).requestId == requestId)
+            return i;
+    }
+    return -1;
+}
+
+void MemoryExtractor::abortActiveRequests()
+{
+    m_inFlight.clear();
+    if (m_client)
+        m_client->cancelAll();
+}
+
+void MemoryExtractor::requestRetryOrFinish()
+{
+    if (!m_inFlight.isEmpty())
+        return;
+    if (m_retryableError && m_retryRound < kMaxAutoRetryRounds && scheduleAutoRetry())
+        return;
+    finishPass();
+}
+
+bool MemoryExtractor::scheduleAutoRetry()
+{
+    QHash<QString, Note> pending;
+    if (!hasPendingPassNotes(&pending))
+        return false;
+
+    ++m_retryRound;
+    m_retryPending = true;
+    m_passNotes = pending;
+    clearWork();
+    for (auto it = pending.cbegin(); it != pending.cend(); ++it) {
+        m_queuedOrder.append(it.key());
+        m_queuedNotes.insert(it.key(), it.value());
+    }
+    refreshTargetConcurrency();
+
+    // Base delay for the first automatic retry, doubled for each further round.
+    qint64 delay = qMax(1, m_retryBaseDelayMs);
+    for (int round = 1; round < m_retryRound; ++round)
+        delay = qMin<qint64>(delay * 2, 60000);
+    if (m_retryTimer) {
+        m_retryTimer->start(static_cast<int>(delay));
+    } else {
+        m_retryPending = false;
+        schedulePump();
+    }
+    return true;
+}
+
+void MemoryExtractor::onRetryTimeout()
+{
+    if (!m_retryPending)
+        return;
+    m_retryPending = false;
+    if (!m_passActive)
+        return;
+    m_retryableError = false;
+    if (m_queuedOrder.isEmpty() && m_workQueue.isEmpty() && m_jobs.isEmpty()
+        && m_inFlight.isEmpty()) {
+        requestRetryOrFinish();
+        return;
+    }
+    refreshTargetConcurrency();
+    schedulePump();
 }
 
 void MemoryExtractor::recordBatchFailures(const QList<BatchRef> &refs, const QString &message,
@@ -344,41 +493,38 @@ void MemoryExtractor::recordBatchFailures(const QList<BatchRef> &refs, const QSt
 
 void MemoryExtractor::onRawFailed(quint64 requestId, AiError error, const QString &message)
 {
-    if (requestId != m_currentRequestId || !m_inFlight)
+    const int index = inFlightIndex(requestId);
+    if (index < 0)
         return;
-    m_inFlight = false;
-    m_currentRequestId = 0;
-    const QList<BatchRef> refs = m_batchRefs;
-    m_batchRefs.clear();
-    m_batchInputs.clear();
+    const InFlightBatch batch = m_inFlight.takeAt(index);
+    const QList<BatchRef> refs = batch.refs;
 
     if (error == AiError::Cancelled) {
+        if (!m_passActive)
+            return;
+        m_retryableError = false;
+        abortActiveRequests();
         clearWork();
-        if (m_passActive) {
-            m_passActive = false;
-            emit changed();
-            emit finished();
-        }
+        requestRetryOrFinish();
         return;
     }
 
     qWarning() << "DNote: memory extraction batch failed:" << message;
     recordBatchFailures(refs, message, QDateTime::currentDateTime());
-    for (const BatchRef &ref : refs)
-        m_jobs.remove(ref.noteId);
+    m_retryableError = isRetryableError(error);
+    abortActiveRequests();
     clearWork();
-    finishPass();
+    emit changed();
+    requestRetryOrFinish();
 }
 
 void MemoryExtractor::onRawFinished(quint64 requestId, const QString &content)
 {
-    if (requestId != m_currentRequestId || !m_inFlight)
+    const int index = inFlightIndex(requestId);
+    if (index < 0)
         return;
-    m_inFlight = false;
-    m_currentRequestId = 0;
-    const QList<BatchRef> refs = m_batchRefs;
-    m_batchRefs.clear();
-    m_batchInputs.clear();
+    const InFlightBatch batch = m_inFlight.takeAt(index);
+    const QList<BatchRef> refs = batch.refs;
     const QDateTime now = QDateTime::currentDateTime();
 
     QStringList expectedKeys;
@@ -394,6 +540,7 @@ void MemoryExtractor::onRawFinished(quint64 requestId, const QString &content)
         const QString message = parsed.error.isEmpty() ? QStringLiteral("模型响应解析失败")
                                                        : parsed.error;
         qWarning() << "DNote: memory response parse failed:" << message;
+        m_retryableError = true;
         recordBatchFailures(refs, message, now);
         for (const QString &noteId : noteIds)
             m_jobs.remove(noteId);
@@ -422,6 +569,7 @@ void MemoryExtractor::onRawFinished(quint64 requestId, const QString &content)
             --job.remainingChunks;
         }
         if (failed) {
+            m_retryableError = true;
             QString error;
             if (!m_store->recordFailure(noteId, failure, now, &error))
                 qWarning() << "DNote: memory failure record failed:" << error;
@@ -436,6 +584,7 @@ void MemoryExtractor::onRawFinished(quint64 requestId, const QString &content)
         if (!m_store->replaceNoteMemories(job.note.id, job.hash, items, now,
                                           kMemoryExtractorVersion, &error)) {
             qWarning() << "DNote: memory commit failed:" << error;
+            m_retryableError = true;
             QString ignored;
             m_store->recordFailure(noteId, error, now, &ignored);
         }
@@ -517,7 +666,7 @@ void MemoryExtractor::finishPass()
 {
     if (!m_passActive)
         return;
-    m_passActive = false;
+    resetPassState();
     emit changed();
     emit finished();
 }

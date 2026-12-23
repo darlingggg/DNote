@@ -1714,9 +1714,142 @@ private slots:
         QVERIFY(status->text().contains(QStringLiteral("待整理 2 篇")));
         QVERIFY(status->text().contains(QStringLiteral("网络不可用")));
 
+        preferences.setMemoryStatus(3, 2, QStringLiteral("网络不可用"), true);
+        QCOMPARE(status->text(), QStringLiteral("正在整理..."));
+        QVERIFY(!status->text().contains(QStringLiteral("上次错误")));
+        QVERIFY(!status->text().contains(QStringLiteral("网络不可用")));
+
+        preferences.setMemoryStatus(3, 0, QString(), false);
+        QVERIFY(status->text().contains(QStringLiteral("已整理 3 篇")));
+        QVERIFY(status->text().contains(QStringLiteral("待整理 0 篇")));
+        QVERIFY(!status->text().contains(QStringLiteral("上次错误")));
+
         QSignalSpy organizeSpy(&preferences, &PreferencesWindow::organizeMemoryRequested);
         button->click();
         QCOMPARE(organizeSpy.count(), 1);
+    }
+
+    void memoryStatusShowsOrganizingAndClearsOldError()
+    {
+        MockHttpServer server;
+        QVERIFY(server.listen());
+        int calls = 0;
+        server.responder = [&](const QByteArray &body) {
+            ++calls;
+            if (calls == 1) {
+                // The client times out before this delayed response is written.
+                return MockResponse{200, QByteArray(), QByteArray(), 300};
+            }
+            const QJsonObject request = QJsonDocument::fromJson(body).object();
+            const QJsonArray messages = request.value(QStringLiteral("messages")).toArray();
+            const QString user = messages.at(1).toObject()
+                                     .value(QStringLiteral("content")).toString();
+            const QJsonObject payload = QJsonDocument::fromJson(user.toUtf8()).object();
+            QJsonArray results;
+            for (const QJsonValue &value : payload.value(QStringLiteral("notes")).toArray()) {
+                const QString key = value.toObject()
+                                        .value(QStringLiteral("note_id")).toString();
+                QJsonArray memories;
+                memories.append(QJsonObject{{QStringLiteral("kind"), QStringLiteral("fact")},
+                                            {QStringLiteral("title"), QStringLiteral("事实")},
+                                            {QStringLiteral("content"), QStringLiteral("内容")}});
+                results.append(QJsonObject{
+                    {QStringLiteral("note_id"), key},
+                    {QStringLiteral("summary"), QStringLiteral("摘要")},
+                    {QStringLiteral("event_time"), QJsonValue()},
+                    {QStringLiteral("keywords"), QJsonArray{QStringLiteral("关键词")}},
+                    {QStringLiteral("memories"), memories}});
+            }
+            const QString content = QString::fromUtf8(
+                QJsonDocument(QJsonObject{{QStringLiteral("notes"), results}})
+                    .toJson(QJsonDocument::Compact));
+            return MockResponse{200, apiSuccessBody(content).toUtf8(), QByteArray(), 0};
+        };
+
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const QString configPath = directory.path() + QStringLiteral("/opencode.json");
+        const QString selectionPath = directory.path() + QStringLiteral("/ai.json");
+        QJsonObject options;
+        options.insert(QStringLiteral("baseURL"),
+                       QStringLiteral("http://127.0.0.1:%1/v1").arg(server.port()));
+        options.insert(QStringLiteral("apiKey"), QStringLiteral("test-key"));
+        QJsonObject provider;
+        provider.insert(QStringLiteral("name"), QStringLiteral("Good"));
+        provider.insert(QStringLiteral("npm"), QStringLiteral("@ai-sdk/openai-compatible"));
+        provider.insert(QStringLiteral("options"), options);
+        QJsonObject models;
+        models.insert(QStringLiteral("model-a"), QJsonObject());
+        provider.insert(QStringLiteral("models"), models);
+        QJsonObject config;
+        config.insert(QStringLiteral("provider"),
+                      QJsonObject{{QStringLiteral("good"), provider}});
+        QFile configFile(configPath);
+        QVERIFY(configFile.open(QIODevice::WriteOnly));
+        configFile.write(QJsonDocument(config).toJson(QJsonDocument::Compact));
+        configFile.close();
+
+        NoteStore store(directory.path() + QStringLiteral("/data"));
+        Settings settings(directory.path() + QStringLiteral("/DNote.conf"));
+        settings.setFirstRun(false);
+        Note note;
+        note.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        note.createdAt = QDateTime::currentDateTime();
+        note.updatedAt = note.createdAt;
+        note.contentHtml = QStringLiteral("<p>待整理便签</p>");
+        note.plainText = QStringLiteral("待整理便签");
+        QVERIFY(store.save(note));
+
+        NoteManager manager(&store, &settings);
+        manager.aiController()->setOpenCodeConfigPath(configPath);
+        manager.aiController()->setSelectionStorePath(selectionPath);
+        manager.memoryExtractor()->setOpenCodeConfigPath(configPath);
+        manager.memoryExtractor()->setSelectionStorePath(selectionPath);
+        manager.memoryExtractor()->setTimeoutMs(100);
+        manager.memoryExtractor()->setRetryBaseDelayMs(400);
+        QVERIFY(manager.aiController()->saveSelection(QStringLiteral("good"),
+                                                      QStringLiteral("model-a")));
+        manager.load();
+        manager.showPreferences();
+        QApplication::processEvents();
+
+        PreferencesWindow *preferences = nullptr;
+        for (QWidget *widget : QApplication::topLevelWidgets()) {
+            if (!widget->isVisible())
+                continue;
+            if (auto *candidate = qobject_cast<PreferencesWindow *>(widget)) {
+                preferences = candidate;
+                break;
+            }
+        }
+        QVERIFY(preferences);
+        auto *status =
+            preferences->findChild<QLabel *>(QStringLiteral("memoryStatusLabel"));
+        auto *organize =
+            preferences->findChild<QPushButton *>(QStringLiteral("organizeMemoryButton"));
+        QVERIFY(status);
+        QVERIFY(organize);
+        QVERIFY(status->text().contains(QStringLiteral("待整理 1 篇")));
+
+        QSignalSpy finishedSpy(manager.memoryExtractor(), &MemoryExtractor::finished);
+        organize->click();
+        QTRY_COMPARE_WITH_TIMEOUT(status->text(), QStringLiteral("正在整理..."), 1000);
+        MemoryStore memoryStore(store.databasePath());
+        QTRY_VERIFY_WITH_TIMEOUT(
+            memoryStore.processingRows().value(note.id).lastError
+                .contains(QStringLiteral("请求超时")),
+            2000);
+        // During automatic retry backoff the stale error stays in SQLite but
+        // the preferences label keeps showing the organizing state.
+        QCOMPARE(status->text(), QStringLiteral("正在整理..."));
+        QVERIFY(!status->text().contains(QStringLiteral("上次错误")));
+        QTRY_COMPARE_WITH_TIMEOUT(finishedSpy.count(), 1, 3000);
+        QTRY_VERIFY_WITH_TIMEOUT(status->text().contains(QStringLiteral("已整理 1 篇")), 1000);
+        QVERIFY(status->text().contains(QStringLiteral("待整理 0 篇")));
+        QVERIFY(!status->text().contains(QStringLiteral("上次错误")));
+        QVERIFY(!memoryStore.isNotePending(note));
+        QCOMPARE(memoryStore.loadMemories(note.id).size(), 2);
+        preferences->hide();
     }
 
     void memoryExtractsOnCtrlSAndExitSilently()

@@ -787,10 +787,14 @@ void PreferencesWindow::setMemoryEnabled(bool enabled)
 }
 
 void PreferencesWindow::setMemoryStatus(int extractedNotes, int pendingNotes,
-                                        const QString &lastError)
+                                        const QString &lastError, bool organizing)
 {
     if (!m_memoryStatusLabel)
         return;
+    if (organizing) {
+        m_memoryStatusLabel->setText(QStringLiteral("正在整理..."));
+        return;
+    }
     QString text = QStringLiteral("已整理 %1 篇 · 待整理 %2 篇")
                        .arg(extractedNotes)
                        .arg(pendingNotes);
