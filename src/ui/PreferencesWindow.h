@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ai/OpenCodeConfig.h"
+#include "sync/CloudSyncState.h"
 
 #include <QKeySequence>
 #include <QList>
@@ -10,6 +11,7 @@ class QCheckBox;
 class QComboBox;
 class QKeySequenceEdit;
 class QLabel;
+class QLineEdit;
 class QPushButton;
 class QStackedWidget;
 
@@ -86,6 +88,32 @@ public:
     void setMemoryStatus(int extractedNotes, int pendingNotes, const QString &lastError,
                          bool organizing = false);
 
+    /**
+     * @brief Populates cloud login fields, action availability and status text.
+     */
+    void setCloudSessionState(const QString &serverUrl, const QString &username,
+                              bool loggedIn, const QString &statusMessage = QString());
+
+    /**
+     * @brief Updates the cloud status/error text.
+     */
+    void setCloudStatusMessage(const QString &message);
+
+    /**
+     * @brief Disables cloud actions and fields while a worker operation runs.
+     */
+    void setCloudBusy(bool busy);
+
+    /**
+     * @brief Enables or disables the cancel button during the busy phase.
+     */
+    void setCloudCancelEnabled(bool enabled);
+
+    /**
+     * @brief Clears the transient password input after auth succeeds or fails.
+     */
+    void clearCloudPassword();
+
 signals:
     /**
      * @brief Emitted when any shortcut editor changes.
@@ -141,6 +169,38 @@ signals:
     void organizeMemoryRequested();
 
     /**
+     * @brief Emitted when the user asks to log in to cloud sync.
+     */
+    void cloudLoginRequested(const QString &serverUrl, const QString &username,
+                             const QString &password);
+
+    /**
+     * @brief Emitted when the user asks to register a cloud account and log in.
+     */
+    void cloudRegisterRequested(const QString &serverUrl, const QString &username,
+                                const QString &password);
+
+    /**
+     * @brief Emitted when the user asks to log out of cloud sync.
+     */
+    void cloudLogoutRequested();
+
+    /**
+     * @brief Emitted when the user asks to upload the current cloud snapshot.
+     */
+    void cloudUploadRequested();
+
+    /**
+     * @brief Emitted when the user asks to restore the latest cloud snapshot.
+     */
+    void cloudRestoreRequested();
+
+    /**
+     * @brief Emitted when the user asks to cancel the running cloud operation.
+     */
+    void cloudCancelRequested();
+
+    /**
      * @brief Emitted when the preferences window is shown or hidden.
      */
     void visibilityChanged(bool visible);
@@ -183,6 +243,16 @@ private:
     QWidget *buildAiPage();
 
     /**
+     * @brief Builds the cloud sync account and action page.
+     */
+    QWidget *buildCloudPage();
+
+    /**
+     * @brief Enables cloud buttons and fields according to busy/logged-in state.
+     */
+    void updateCloudActionState();
+
+    /**
      * @brief Emits the current shortcut values.
      */
     void emitShortcuts();
@@ -212,6 +282,7 @@ private:
     QPushButton *m_generalTab = nullptr;
     QPushButton *m_dataTab = nullptr;
     QPushButton *m_aiTab = nullptr;
+    QPushButton *m_cloudTab = nullptr;
     QKeySequenceEdit *m_newEdit = nullptr;
     QKeySequenceEdit *m_showAllEdit = nullptr;
     QKeySequenceEdit *m_hideAllEdit = nullptr;
@@ -225,6 +296,19 @@ private:
     QLabel *m_memoryStatusLabel = nullptr;
     QPushButton *m_organizeMemoryButton = nullptr;
     QList<OpenCodeProvider> m_aiProviders;
+    QLineEdit *m_cloudServerEdit = nullptr;
+    QLineEdit *m_cloudUserEdit = nullptr;
+    QLineEdit *m_cloudPasswordEdit = nullptr;
+    QLabel *m_cloudStatusLabel = nullptr;
+    QPushButton *m_cloudLoginButton = nullptr;
+    QPushButton *m_cloudRegisterButton = nullptr;
+    QPushButton *m_cloudLogoutButton = nullptr;
+    QPushButton *m_cloudUploadButton = nullptr;
+    QPushButton *m_cloudRestoreButton = nullptr;
+    QPushButton *m_cloudCancelButton = nullptr;
+    bool m_cloudLoggedIn = false;
+    bool m_cloudBusy = false;
+    bool m_cloudCancelEnabled = true;
     QCheckBox *m_dockCheckbox = nullptr;
     QLabel *m_countsLabel = nullptr;
     QPushButton *m_defaultFontButton = nullptr;

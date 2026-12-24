@@ -1,6 +1,8 @@
 #pragma once
 
 #include "model/Note.h"
+#include "sync/CloudSyncState.h"
+#include "sync/CloudTypes.h"
 
 #include <QHash>
 #include <QKeySequence>
@@ -8,6 +10,7 @@
 #include <QObject>
 
 class AiController;
+class CloudSyncService;
 class DockRail;
 class LibraryWindow;
 class MemoryExtractor;
@@ -32,8 +35,10 @@ class NoteManager : public QObject
 public:
     /**
      * @brief Creates a manager around existing store and settings objects.
+     * @param cloudStatePath Optional cloud.json path used by tests.
      */
-    NoteManager(NoteStore *store, Settings *settings, QObject *parent = nullptr);
+    NoteManager(NoteStore *store, Settings *settings, QObject *parent = nullptr,
+                const QString &cloudStatePath = QString());
 
     /**
      * @brief Releases dock rails that outlive the manager.
@@ -317,6 +322,21 @@ private:
     void updateMemoryStatus();
     void onRecallQuestion(const QString &question);
 
+    void cloudLogin(const QString &serverUrl, const QString &username, const QString &password,
+                    bool registerAccount);
+    void cloudLogout();
+    void cloudUpload(bool overwrite);
+    void cloudRestore();
+    void onCloudAuthFinished(const QString &action, bool ok, const CloudAuthSession &session,
+                             const CloudError &error);
+    void onCloudLogoutFinished(bool ok, const CloudError &error);
+    void onCloudUploadFinished(bool ok, const CloudUploadResult &result, const CloudError &error);
+    void onCloudRestoreFinished(bool ok, const CloudRestoreResult &result, const CloudError &error);
+    void saveCloudSettings();
+    void setCloudStatus(const QString &message);
+    void updateCloudUi(const QString &message = QString());
+    void reloadAfterCloudRestore();
+
     enum class TransferDirection {
         Import,
         ImportLibrary,
@@ -344,6 +364,14 @@ private:
     MemoryStore *m_memoryStore = nullptr;
     MemoryExtractor *m_memoryExtractor = nullptr;
     MemoryRecall *m_memoryRecall = nullptr;
+    CloudSyncService *m_cloudSync = nullptr;
+    CloudSyncState *m_cloudState = nullptr;
+    CloudSyncSettings m_cloudSettings;
+    QString m_cloudStatusMessage;
+    bool m_cloudBusy = false;
+    bool m_cloudLastUploadOverwrite = false;
+    bool m_cloudRestoreInProgress = false;
+    bool m_libraryWasVisibleBeforeRestore = false;
     RecallWindow *m_recallWindow = nullptr;
     QList<Note> m_notes;
     QHash<QString, NoteWindow *> m_windows;

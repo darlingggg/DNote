@@ -21,6 +21,7 @@
 #include "controller/AiController.h"
 #include "memory/MemoryExtractor.h"
 #include "memory/MemoryStore.h"
+#include "fakecloud.h"
 #include "mockhttpserver.h"
 
 #include <QApplication>
@@ -61,6 +62,8 @@
 #include <QUuid>
 
 #include <functional>
+
+using namespace fakecloud;
 
 namespace {
 
@@ -3720,6 +3723,237 @@ private slots:
             QCOMPARE(note.location, QString());
         }
         QVERIFY(foundLibrary);
+    }
+
+    void preferencesCloudControlsAndSignals()
+    {
+        PreferencesWindow preferences;
+        auto *serverEdit = preferences.findChild<QLineEdit *>(QStringLiteral("cloudServerEdit"));
+        auto *userEdit = preferences.findChild<QLineEdit *>(QStringLiteral("cloudUserEdit"));
+        auto *passwordEdit =
+            preferences.findChild<QLineEdit *>(QStringLiteral("cloudPasswordEdit"));
+        auto *statusLabel =
+            preferences.findChild<QLabel *>(QStringLiteral("cloudStatusLabel"));
+        auto *login = preferences.findChild<QPushButton *>(QStringLiteral("cloudLoginButton"));
+        auto *registerButton =
+            preferences.findChild<QPushButton *>(QStringLiteral("cloudRegisterButton"));
+        auto *logout = preferences.findChild<QPushButton *>(QStringLiteral("cloudLogoutButton"));
+        auto *upload = preferences.findChild<QPushButton *>(QStringLiteral("cloudUploadButton"));
+        auto *restore = preferences.findChild<QPushButton *>(QStringLiteral("cloudRestoreButton"));
+        auto *cancel = preferences.findChild<QPushButton *>(QStringLiteral("cloudCancelButton"));
+        QVERIFY(serverEdit && userEdit && passwordEdit && statusLabel);
+        QVERIFY(login && registerButton && logout && upload && restore && cancel);
+        QCOMPARE(passwordEdit->echoMode(), QLineEdit::Password);
+
+        preferences.setCloudSessionState(QStringLiteral("https://8.141.113.19"),
+                                         QStringLiteral("alice"), false,
+                                         QStringLiteral("未登录"));
+        QCOMPARE(serverEdit->text(), QStringLiteral("https://8.141.113.19"));
+        QCOMPARE(userEdit->text(), QStringLiteral("alice"));
+        QCOMPARE(statusLabel->text(), QStringLiteral("未登录"));
+        QVERIFY(login->isEnabled());
+        QVERIFY(registerButton->isEnabled());
+        QVERIFY(!logout->isEnabled());
+        QVERIFY(!upload->isEnabled());
+        QVERIFY(!restore->isEnabled());
+        QVERIFY(!cancel->isEnabled());
+
+        preferences.setCloudBusy(true);
+        QVERIFY(!serverEdit->isEnabled());
+        QVERIFY(!userEdit->isEnabled());
+        QVERIFY(!passwordEdit->isEnabled());
+        QVERIFY(!login->isEnabled());
+        QVERIFY(!registerButton->isEnabled());
+        QVERIFY(cancel->isEnabled());
+        preferences.setCloudCancelEnabled(false);
+        QVERIFY(!cancel->isEnabled());
+        preferences.setCloudCancelEnabled(true);
+        QVERIFY(cancel->isEnabled());
+        preferences.setCloudBusy(false);
+
+        preferences.setCloudSessionState(QStringLiteral("https://8.141.113.19"),
+                                         QStringLiteral("alice"), true,
+                                         QStringLiteral("已登录"));
+        QVERIFY(login->isEnabled());
+        QVERIFY(logout->isEnabled());
+        QVERIFY(upload->isEnabled());
+        QVERIFY(restore->isEnabled());
+        QVERIFY(!cancel->isEnabled());
+
+        passwordEdit->setText(QStringLiteral("secret-pass-1"));
+        QSignalSpy loginSpy(&preferences, &PreferencesWindow::cloudLoginRequested);
+        login->click();
+        QCOMPARE(loginSpy.count(), 1);
+        QCOMPARE(loginSpy.takeFirst().at(0).toString(), QStringLiteral("https://8.141.113.19"));
+        preferences.clearCloudPassword();
+        QVERIFY(passwordEdit->text().isEmpty());
+
+        passwordEdit->setText(QStringLiteral("secret-pass-1"));
+        QSignalSpy registerSpy(&preferences, &PreferencesWindow::cloudRegisterRequested);
+        registerButton->click();
+        QCOMPARE(registerSpy.count(), 1);
+        QCOMPARE(registerSpy.takeFirst().at(2).toString(), QStringLiteral("secret-pass-1"));
+
+        QSignalSpy logoutSpy(&preferences, &PreferencesWindow::cloudLogoutRequested);
+        QSignalSpy uploadSpy(&preferences, &PreferencesWindow::cloudUploadRequested);
+        QSignalSpy restoreSpy(&preferences, &PreferencesWindow::cloudRestoreRequested);
+        logout->click();
+        upload->click();
+        restore->click();
+        QCOMPARE(logoutSpy.count(), 1);
+        QCOMPARE(uploadSpy.count(), 1);
+        QCOMPARE(restoreSpy.count(), 1);
+    }
+
+    void managerCloudSyncUiFlow()
+    {
+        FakeCloud cloud;
+        MockHttpServer server;
+        server.responder = [&](const QByteArray &body) { return cloud.handle(server, body); };
+        QVERIFY(server.listen());
+        const QString url = QStringLiteral("http://127.0.0.1:%1").arg(server.port());
+
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        NoteStore store(directory.path() + QStringLiteral("/data"));
+        Settings settings(directory.path() + QStringLiteral("/DNote.conf"));
+        settings.setFirstRun(false);
+        Note note;
+        note.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        note.createdAt = QDateTime::currentDateTime();
+        note.updatedAt = note.createdAt;
+        note.contentHtml = QStringLiteral("<p>云端集成便签</p>");
+        note.plainText = QStringLiteral("云端集成便签");
+        QVERIFY(store.save(note));
+        const QString cloudStatePath = directory.path() + QStringLiteral("/config/cloud.json");
+        NoteManager manager(&store, &settings, nullptr, cloudStatePath);
+        manager.load();
+        manager.showPreferences();
+        QApplication::processEvents();
+
+        PreferencesWindow *preferences = nullptr;
+        for (QWidget *widget : QApplication::topLevelWidgets()) {
+            if (!widget->isVisible())
+                continue;
+            if (auto *candidate = qobject_cast<PreferencesWindow *>(widget)) {
+                preferences = candidate;
+                break;
+            }
+        }
+        QVERIFY(preferences);
+        auto *serverEdit =
+            preferences->findChild<QLineEdit *>(QStringLiteral("cloudServerEdit"));
+        auto *userEdit = preferences->findChild<QLineEdit *>(QStringLiteral("cloudUserEdit"));
+        auto *passwordEdit =
+            preferences->findChild<QLineEdit *>(QStringLiteral("cloudPasswordEdit"));
+        auto *statusLabel =
+            preferences->findChild<QLabel *>(QStringLiteral("cloudStatusLabel"));
+        auto *registerButton =
+            preferences->findChild<QPushButton *>(QStringLiteral("cloudRegisterButton"));
+        auto *upload = preferences->findChild<QPushButton *>(QStringLiteral("cloudUploadButton"));
+        auto *restore =
+            preferences->findChild<QPushButton *>(QStringLiteral("cloudRestoreButton"));
+        auto *logout = preferences->findChild<QPushButton *>(QStringLiteral("cloudLogoutButton"));
+        QVERIFY(serverEdit && userEdit && passwordEdit && statusLabel);
+        QVERIFY(registerButton && upload && restore && logout);
+
+        serverEdit->setText(url);
+        userEdit->setText(QStringLiteral("alice"));
+        passwordEdit->setText(QStringLiteral("secret-pass-1"));
+        registerButton->click();
+        QTRY_VERIFY_WITH_TIMEOUT(statusLabel->text().contains(QStringLiteral("已登录")), 5000);
+        QVERIFY(passwordEdit->text().isEmpty());
+        QVERIFY(upload->isEnabled());
+        QVERIFY(restore->isEnabled());
+        QVERIFY(logout->isEnabled());
+        QVERIFY(QFileInfo::exists(cloudStatePath));
+        {
+            QFile stateFile(cloudStatePath);
+            QVERIFY(stateFile.open(QIODevice::ReadOnly));
+            const QByteArray stateBytes = stateFile.readAll();
+            QVERIFY(!stateBytes.contains("secret-pass-1"));
+            QVERIFY(!stateBytes.contains("password"));
+#ifndef Q_OS_WIN
+            const QFile::Permissions permissions = QFile::permissions(cloudStatePath);
+            QVERIFY(permissions.testFlag(QFileDevice::ReadOwner));
+            QVERIFY(!permissions.testFlag(QFileDevice::ReadGroup));
+            QVERIFY(!permissions.testFlag(QFileDevice::ReadOther));
+#endif
+        }
+
+        upload->click();
+        QTRY_VERIFY_WITH_TIMEOUT(
+            statusLabel->text().contains(QStringLiteral("上传完成：云端版本 1")), 10000);
+        QVERIFY(cloud.snapshots.contains(QStringLiteral("alice")));
+        QCOMPARE(cloud.revisions.value(QStringLiteral("alice")), 1);
+
+        // Simulate another device uploading revision 2, then confirm overwrite.
+        cloud.revisions.insert(QStringLiteral("alice"), 2);
+        bool conflictAnswered = false;
+        QTimer conflictTimer;
+        conflictTimer.setInterval(10);
+        QObject::connect(&conflictTimer, &QTimer::timeout, [&] {
+            auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+            if (!box)
+                return;
+            if (QAbstractButton *yes = box->button(QMessageBox::Yes)) {
+                conflictAnswered = true;
+                yes->click();
+            }
+        });
+        conflictTimer.start();
+        upload->click();
+        QTRY_VERIFY_WITH_TIMEOUT(
+            statusLabel->text().contains(QStringLiteral("上传完成：云端版本 3")), 10000);
+        conflictTimer.stop();
+        QVERIFY(conflictAnswered);
+        QCOMPARE(cloud.revisions.value(QStringLiteral("alice")), 3);
+
+        manager.createNote(NoteColor::Blue);
+        QCOMPARE(manager.notes().size(), 2);
+        bool restoreAnswered = false;
+        QTimer restoreTimer;
+        restoreTimer.setInterval(10);
+        QObject::connect(&restoreTimer, &QTimer::timeout, [&] {
+            auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+            if (!box)
+                return;
+            if (QAbstractButton *yes = box->button(QMessageBox::Yes)) {
+                restoreAnswered = true;
+                yes->click();
+            }
+        });
+        cloud.delayedStatusMs = 400;
+        restoreTimer.start();
+        restore->click();
+        QTRY_VERIFY_WITH_TIMEOUT(
+            statusLabel->text().contains(QStringLiteral("正在从云端恢复")), 2000);
+        QVERIFY(!visibleWindowFor(note.id));
+        manager.showAll();
+        manager.showLibrary();
+        manager.showRecall();
+        QVERIFY(!visibleWindowFor(note.id));
+        manager.createNote(NoteColor::Mint);
+        QCOMPARE(manager.notes().size(), 2);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            statusLabel->text().contains(QStringLiteral("恢复完成：云端版本 3")), 10000);
+        restoreTimer.stop();
+        cloud.delayedStatusMs = 0;
+        QVERIFY(restoreAnswered);
+        QCOMPARE(manager.notes().size(), 1);
+        QCOMPARE(manager.notes().first().id, note.id);
+        QVERIFY(visibleWindowFor(note.id));
+        const QStringList backups =
+            QDir(directory.path() + QStringLiteral("/data/backup"))
+                .entryList(QStringList{QStringLiteral("cloud-restore-*")}, QDir::Dirs);
+        QVERIFY(!backups.isEmpty());
+
+        logout->click();
+        QTRY_VERIFY_WITH_TIMEOUT(
+            statusLabel->text().contains(QStringLiteral("已退出登录")), 5000);
+        QVERIFY(!upload->isEnabled());
+        QVERIFY(cloud.tokens.isEmpty());
+        preferences->hide();
     }
 };
 

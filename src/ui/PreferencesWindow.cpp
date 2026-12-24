@@ -13,6 +13,7 @@
 #include <QHBoxLayout>
 #include <QKeySequenceEdit>
 #include <QLabel>
+#include <QLineEdit>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPushButton>
@@ -205,9 +206,10 @@ PreferencesWindow::PreferencesWindow(QWidget *parent)
     m_generalTab = new QPushButton(QStringLiteral("通用"), tabs);
     m_dataTab = new QPushButton(QStringLiteral("数据"), tabs);
     m_aiTab = new QPushButton(QStringLiteral("AI"), tabs);
+    m_cloudTab = new QPushButton(QStringLiteral("云同步"), tabs);
     auto *group = new QButtonGroup(this);
     group->setExclusive(true);
-    for (auto *button : {m_shortcutTab, m_generalTab, m_dataTab, m_aiTab}) {
+    for (auto *button : {m_shortcutTab, m_generalTab, m_dataTab, m_aiTab, m_cloudTab}) {
         button->setCheckable(true);
         button->setCursor(Qt::PointingHandCursor);
         button->setStyleSheet(QStringLiteral(
@@ -227,6 +229,7 @@ PreferencesWindow::PreferencesWindow(QWidget *parent)
     m_stack->addWidget(buildGeneralPage());
     m_stack->addWidget(buildDataPage());
     m_stack->addWidget(buildAiPage());
+    m_stack->addWidget(buildCloudPage());
     cardLayout->addSpacing(16);
     cardLayout->addWidget(m_stack, 1);
 
@@ -234,6 +237,7 @@ PreferencesWindow::PreferencesWindow(QWidget *parent)
     connect(m_generalTab, &QPushButton::clicked, this, [this] { m_stack->setCurrentIndex(1); });
     connect(m_dataTab, &QPushButton::clicked, this, [this] { m_stack->setCurrentIndex(2); });
     connect(m_aiTab, &QPushButton::clicked, this, [this] { m_stack->setCurrentIndex(3); });
+    connect(m_cloudTab, &QPushButton::clicked, this, [this] { m_stack->setCurrentIndex(4); });
 
     outer->addWidget(card);
     setDefaultFontFamily(QString());
@@ -241,6 +245,202 @@ PreferencesWindow::PreferencesWindow(QWidget *parent)
     setAiShortcuts(QKeySequence(QStringLiteral("Alt+4")),
                    QKeySequence(QStringLiteral("Alt+5")));
     setMemoryEnabled(true);
+    setCloudSessionState(QString(), QString(), false,
+                         QStringLiteral("登录后可将便签、记忆和图片保存到云端；密码不会保存。"));
+}
+
+QWidget *PreferencesWindow::buildCloudPage()
+{
+    auto *page = new QWidget;
+    page->setStyleSheet(QStringLiteral("background: transparent;"));
+    auto *layout = new QVBoxLayout(page);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(12);
+
+    auto *card = new QFrame(page);
+    card->setStyleSheet(QStringLiteral(
+        "QFrame { background: #FDFDFC; border: 1px solid rgba(0,0,0,0.09); border-radius: 10px; }"));
+    auto *cardLayout = new QVBoxLayout(card);
+    cardLayout->setContentsMargins(20, 16, 20, 14);
+    cardLayout->setSpacing(9);
+
+    auto *title = new QLabel(QStringLiteral("云端同步"), card);
+    title->setStyleSheet(QStringLiteral("color: #2B2B2B; font-size: 15px; font-weight: 600;"));
+    cardLayout->addWidget(title);
+    auto *desc = new QLabel(
+        QStringLiteral("使用账号密码将本机便签、记忆和图片附件保存到自己的 NoteServer。"
+                       "密码只用于本次登录/注册，不会写入配置；登录令牌保存在本机 cloud.json。"),
+        card);
+    desc->setWordWrap(true);
+    desc->setStyleSheet(QStringLiteral("color: #7A7A7A; font-size: 11px;"));
+    cardLayout->addWidget(desc);
+
+    const QString editStyle = QStringLiteral(
+        "QLineEdit { border: 1px solid rgba(0,0,0,0.10); background: #FDFDFC; border-radius: 7px; "
+        "padding: 5px 10px; color: #2B2B2B; }"
+        "QLineEdit:disabled { color: #9A9A9A; }");
+    auto addEditRow = [card, cardLayout, &editStyle](const QString &name,
+                                                      const QString &objectName,
+                                                      const QString &placeholder) {
+        auto *row = new QHBoxLayout;
+        auto *label = new QLabel(name, card);
+        label->setStyleSheet(QStringLiteral("color: #2B2B2B; font-size: 13px;"));
+        label->setFixedWidth(70);
+        row->addWidget(label);
+        auto *edit = new QLineEdit(card);
+        edit->setObjectName(objectName);
+        edit->setStyleSheet(editStyle);
+        edit->setPlaceholderText(placeholder);
+        row->addWidget(edit, 1);
+        cardLayout->addLayout(row);
+        return edit;
+    };
+    m_cloudServerEdit = addEditRow(QStringLiteral("服务器"), QStringLiteral("cloudServerEdit"),
+                                   QStringLiteral("https://8.141.113.19"));
+    m_cloudUserEdit = addEditRow(QStringLiteral("账号"), QStringLiteral("cloudUserEdit"),
+                                 QStringLiteral("3–32 位小写字母、数字或 _ . -"));
+    m_cloudPasswordEdit = addEditRow(QStringLiteral("密码"), QStringLiteral("cloudPasswordEdit"),
+                                     QStringLiteral("至少 8 位，只用于登录/注册，不会保存"));
+    m_cloudPasswordEdit->setEchoMode(QLineEdit::Password);
+
+    const QString buttonStyle = QStringLiteral(
+        "QPushButton { border: 1px solid rgba(0,0,0,0.10); background: #FDFDFC; border-radius: 7px; "
+        "padding: 6px 12px; color: #2B2B2B; }"
+        "QPushButton:hover { background: rgba(0,0,0,0.04); }"
+        "QPushButton:disabled { color: #B0B0B0; background: #F7F7F7; }");
+    auto makeButton = [card, &buttonStyle](const QString &text, const QString &objectName) {
+        auto *button = new QPushButton(text, card);
+        button->setObjectName(objectName);
+        button->setCursor(Qt::PointingHandCursor);
+        button->setStyleSheet(buttonStyle);
+        return button;
+    };
+    auto *authRow = new QHBoxLayout;
+    m_cloudLoginButton = makeButton(QStringLiteral("登录"), QStringLiteral("cloudLoginButton"));
+    m_cloudRegisterButton = makeButton(QStringLiteral("注册并登录"),
+                                       QStringLiteral("cloudRegisterButton"));
+    m_cloudLogoutButton = makeButton(QStringLiteral("退出登录"), QStringLiteral("cloudLogoutButton"));
+    authRow->addWidget(m_cloudLoginButton);
+    authRow->addWidget(m_cloudRegisterButton);
+    authRow->addWidget(m_cloudLogoutButton);
+    authRow->addStretch(1);
+    cardLayout->addLayout(authRow);
+
+    m_cloudStatusLabel = new QLabel(card);
+    m_cloudStatusLabel->setObjectName(QStringLiteral("cloudStatusLabel"));
+    m_cloudStatusLabel->setWordWrap(true);
+    m_cloudStatusLabel->setStyleSheet(QStringLiteral("color: #7A7A7A; font-size: 11px;"));
+    cardLayout->addWidget(m_cloudStatusLabel);
+
+    auto *line = new QFrame(card);
+    line->setFrameShape(QFrame::HLine);
+    line->setStyleSheet(QStringLiteral("QFrame { color: rgba(0,0,0,0.07); }"));
+    cardLayout->addWidget(line);
+
+    auto *syncRow = new QHBoxLayout;
+    m_cloudUploadButton = makeButton(QStringLiteral("上传到云端"), QStringLiteral("cloudUploadButton"));
+    m_cloudRestoreButton = makeButton(QStringLiteral("从云端恢复"),
+                                      QStringLiteral("cloudRestoreButton"));
+    m_cloudCancelButton = makeButton(QStringLiteral("取消"), QStringLiteral("cloudCancelButton"));
+    syncRow->addWidget(m_cloudUploadButton);
+    syncRow->addWidget(m_cloudRestoreButton);
+    syncRow->addWidget(m_cloudCancelButton);
+    syncRow->addStretch(1);
+    cardLayout->addLayout(syncRow);
+
+    auto *hint = new QLabel(
+        QStringLiteral("上传前会先检查云端版本，若云端已有新版本会询问是否覆盖；"
+                       "恢复会用云端快照替换本地便签、记忆和图片，当前数据会先备份到 backup/cloud-restore-*。"),
+        card);
+    hint->setWordWrap(true);
+    hint->setStyleSheet(QStringLiteral("color: #7A7A7A; font-size: 10px;"));
+    cardLayout->addWidget(hint);
+
+    layout->addWidget(card);
+    layout->addStretch(1);
+
+    connect(m_cloudLoginButton, &QPushButton::clicked, this, [this] {
+        if (!m_cloudBusy) {
+            emit cloudLoginRequested(m_cloudServerEdit->text().trimmed(),
+                                     m_cloudUserEdit->text().trimmed(),
+                                     m_cloudPasswordEdit->text());
+        }
+    });
+    connect(m_cloudRegisterButton, &QPushButton::clicked, this, [this] {
+        if (!m_cloudBusy) {
+            emit cloudRegisterRequested(m_cloudServerEdit->text().trimmed(),
+                                        m_cloudUserEdit->text().trimmed(),
+                                        m_cloudPasswordEdit->text());
+        }
+    });
+    connect(m_cloudLogoutButton, &QPushButton::clicked, this,
+            &PreferencesWindow::cloudLogoutRequested);
+    connect(m_cloudUploadButton, &QPushButton::clicked, this,
+            &PreferencesWindow::cloudUploadRequested);
+    connect(m_cloudRestoreButton, &QPushButton::clicked, this,
+            &PreferencesWindow::cloudRestoreRequested);
+    connect(m_cloudCancelButton, &QPushButton::clicked, this,
+            &PreferencesWindow::cloudCancelRequested);
+    updateCloudActionState();
+    return page;
+}
+
+void PreferencesWindow::updateCloudActionState()
+{
+    if (!m_cloudLoginButton)
+        return;
+    const bool idle = !m_cloudBusy;
+    if (m_cloudServerEdit)
+        m_cloudServerEdit->setEnabled(idle);
+    if (m_cloudUserEdit)
+        m_cloudUserEdit->setEnabled(idle);
+    if (m_cloudPasswordEdit)
+        m_cloudPasswordEdit->setEnabled(idle);
+    m_cloudLoginButton->setEnabled(idle);
+    m_cloudRegisterButton->setEnabled(idle);
+    m_cloudLogoutButton->setEnabled(idle && m_cloudLoggedIn);
+    m_cloudUploadButton->setEnabled(idle && m_cloudLoggedIn);
+    m_cloudRestoreButton->setEnabled(idle && m_cloudLoggedIn);
+    m_cloudCancelButton->setEnabled(!idle && m_cloudCancelEnabled);
+}
+
+void PreferencesWindow::setCloudSessionState(const QString &serverUrl, const QString &username,
+                                             bool loggedIn, const QString &statusMessage)
+{
+    if (m_cloudServerEdit && !serverUrl.isEmpty())
+        m_cloudServerEdit->setText(serverUrl);
+    if (m_cloudUserEdit && !username.isEmpty())
+        m_cloudUserEdit->setText(username);
+    m_cloudLoggedIn = loggedIn;
+    updateCloudActionState();
+    if (!statusMessage.isEmpty())
+        setCloudStatusMessage(statusMessage);
+}
+
+void PreferencesWindow::setCloudStatusMessage(const QString &message)
+{
+    if (m_cloudStatusLabel)
+        m_cloudStatusLabel->setText(message);
+}
+
+void PreferencesWindow::setCloudBusy(bool busy)
+{
+    m_cloudBusy = busy;
+    if (busy)
+        m_cloudCancelEnabled = true;
+    updateCloudActionState();
+}
+
+void PreferencesWindow::setCloudCancelEnabled(bool enabled)
+{
+    m_cloudCancelEnabled = enabled;
+    updateCloudActionState();
+}
+
+void PreferencesWindow::clearCloudPassword()
+{
+    if (m_cloudPasswordEdit)
+        m_cloudPasswordEdit->clear();
 }
 
 QWidget *PreferencesWindow::buildShortcutsPage()
