@@ -1,5 +1,5 @@
 ﻿cmake_minimum_required(VERSION 3.21)
-project(DNote VERSION 0.6.52 LANGUAGES CXX)
+project(DNote VERSION 0.6.53 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -33,6 +33,7 @@ set(DNOTE_INCLUDE_DIRS
     ${CMAKE_CURRENT_SOURCE_DIR}/src/controller
     ${CMAKE_CURRENT_SOURCE_DIR}/src/model
     ${CMAKE_CURRENT_SOURCE_DIR}/src/platform
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/sync
     ${CMAKE_CURRENT_SOURCE_DIR}/src/ui
     ${CMAKE_CURRENT_SOURCE_DIR}/src/util
 )
@@ -113,6 +114,16 @@ add_library(dnote_memory STATIC
 target_include_directories(dnote_memory PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(dnote_memory PUBLIC dnote_model dnote_ai Qt6::Core Qt6::Network Qt6::Sql)
 
+add_library(dnote_sync STATIC
+    src/sync/CloudSnapshotCodec.cpp
+    src/sync/CloudSnapshotStore.cpp
+    src/sync/CloudSyncState.cpp
+    src/sync/CloudSyncService.cpp
+)
+target_include_directories(dnote_sync PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_include_directories(dnote_sync PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/generated)
+target_link_libraries(dnote_sync PUBLIC dnote_model dnote_memory Qt6::Core Qt6::Network Qt6::Sql)
+
 add_executable(DNote
     resources/dnote.qrc
     src/main.cpp
@@ -149,6 +160,7 @@ target_link_libraries(DNote PRIVATE
     dnote_model
     dnote_ai
     dnote_memory
+    dnote_sync
     Qt6::Widgets
     Qt6::Gui
     Qt6::Core
@@ -204,6 +216,11 @@ add_executable(tst_memory_recall tests/tst_memory_recall.cpp)
 target_link_libraries(tst_memory_recall PRIVATE dnote_memory dnote_model dnote_ai Qt6::Test)
 target_include_directories(tst_memory_recall PRIVATE ${DNOTE_INCLUDE_DIRS})
 add_test(NAME tst_memory_recall COMMAND tst_memory_recall)
+
+add_executable(tst_cloud tests/tst_cloud.cpp)
+target_link_libraries(tst_cloud PRIVATE dnote_sync dnote_memory dnote_model dnote_ai Qt6::Test)
+target_include_directories(tst_cloud PRIVATE ${DNOTE_INCLUDE_DIRS})
+add_test(NAME tst_cloud COMMAND tst_cloud)
 
 add_executable(tst_transfer tests/tst_transfer.cpp
     resources/dnote.qrc
@@ -270,6 +287,7 @@ target_link_libraries(tst_notemanager PRIVATE
     dnote_model
     dnote_ai
     dnote_memory
+    dnote_sync
     Qt6::Widgets
     Qt6::Svg
     Qt6::Test

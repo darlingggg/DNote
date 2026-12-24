@@ -4,6 +4,11 @@
 #include <QStringList>
 
 /**
+ * @brief Version stored in store_meta to detect stale FTS tokenizers/indexes.
+ */
+inline constexpr auto kMemoryFtsVersion = "4";
+
+/**
  * @brief Returns the DDL for the memory FTS5 table and its delete trigger.
  *
  * Shared by NoteStore migrations and MemoryStore index rebuilds so tokenizer
