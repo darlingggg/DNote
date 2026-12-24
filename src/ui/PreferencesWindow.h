@@ -1,0 +1,240 @@
+#pragma once
+
+#include "ai/OpenCodeConfig.h"
+
+#include <QKeySequence>
+#include <QList>
+#include <QWidget>
+
+class QCheckBox;
+class QComboBox;
+class QKeySequenceEdit;
+class QLabel;
+class QPushButton;
+class QStackedWidget;
+
+/**
+ * @brief Preferences window for shortcuts and local data.
+ */
+class PreferencesWindow : public QWidget
+{
+    Q_OBJECT
+public:
+    /**
+     * @brief Builds the preferences UI.
+     */
+    explicit PreferencesWindow(QWidget *parent = nullptr);
+
+    /**
+     * @brief Populates the three shortcut editors.
+     */
+    void setShortcuts(const QKeySequence &newShortcut,
+                      const QKeySequence &showAllShortcut,
+                      const QKeySequence &hideAllShortcut);
+
+    /**
+     * @brief Populates the global memory recall shortcut editor.
+     */
+    void setRecallShortcut(const QKeySequence &shortcut);
+
+    /**
+     * @brief Updates the active/library counts on the data page.
+     */
+    void setDataCounts(int active, int library);
+
+    /**
+     * @brief Updates the edge-docking checkbox without emitting a change.
+     */
+    void setDockAtEdges(bool enabled);
+
+    /**
+     * @brief Updates the default body font shown on the general page.
+     */
+    void setDefaultFontFamily(const QString &family);
+
+    /**
+     * @brief Populates the two window-scoped AI shortcut editors.
+     */
+    void setAiShortcuts(const QKeySequence &translateShortcut,
+                        const QKeySequence &explainShortcut);
+
+    /**
+     * @brief Populates provider/model choices from OpenCode configuration.
+     * @param providers Available OpenAI-compatible providers.
+     * @param providerId Currently selected provider id.
+     * @param modelId Currently selected model id.
+     * @param errorMessage Optional configuration read error to show.
+     */
+    void setAiProviders(const QList<OpenCodeProvider> &providers,
+                        const QString &providerId, const QString &modelId,
+                        const QString &errorMessage = QString());
+
+    /**
+     * @brief Updates the small status/error text on the AI page.
+     */
+    void setAiStatusMessage(const QString &message);
+
+    /**
+     * @brief Updates the automatic memory checkbox without emitting.
+     */
+    void setMemoryEnabled(bool enabled);
+
+    /**
+     * @brief Updates memory coverage counts and the latest pending error.
+     * @param organizing Shows the organizing status instead of stale error text.
+     */
+    void setMemoryStatus(int extractedNotes, int pendingNotes, const QString &lastError,
+                         bool organizing = false);
+
+signals:
+    /**
+     * @brief Emitted when any shortcut editor changes.
+     */
+    void shortcutsChanged(const QKeySequence &newShortcut,
+                          const QKeySequence &showAllShortcut,
+                          const QKeySequence &hideAllShortcut);
+
+    /**
+     * @brief Emitted when the user asks to restore defaults.
+     */
+    void restoreDefaultsRequested();
+
+    /**
+     * @brief Emitted when the global memory recall shortcut changes.
+     */
+    void recallShortcutChanged(const QKeySequence &shortcut);
+
+    /**
+     * @brief Emitted when the user asks to open the data directory.
+     */
+    void openDataDirRequested();
+
+    /**
+     * @brief Emitted when the edge-docking checkbox changes.
+     */
+    void dockAtEdgesChanged(bool enabled);
+
+    /**
+     * @brief Emitted when the default body font changes; empty restores the built-in default font.
+     */
+    void defaultFontFamilyChanged(const QString &family);
+
+    /**
+     * @brief Emitted when either AI shortcut editor changes.
+     */
+    void aiShortcutsChanged(const QKeySequence &translateShortcut,
+                            const QKeySequence &explainShortcut);
+
+    /**
+     * @brief Emitted when the selected OpenCode provider/model changes.
+     */
+    void aiSelectionChanged(const QString &provider, const QString &model);
+
+    /**
+     * @brief Emitted when automatic note memory extraction is toggled.
+     */
+    void memoryEnabledChanged(bool enabled);
+
+    /**
+     * @brief Emitted when the user asks to extract all pending memories now.
+     */
+    void organizeMemoryRequested();
+
+    /**
+     * @brief Emitted when the preferences window is shown or hidden.
+     */
+    void visibilityChanged(bool visible);
+
+protected:
+    /**
+     * @brief Paints the window shadow and white card.
+     */
+    void paintEvent(QPaintEvent *event) override;
+
+    /**
+     * @brief Emits visibilityChanged(true) and repaints editors.
+     */
+    void showEvent(QShowEvent *event) override;
+
+    /**
+     * @brief Emits visibilityChanged(false).
+     */
+    void hideEvent(QHideEvent *event) override;
+
+private:
+    /**
+     * @brief Builds the shortcuts page.
+     */
+    QWidget *buildShortcutsPage();
+
+    /**
+     * @brief Builds the data page.
+     */
+    QWidget *buildDataPage();
+
+    /**
+     * @brief Builds the general behavior page.
+     */
+    QWidget *buildGeneralPage();
+
+    /**
+     * @brief Builds the OpenCode AI settings page.
+     */
+    QWidget *buildAiPage();
+
+    /**
+     * @brief Emits the current shortcut values.
+     */
+    void emitShortcuts();
+
+    /**
+     * @brief Emits the current window-scoped AI shortcut values.
+     */
+    void emitAiShortcuts();
+
+    /**
+     * @brief Emits the current global memory recall shortcut.
+     */
+    void emitRecallShortcut();
+
+    /**
+     * @brief Fills model choices for the selected provider.
+     */
+    void populateAiModels(const QString &providerId, const QString &preferredModel);
+
+    /**
+     * @brief Emits the current provider/model selection.
+     */
+    void emitAiSelection();
+
+    QStackedWidget *m_stack = nullptr;
+    QPushButton *m_shortcutTab = nullptr;
+    QPushButton *m_generalTab = nullptr;
+    QPushButton *m_dataTab = nullptr;
+    QPushButton *m_aiTab = nullptr;
+    QKeySequenceEdit *m_newEdit = nullptr;
+    QKeySequenceEdit *m_showAllEdit = nullptr;
+    QKeySequenceEdit *m_hideAllEdit = nullptr;
+    QKeySequenceEdit *m_recallEdit = nullptr;
+    QKeySequenceEdit *m_aiTranslateEdit = nullptr;
+    QKeySequenceEdit *m_aiExplainEdit = nullptr;
+    QComboBox *m_aiProviderCombo = nullptr;
+    QComboBox *m_aiModelCombo = nullptr;
+    QLabel *m_aiStatusLabel = nullptr;
+    QCheckBox *m_memoryCheckbox = nullptr;
+    QLabel *m_memoryStatusLabel = nullptr;
+    QPushButton *m_organizeMemoryButton = nullptr;
+    QList<OpenCodeProvider> m_aiProviders;
+    QCheckBox *m_dockCheckbox = nullptr;
+    QLabel *m_countsLabel = nullptr;
+    QPushButton *m_defaultFontButton = nullptr;
+    QPushButton *m_resetFontButton = nullptr;
+    QString m_defaultFontFamily;
+    QKeySequence m_acceptedNew;
+    QKeySequence m_acceptedShowAll;
+    QKeySequence m_acceptedHideAll;
+    QKeySequence m_acceptedRecall;
+    QKeySequence m_acceptedAiTranslate;
+    QKeySequence m_acceptedAiExplain;
+    bool m_updating = false;
+};
