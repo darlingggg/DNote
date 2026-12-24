@@ -218,7 +218,7 @@ LibraryWindow::LibraryWindow(QWidget *parent)
     cardLayout->addSpacing(14);
     cardLayout->addLayout(titleRow);
 
-    auto *subtitle = new QLabel(QStringLiteral("入库的便签按文件夹整理，查看后仍保存在便签库。"), card);
+    auto *subtitle = new QLabel(QStringLiteral("所有便签按文件夹整理，收起仅临时挂入胶囊方便取用。"), card);
     subtitle->setStyleSheet(QStringLiteral("color: #7A7A7A; font-size: 12px;"));
     cardLayout->addSpacing(6);
     cardLayout->addWidget(subtitle);
@@ -269,7 +269,7 @@ LibraryWindow::LibraryWindow(QWidget *parent)
 
     cardLayout->addLayout(contentRow, 1);
 
-    m_emptyLabel = new QLabel(QStringLiteral("暂未入库任何便签"), m_rowsLayout->parentWidget());
+    m_emptyLabel = new QLabel(QStringLiteral("暂无便签"), m_rowsLayout->parentWidget());
     m_emptyLabel->setAlignment(Qt::AlignCenter);
     m_emptyLabel->setStyleSheet(QStringLiteral("color: #8A8A8A; font-size: 13px; padding: 60px 0;"));
     m_rowsLayout->addWidget(m_emptyLabel);
@@ -450,7 +450,7 @@ void LibraryWindow::setVisibleNotes(const QList<Note> &notes)
     clearRows();
     m_countLabel->setText(QStringLiteral("%1 张").arg(notes.size()));
     if (notes.isEmpty()) {
-        m_emptyLabel = new QLabel(m_notes.isEmpty() ? QStringLiteral("暂未入库任何便签")
+        m_emptyLabel = new QLabel(m_notes.isEmpty() ? QStringLiteral("暂无便签")
                                                     : QStringLiteral("该文件夹暂无便签"),
                                   m_rowsLayout->parentWidget());
         m_emptyLabel->setAlignment(Qt::AlignCenter);

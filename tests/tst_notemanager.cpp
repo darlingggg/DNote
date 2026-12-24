@@ -1053,7 +1053,7 @@ private slots:
         QVERIFY(!visibleWindowFor(note.id));
     }
 
-    void libraryViewCollapseClosesPreviewAndKeepsLibraryState()
+    void libraryViewCollapseDocksToCapsuleAndKeepsLibraryState()
     {
         QTemporaryDir directory;
         QVERIFY(directory.isValid());
@@ -1083,37 +1083,77 @@ private slots:
             }
         }
         QVERIFY(libraryWindow);
+        auto rowFor = [libraryWindow](const QString &id) -> QWidget * {
+            for (QWidget *row : libraryWindow->findChildren<QWidget *>(
+                     QStringLiteral("libraryNoteRow"))) {
+                if (row->isVisible() && row->property("noteId").toString() == id)
+                    return row;
+            }
+            return nullptr;
+        };
+        QVERIFY(rowFor(libraryNote.id));
 
         manager.viewLibraryNote(libraryNote.id);
         QApplication::processEvents();
         NoteWindow *window = visibleWindowFor(libraryNote.id);
         QVERIFY(window);
         const QDateTime updatedBefore = store.loadAll().first().updatedAt;
-
-        QToolButton *collapseButton = nullptr;
-        for (QToolButton *button : window->findChildren<QToolButton *>()) {
-            if (button->toolTip() == QStringLiteral("收起")) {
-                collapseButton = button;
-                break;
+        auto collapseButtonFor = [](NoteWindow *noteWindow) -> QToolButton * {
+            for (QToolButton *button : noteWindow->findChildren<QToolButton *>()) {
+                if (button->toolTip() == QStringLiteral("收起"))
+                    return button;
             }
-        }
+            return nullptr;
+        };
+        QToolButton *collapseButton = collapseButtonFor(window);
         QVERIFY(collapseButton);
         collapseButton->click();
         QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
         QApplication::processEvents();
         QVERIFY(!visibleWindowFor(libraryNote.id));
+        QCOMPARE(visibleDockRails(), 1);
         QVERIFY(libraryWindow->isVisible());
+        QVERIFY(rowFor(libraryNote.id));
         QCOMPARE(manager.libraryCount(), 1);
         QCOMPARE(manager.activeCount(), 0);
         Note stored = store.loadAll().first();
         QCOMPARE(stored.inLibrary, true);
         QCOMPARE(stored.location, QStringLiteral("英语/语法"));
-        // Collapsing an untouched preview must not write the note back.
         QCOMPARE(stored.updatedAt, updatedBefore);
+        QVERIFY(manager.notes().first().dockEdge != DockEdge::None);
 
-        // The note can be viewed again after collapsing the preview.
+        // Hide/show/toggle handle capsule-stored library notes like active notes.
+        manager.hideAll();
+        QApplication::processEvents();
+        QCOMPARE(visibleDockRails(), 0);
+        QVERIFY(manager.notes().first().hidden);
+        QVERIFY(rowFor(libraryNote.id));
+        manager.showAll();
+        QApplication::processEvents();
+        QCOMPARE(visibleDockRails(), 1);
+        QVERIFY(!manager.notes().first().hidden);
+        QVERIFY(!visibleWindowFor(libraryNote.id));
+        manager.toggleNotes();
+        QApplication::processEvents();
+        QCOMPARE(visibleDockRails(), 0);
+        QVERIFY(manager.notes().first().hidden);
+        manager.toggleNotes();
+        QApplication::processEvents();
+        QCOMPARE(visibleDockRails(), 1);
+        QVERIFY(!manager.notes().first().hidden);
+
+        // Viewing a docked library note expands it back into a window.
         manager.viewLibraryNote(libraryNote.id);
         QApplication::processEvents();
+        QVERIFY(visibleWindowFor(libraryNote.id));
+        QCOMPARE(visibleDockRails(), 0);
+        QCOMPARE(manager.notes().first().dockEdge, DockEdge::None);
+        stored = store.loadAll().first();
+        QCOMPARE(stored.inLibrary, true);
+        QCOMPARE(stored.location, QStringLiteral("英语/语法"));
+
+        // Editing and collapsing updates memory and the library row; expanding
+        // persists the edited content.
         window = visibleWindowFor(libraryNote.id);
         QVERIFY(window);
         NoteEditor *editor = window->findChild<NoteEditor *>();
@@ -1122,26 +1162,27 @@ private slots:
         editor->setFocus();
         QApplication::processEvents();
         QTest::keyClicks(editor, QStringLiteral(" collapsed"));
-        collapseButton = nullptr;
-        for (QToolButton *button : window->findChildren<QToolButton *>()) {
-            if (button->toolTip() == QStringLiteral("收起")) {
-                collapseButton = button;
-                break;
-            }
-        }
+        collapseButton = collapseButtonFor(window);
         QVERIFY(collapseButton);
         collapseButton->click();
         QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
         QApplication::processEvents();
         QVERIFY(!visibleWindowFor(libraryNote.id));
+        QCOMPARE(visibleDockRails(), 1);
+        QVERIFY(manager.notes().first().plainText.contains(QStringLiteral("collapsed")));
+        QWidget *row = rowFor(libraryNote.id);
+        QVERIFY(row);
+        auto *titleLabel = row->findChild<QLabel *>(QStringLiteral("libraryNoteTitle"));
+        QVERIFY(titleLabel);
+        QVERIFY(titleLabel->text().contains(QStringLiteral("collapsed")));
+        manager.viewLibraryNote(libraryNote.id);
+        QApplication::processEvents();
         stored = store.loadAll().first();
         QVERIFY(stored.plainText.contains(QStringLiteral("collapsed")));
         QCOMPARE(stored.inLibrary, true);
         QCOMPARE(stored.location, QStringLiteral("英语/语法"));
 
-        // Esc uses the same collapse path and saves edits before leaving.
-        manager.viewLibraryNote(libraryNote.id);
-        QApplication::processEvents();
+        // Esc follows the same collapse-to-capsule path.
         window = visibleWindowFor(libraryNote.id);
         QVERIFY(window);
         editor = window->findChild<NoteEditor *>();
@@ -1154,8 +1195,10 @@ private slots:
         QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
         QApplication::processEvents();
         QVERIFY(!visibleWindowFor(libraryNote.id));
-        QCOMPARE(manager.libraryCount(), 1);
-        QCOMPARE(manager.activeCount(), 0);
+        QCOMPARE(visibleDockRails(), 1);
+        QVERIFY(manager.notes().first().plainText.contains(QStringLiteral("esc-saved")));
+        manager.viewLibraryNote(libraryNote.id);
+        QApplication::processEvents();
         stored = store.loadAll().first();
         QVERIFY(stored.plainText.contains(QStringLiteral("esc-saved")));
         QCOMPARE(stored.inLibrary, true);
@@ -1163,13 +1206,14 @@ private slots:
         libraryWindow->close();
     }
 
-    void libraryViewCollapseSavesPendingGeometryAndCleansAttachments()
+    void capsuleExpansionPersistsPendingGeometryAndQuitCleansAttachments()
     {
         QTemporaryDir directory;
         QVERIFY(directory.isValid());
         NoteStore store(directory.path());
         Settings settings(directory.path() + QStringLiteral("/DNote.conf"));
         settings.setFirstRun(false);
+        settings.setMemoryEnabled(false);
         Note libraryNote;
         libraryNote.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
         libraryNote.inLibrary = true;
@@ -1189,7 +1233,6 @@ private slots:
         QString attachmentError;
         const QString attachmentPath = store.addAttachment(libraryNote.id, sourcePath, &attachmentError);
         QVERIFY2(!attachmentPath.isEmpty(), qPrintable(attachmentError));
-        QVERIFY(QFileInfo::exists(attachmentPath));
         libraryNote.attachments.append(attachmentPath);
         QVERIFY(store.save(libraryNote));
 
@@ -1200,22 +1243,6 @@ private slots:
         NoteWindow *window = visibleWindowFor(libraryNote.id);
         QVERIFY(window);
         const QDateTime updatedBefore = store.loadAll().first().updatedAt;
-        manager.collapseNote(libraryNote.id);
-        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
-        QApplication::processEvents();
-        QVERIFY(!visibleWindowFor(libraryNote.id));
-        Note stored = store.loadAll().first();
-        QCOMPARE(stored.inLibrary, true);
-        QCOMPARE(stored.location, QStringLiteral("英语/语法"));
-        QCOMPARE(stored.updatedAt, updatedBefore);
-        QVERIFY(stored.attachments.isEmpty());
-        QVERIFY(!QFileInfo::exists(attachmentPath));
-
-        // A move within the 400ms geometry debounce must still be saved on collapse.
-        manager.viewLibraryNote(libraryNote.id);
-        QApplication::processEvents();
-        window = visibleWindowFor(libraryNote.id);
-        QVERIFY(window);
         window->move(window->geometry().topLeft() + QPoint(35, 25));
         QCoreApplication::processEvents();
         const QRect movedGeometry = window->geometry();
@@ -1223,10 +1250,177 @@ private slots:
         QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
         QApplication::processEvents();
         QVERIFY(!visibleWindowFor(libraryNote.id));
+        QCOMPARE(visibleDockRails(), 1);
+        Note stored = store.loadAll().first();
+        QCOMPARE(stored.updatedAt, updatedBefore);
+        QVERIFY(manager.notes().first().geometry == movedGeometry);
+        QCOMPARE(manager.notes().first().inLibrary, true);
+        QCOMPARE(manager.notes().first().location, QStringLiteral("英语/语法"));
+
+        manager.viewLibraryNote(libraryNote.id);
+        QApplication::processEvents();
+        QVERIFY(visibleWindowFor(libraryNote.id));
         stored = store.loadAll().first();
         QCOMPARE(stored.geometry, movedGeometry);
         QCOMPARE(stored.inLibrary, true);
         QCOMPARE(stored.location, QStringLiteral("英语/语法"));
+
+        manager.quit();
+        QApplication::processEvents();
+        stored = store.loadAll().first();
+        QVERIFY(stored.attachments.isEmpty());
+        QVERIFY(!QFileInfo::exists(attachmentPath));
+        QCOMPARE(stored.inLibrary, true);
+        QCOMPARE(stored.location, QStringLiteral("英语/语法"));
+    }
+
+    void libraryListsAllNotesAndCapsuleRoundTrip()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        NoteStore store(directory.path());
+        Settings settings(directory.path() + QStringLiteral("/DNote.conf"));
+        settings.setFirstRun(false);
+        NoteManager manager(&store, &settings);
+        manager.load();
+        QCOMPARE(manager.notes().size(), 1);
+        const QString defaultId = manager.notes().first().id;
+
+        manager.showLibrary();
+        LibraryWindow *libraryWindow = nullptr;
+        for (QWidget *widget : QApplication::topLevelWidgets()) {
+            if (auto *candidate = qobject_cast<LibraryWindow *>(widget);
+                candidate && candidate->isVisible()) {
+                libraryWindow = candidate;
+                break;
+            }
+        }
+        QVERIFY(libraryWindow);
+        auto rowFor = [libraryWindow](const QString &id) -> QWidget * {
+            for (QWidget *row : libraryWindow->findChildren<QWidget *>(
+                     QStringLiteral("libraryNoteRow"))) {
+                if (row->isVisible() && row->property("noteId").toString() == id)
+                    return row;
+            }
+            return nullptr;
+        };
+        auto *countLabel = libraryWindow->findChild<QLabel *>(QStringLiteral("libraryCountLabel"));
+        QVERIFY(countLabel);
+        QCOMPARE(countLabel->text(), QStringLiteral("1 张"));
+        QVERIFY(rowFor(defaultId));
+
+        // An active note created after the library window opened appears there.
+        manager.createNote(NoteColor::Blue, QStringLiteral("英语"));
+        QApplication::processEvents();
+        QCOMPARE(manager.notes().size(), 2);
+        const Note activeNote = manager.notes().last();
+        QVERIFY(!activeNote.inLibrary);
+        QVERIFY(rowFor(activeNote.id));
+        QCOMPARE(countLabel->text(), QStringLiteral("2 张"));
+
+        // Viewing an already-open active window raises it without leaving edit mode.
+        NoteWindow *activeWindow = visibleWindowFor(activeNote.id);
+        QVERIFY(activeWindow);
+        activeWindow->setEditing(true);
+        manager.viewLibraryNote(activeNote.id);
+        QApplication::processEvents();
+        QCOMPARE(visibleWindowFor(activeNote.id), activeWindow);
+        QVERIFY(activeWindow->isEditing());
+
+        // Collapsing an active note hangs it in the capsule but keeps it in the library.
+        manager.collapseNote(activeNote.id);
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        QApplication::processEvents();
+        QVERIFY(!visibleWindowFor(activeNote.id));
+        QCOMPARE(visibleDockRails(), 1);
+        QVERIFY(rowFor(activeNote.id));
+        Note collapsed;
+        for (const Note &note : manager.notes()) {
+            if (note.id == activeNote.id)
+                collapsed = note;
+        }
+        QVERIFY(collapsed.dockEdge != DockEdge::None);
+        QCOMPARE(collapsed.inLibrary, false);
+        QCOMPARE(collapsed.location, QStringLiteral("英语"));
+
+        // Clicking view in the library expands the collapsed note from the capsule.
+        QWidget *row = rowFor(activeNote.id);
+        QVERIFY(row);
+        auto *viewButton = row->findChild<QToolButton *>(QStringLiteral("libraryViewButton"));
+        QVERIFY(viewButton);
+        viewButton->click();
+        QApplication::processEvents();
+        QVERIFY(visibleWindowFor(activeNote.id));
+        QCOMPARE(visibleDockRails(), 0);
+        for (const Note &note : manager.notes()) {
+            if (note.id == activeNote.id) {
+                QCOMPARE(note.dockEdge, DockEdge::None);
+                QCOMPARE(note.location, QStringLiteral("英语"));
+            }
+        }
+        libraryWindow->close();
+        manager.deleteNotePermanently(activeNote.id);
+        manager.deleteNotePermanently(defaultId);
+        QApplication::processEvents();
+    }
+
+    void viewLibraryNoteUnhidesHiddenActiveNote()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        NoteStore store(directory.path());
+        Settings settings(directory.path() + QStringLiteral("/DNote.conf"));
+        settings.setFirstRun(false);
+        Note visibleNote;
+        visibleNote.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        visibleNote.createdAt = QDateTime::currentDateTime();
+        visibleNote.updatedAt = visibleNote.createdAt;
+        visibleNote.contentHtml = QStringLiteral("<p>桌面便签</p>");
+        visibleNote.plainText = QStringLiteral("桌面便签");
+        QVERIFY(store.save(visibleNote));
+        Note hiddenNote;
+        hiddenNote.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        hiddenNote.hidden = true;
+        hiddenNote.location = QStringLiteral("英语");
+        hiddenNote.createdAt = QDateTime::currentDateTime();
+        hiddenNote.updatedAt = hiddenNote.createdAt;
+        hiddenNote.contentHtml = QStringLiteral("<p>隐藏便签</p>");
+        hiddenNote.plainText = QStringLiteral("隐藏便签");
+        QVERIFY(store.save(hiddenNote));
+
+        NoteManager manager(&store, &settings);
+        manager.load();
+        QVERIFY(visibleWindowFor(visibleNote.id));
+        QVERIFY(!visibleWindowFor(hiddenNote.id));
+        manager.showLibrary();
+        LibraryWindow *libraryWindow = nullptr;
+        for (QWidget *widget : QApplication::topLevelWidgets()) {
+            if (auto *candidate = qobject_cast<LibraryWindow *>(widget);
+                candidate && candidate->isVisible()) {
+                libraryWindow = candidate;
+                break;
+            }
+        }
+        QVERIFY(libraryWindow);
+        manager.viewLibraryNote(hiddenNote.id);
+        QApplication::processEvents();
+        QVERIFY(visibleWindowFor(hiddenNote.id));
+        bool hidden = true;
+        for (const Note &note : manager.notes()) {
+            if (note.id == hiddenNote.id)
+                hidden = note.hidden;
+        }
+        QVERIFY(!hidden);
+        for (const Note &note : store.loadAll()) {
+            if (note.id == hiddenNote.id) {
+                QCOMPARE(note.hidden, false);
+                QCOMPARE(note.location, QStringLiteral("英语"));
+            }
+        }
+        libraryWindow->close();
+        manager.deleteNotePermanently(hiddenNote.id);
+        manager.deleteNotePermanently(visibleNote.id);
+        QApplication::processEvents();
     }
 
     void deleteSuccessAndFailure()
@@ -2881,7 +3075,7 @@ private slots:
                 inLibrary = candidate.inLibrary;
         }
         QVERIFY(!inLibrary);
-        QVERIFY(!recallWindow->isVisible());
+        QVERIFY(recallWindow->isVisible());
     }
 
     void libraryWindowShowsFolderTreeAndFiltersNotes()

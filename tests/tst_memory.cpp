@@ -1347,6 +1347,261 @@ private slots:
         QCOMPARE(store.memoryCount(), many.size() * 2);
     }
 
+    void extractorRetryableFailureIsolatesConcurrentBatch()
+    {
+        MockHttpServer server;
+        QVERIFY(server.listen());
+        QList<Note> many;
+        bool failedFirstBatch = false;
+        server.responder = [&](const QByteArray &body) {
+            const QJsonObject request = QJsonDocument::fromJson(body).object();
+            const QJsonArray messages = request.value(QStringLiteral("messages")).toArray();
+            const QString user =
+                messages.at(1).toObject().value(QStringLiteral("content")).toString();
+            const QJsonObject payload = QJsonDocument::fromJson(user.toUtf8()).object();
+            bool containsFirst = false;
+            for (const QJsonValue &value : payload.value(QStringLiteral("notes")).toArray()) {
+                if (value.toObject().value(QStringLiteral("note_id")).toString()
+                    == many.first().id) {
+                    containsFirst = true;
+                    break;
+                }
+            }
+            if (containsFirst && !failedFirstBatch) {
+                failedFirstBatch = true;
+                return MockResponse{500, QByteArrayLiteral("{\"error\":{\"message\":\"boom\"}}"),
+                                    QByteArray(), 0};
+            }
+            // Keep the healthy batch in flight while the failed batch's error
+            // callback runs; isolation must let it finish without cancellation.
+            return MockResponse{200, memoryResponseForRequestBody(body).toUtf8(),
+                                QByteArray(), 150};
+        };
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const QString configPath = directory.path() + QStringLiteral("/opencode.json");
+        const QString selectionPath = directory.path() + QStringLiteral("/ai.json");
+        writeProviderConfig(configPath, server.port());
+        writeSelection(selectionPath);
+
+        NoteStore notes(directory.path() + QStringLiteral("/data"));
+        for (int i = 0; i < MemoryExtractor::kMultiAgentThreshold; ++i) {
+            Note note = makeNote(QStringLiteral("隔离重试便签 %1").arg(i));
+            QVERIFY(notes.save(note));
+            many.append(note);
+        }
+        MemoryStore store(notes.databasePath());
+        MemoryExtractor extractor(&store);
+        extractor.setOpenCodeConfigPath(configPath);
+        extractor.setSelectionStorePath(selectionPath);
+        extractor.setRetryBaseDelayMs(5);
+        QSignalSpy finishedSpy(&extractor, &MemoryExtractor::finished);
+
+        extractor.extractNotes(many);
+        QTRY_COMPARE_WITH_TIMEOUT(finishedSpy.count(), 1, 3000);
+        QVERIFY(failedFirstBatch);
+        // Two initial batches + one retry of the failed batch only. The healthy
+        // concurrent batch was not cancelled or resent.
+        QCOMPARE(server.requests.size(), 3);
+        QVERIFY(store.pendingNotes(many).isEmpty());
+        QCOMPARE(store.memoryCount(), many.size() * 2);
+        QSet<QString> healthyKeys;
+        for (const QByteArray &rawRequest : server.requests) {
+            const QStringList keys = requestNoteKeys(rawRequest);
+            if (keys.size() == 2) {
+                for (const QString &key : keys)
+                    healthyKeys.insert(key);
+            }
+        }
+        QCOMPARE(healthyKeys.size(), 2);
+        for (const QByteArray &rawRequest : server.requests) {
+            for (const QString &key : requestNoteKeys(rawRequest)) {
+                if (healthyKeys.contains(key))
+                    QCOMPARE(rawRequest.count(key.toUtf8()), 1);
+            }
+        }
+        int totalKeys = 0;
+        for (const QByteArray &rawRequest : server.requests) {
+            for (const QString &key : requestNoteKeys(rawRequest)) {
+                Q_UNUSED(key);
+                ++totalKeys;
+            }
+        }
+        QCOMPARE(totalKeys, 8 * 2 + 2);
+    }
+
+    void extractorRetriesContinueAfterProgress()
+    {
+        QCOMPARE(MemoryExtractor::kMaxAutoRetryRounds, 5);
+        QCOMPARE(MemoryExtractor::kDefaultRetryBaseDelayMs, 2000);
+
+        MockHttpServer server;
+        QVERIFY(server.listen());
+        QList<Note> many;
+        int calls = 0;
+        server.responder = [&](const QByteArray &body) {
+            ++calls;
+            if (calls == 1) {
+                return MockResponse{500, QByteArrayLiteral("{\"error\":{\"message\":\"boom\"}}"),
+                                    QByteArray(), 0};
+            }
+            // Each retry succeeds for exactly one more note than the previous
+            // one, leaving the remaining notes pending. Only resetting the
+            // consecutive no-progress counter on each commit makes all eight
+            // retries happen; without reset the budget ends after request 6.
+            const int allowedIndex = calls - 2;
+            QJsonArray results;
+            if (allowedIndex >= 0 && allowedIndex < many.size()) {
+                QJsonArray memories;
+                memories.append(QJsonObject{{QStringLiteral("kind"), QStringLiteral("fact")},
+                                            {QStringLiteral("title"), QStringLiteral("事实")},
+                                            {QStringLiteral("content"), QStringLiteral("内容")}});
+                results.append(QJsonObject{
+                    {QStringLiteral("note_id"), many.at(allowedIndex).id},
+                    {QStringLiteral("summary"), QStringLiteral("摘要")},
+                    {QStringLiteral("event_time"), QJsonValue()},
+                    {QStringLiteral("keywords"), QJsonArray{QStringLiteral("关键词")}},
+                    {QStringLiteral("memories"), memories}});
+            }
+            const QString content = QString::fromUtf8(
+                QJsonDocument(QJsonObject{{QStringLiteral("notes"), results}})
+                    .toJson(QJsonDocument::Compact));
+            return MockResponse{200, successForContent(content).toUtf8(), QByteArray(), 0};
+        };
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const QString configPath = directory.path() + QStringLiteral("/opencode.json");
+        const QString selectionPath = directory.path() + QStringLiteral("/ai.json");
+        writeProviderConfig(configPath, server.port());
+        writeSelection(selectionPath);
+
+        NoteStore notes(directory.path() + QStringLiteral("/data"));
+        // Eight pending notes stay in serial mode (one batch per request).
+        for (int i = 0; i < 8; ++i) {
+            Note note = makeNote(QStringLiteral("进展重试便签 %1").arg(i));
+            QVERIFY(notes.save(note));
+            many.append(note);
+        }
+        MemoryStore store(notes.databasePath());
+        MemoryExtractor extractor(&store);
+        extractor.setOpenCodeConfigPath(configPath);
+        extractor.setSelectionStorePath(selectionPath);
+        extractor.setRetryBaseDelayMs(5);
+        QSignalSpy finishedSpy(&extractor, &MemoryExtractor::finished);
+
+        extractor.extractNotes(many);
+        QTRY_COMPARE_WITH_TIMEOUT(finishedSpy.count(), 1, 5000);
+        QCOMPARE(calls, 9);
+        QCOMPARE(server.requests.size(), 9);
+        QVERIFY(store.pendingNotes(many).isEmpty());
+        const MemoryStats stats = store.stats(many);
+        QCOMPARE(stats.extractedNotes, many.size());
+        QCOMPARE(stats.pendingNotes, 0);
+        QVERIFY(stats.lastError.isEmpty());
+        QCOMPARE(store.memoryCount(), many.size() * 2);
+    }
+
+    void extractorIgnoresStaleGenerationChunksWhenRetried()
+    {
+        MockHttpServer server;
+        QVERIFY(server.listen());
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const QString configPath = directory.path() + QStringLiteral("/opencode.json");
+        const QString selectionPath = directory.path() + QStringLiteral("/ai.json");
+        writeProviderConfig(configPath, server.port());
+        writeSelection(selectionPath);
+
+        NoteStore notes(directory.path() + QStringLiteral("/data"));
+        Note longNote = makeNote(QStringLiteral("OLD-") + QString(11000, QLatin1Char('x'))
+                                 + QString(14000, QLatin1Char('y')));
+        QVERIFY(notes.save(longNote));
+        QList<Note> many;
+        many.append(longNote);
+        for (int i = 0; i < 9; ++i) {
+            Note note = makeNote(QStringLiteral("普通并发便签 %1").arg(i));
+            QVERIFY(notes.save(note));
+            many.append(note);
+        }
+        bool failedOldFirst = false;
+        server.responder = [&](const QByteArray &body) {
+            const QJsonObject request = QJsonDocument::fromJson(body).object();
+            const QJsonArray messages = request.value(QStringLiteral("messages")).toArray();
+            const QString user =
+                messages.at(1).toObject().value(QStringLiteral("content")).toString();
+            const QJsonObject payload = QJsonDocument::fromJson(user.toUtf8()).object();
+            bool firstOld = false;
+            bool firstNew = false;
+            bool oldChunk = false;
+            bool newChunk = false;
+            for (const QJsonValue &value : payload.value(QStringLiteral("notes")).toArray()) {
+                const QJsonObject input = value.toObject();
+                const QString key = input.value(QStringLiteral("note_id")).toString();
+                if (!key.startsWith(longNote.id))
+                    continue;
+                const QString text = input.value(QStringLiteral("text")).toString();
+                if (text.startsWith(QStringLiteral("OLD-")))
+                    firstOld = true;
+                else if (text.startsWith(QStringLiteral("NEW-")))
+                    firstNew = true;
+                else if (text.startsWith(QString(16, QLatin1Char('x')))
+                         || text.startsWith(QString(16, QLatin1Char('y'))))
+                    oldChunk = true;
+                else if (text.startsWith(QString(16, QLatin1Char('p')))
+                         || text.startsWith(QString(16, QLatin1Char('q'))))
+                    newChunk = true;
+            }
+            if (firstOld && !failedOldFirst) {
+                failedOldFirst = true;
+                return MockResponse{500, QByteArrayLiteral("{\"error\":{\"message\":\"boom\"}}"),
+                                    QByteArray(), 0};
+            }
+            if (oldChunk)
+                return MockResponse{200, memoryResponseForRequestBody(body).toUtf8(),
+                                    QByteArray(), 500};
+            if (firstNew || newChunk)
+                return MockResponse{200, memoryResponseForRequestBody(body).toUtf8(),
+                                    QByteArray(), 800};
+            // Keep regular batches pending so the 10-note backlog stays over
+            // the multi-agent threshold when the edited note is queued.
+            return MockResponse{200, memoryResponseForRequestBody(body).toUtf8(),
+                                QByteArray(), 900};
+        };
+        MemoryStore store(notes.databasePath());
+        MemoryExtractor extractor(&store);
+        extractor.setOpenCodeConfigPath(configPath);
+        extractor.setSelectionStorePath(selectionPath);
+        extractor.setRetryBaseDelayMs(5);
+        QSignalSpy finishedSpy(&extractor, &MemoryExtractor::finished);
+
+        extractor.extractNotes(many);
+        QTRY_VERIFY_WITH_TIMEOUT(server.requests.size() >= 3, 2000);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            !store.processingRows().value(longNote.id).lastError.isEmpty(), 2000);
+        QVERIFY(failedOldFirst);
+
+        // Edit the long note while an old-generation chunk batch is still in
+        // flight, then queue the new generation before the old response lands.
+        Note edited = longNote;
+        edited.plainText = QStringLiteral("NEW-") + QString(11000, QLatin1Char('p'))
+            + QString(14000, QLatin1Char('q'));
+        edited.updatedAt = QDateTime::currentDateTime();
+        QVERIFY(notes.save(edited));
+        extractor.extractNotes({edited});
+        QTRY_COMPARE_WITH_TIMEOUT(finishedSpy.count(), 1, 6000);
+        QCOMPARE(server.requests.size(), 5);
+        QVERIFY(store.pendingNotes(notes.loadAll()).isEmpty());
+        const QList<MemoryItem> memories = store.loadMemories(longNote.id);
+        QVERIFY(memories.size() >= 6);
+        for (const MemoryItem &item : memories) {
+            QVERIFY(!item.content.contains(QString(16, QLatin1Char('x'))));
+            QVERIFY(!item.content.contains(QString(16, QLatin1Char('y'))));
+        }
+        const MemoryStats stats = store.stats({edited});
+        QCOMPARE(stats.pendingNotes, 0);
+        QVERIFY(stats.lastError.isEmpty());
+    }
+
     void extractorDoesNotAutoRetryNonRetryableErrors()
     {
         MockHttpServer server;

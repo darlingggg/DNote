@@ -27,8 +27,10 @@ class QTimer;
  * backlog or high concurrency cannot block the UI thread. Small backlogs run
  * one batch at a time; when pending notes reach kMultiAgentThreshold, up to
  * kMaxConcurrentAgents extraction agents share the queue in the worker event
- * loop. Retryable failures with unfinished notes trigger up to
- * kMaxAutoRetryRounds automatic retries after a backoff delay.
+ * loop. Retryable failures are isolated per batch and retried after the pass
+ * drains with exponential backoff (2, 4, 8, 16, 32 seconds); successful note
+ * commits reset the consecutive no-progress retry counter, and only
+ * kMaxAutoRetryRounds consecutive no-progress retry rounds stop the pass.
  */
 class MemoryExtractor : public QObject
 {
@@ -36,7 +38,8 @@ class MemoryExtractor : public QObject
 public:
     static constexpr int kMultiAgentThreshold = 10;
     static constexpr int kMaxConcurrentAgents = 10;
-    static constexpr int kMaxAutoRetryRounds = 2;
+    static constexpr int kMaxAutoRetryRounds = 5;
+    static constexpr int kDefaultRetryBaseDelayMs = 2000;
 
     /**
      * @brief Creates a background extractor backed by store.

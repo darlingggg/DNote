@@ -88,6 +88,7 @@ private:
     {
         Note note;
         QString hash;
+        quint64 generation = 0;
         QList<Chunk> chunks;
         QHash<int, ParsedMemoryEntry> results;
         int remainingChunks = 0;
@@ -97,6 +98,7 @@ private:
     {
         QString noteId;
         int chunkIndex = 0;
+        quint64 generation = 0;
     };
 
     struct BatchRef
@@ -104,6 +106,7 @@ private:
         QString key;
         QString noteId;
         int chunkIndex = 0;
+        quint64 generation = 0;
     };
 
     struct InFlightBatch
@@ -160,9 +163,10 @@ private:
     bool m_retryableError = false;
     int m_retryRound = 0;
     int m_targetConcurrency = 1;
-    int m_retryBaseDelayMs = 1000;
+    int m_retryBaseDelayMs = MemoryExtractor::kDefaultRetryBaseDelayMs;
     int m_timeoutMs = 30000;
     quint64 m_nextRequestId = 0;
+    quint64 m_nextJobGeneration = 0;
     QList<InFlightBatch> m_inFlight;
     QHash<QString, Note> m_passNotes;
     QHash<QString, Note> m_queuedNotes;
@@ -440,6 +444,9 @@ bool MemoryExtractorCore::prepareNextNote()
             if (!m_store->replaceNoteMemories(note.id, hash, {}, QDateTime::currentDateTime(),
                                               kMemoryExtractorVersion, &error)) {
                 qWarning() << "DNote: memory clear failed:" << error;
+            } else {
+                // Removing an empty note from the backlog is progress too.
+                m_retryRound = 0;
             }
             continue;
         }
@@ -447,6 +454,7 @@ bool MemoryExtractorCore::prepareNextNote()
         NoteJob job;
         job.note = note;
         job.hash = hash;
+        job.generation = ++m_nextJobGeneration;
         const QStringList parts = splitText(note.plainText);
         for (int index = 0; index < parts.size(); ++index) {
             Chunk chunk;
@@ -461,7 +469,7 @@ bool MemoryExtractorCore::prepareNextNote()
         job.remainingChunks = job.chunks.size();
         m_jobs.insert(note.id, job);
         for (int index = 0; index < job.chunks.size(); ++index)
-            m_workQueue.append(WorkRef{note.id, index});
+            m_workQueue.append(WorkRef{note.id, index, job.generation});
         return true;
     }
     return false;
@@ -492,8 +500,8 @@ QList<MemoryExtractorCore::BatchRef> MemoryExtractorCore::buildBatch()
         while (!m_workQueue.isEmpty() && refs.size() < kMaxBatchItems) {
             const WorkRef ref = m_workQueue.first();
             const auto jobIt = m_jobs.constFind(ref.noteId);
-            if (jobIt == m_jobs.constEnd() || ref.chunkIndex < 0
-                || ref.chunkIndex >= jobIt->chunks.size()) {
+            if (jobIt == m_jobs.constEnd() || ref.generation != jobIt->generation
+                || ref.chunkIndex < 0 || ref.chunkIndex >= jobIt->chunks.size()) {
                 m_workQueue.removeFirst();
                 continue;
             }
@@ -533,7 +541,7 @@ QList<MemoryExtractorCore::BatchRef> MemoryExtractorCore::buildBatch()
                 continue;
             }
             inputs = trialInputs;
-            refs.append(BatchRef{chunk.key, ref.noteId, ref.chunkIndex});
+            refs.append(BatchRef{chunk.key, ref.noteId, ref.chunkIndex, ref.generation});
             m_workQueue.removeFirst();
         }
         if (sizeLimited || refs.size() >= kMaxBatchItems)
@@ -683,13 +691,52 @@ void MemoryExtractorCore::onRawFailed(quint64 requestId, AiError error, const QS
         return;
     }
 
+    // Ignore refs whose NoteJob was replaced by a newer generation.
+    QList<BatchRef> activeRefs;
+    for (const BatchRef &ref : batch.refs) {
+        const auto jobIt = m_jobs.constFind(ref.noteId);
+        if (jobIt != m_jobs.constEnd() && jobIt->generation == ref.generation)
+            activeRefs.append(ref);
+    }
+    if (activeRefs.isEmpty()) {
+        schedulePump();
+        return;
+    }
+
     qWarning() << "DNote: memory extraction batch failed:" << message;
-    recordBatchFailures(refs, message, QDateTime::currentDateTime());
-    m_retryableError = isRetryableError(error);
-    abortActiveRequests();
-    clearWork();
+    recordBatchFailures(activeRefs, message, QDateTime::currentDateTime());
+    if (!isRetryableError(error)) {
+        // Configuration/auth failures cannot recover by retrying this pass.
+        m_retryableError = false;
+        abortActiveRequests();
+        clearWork();
+        emit changed();
+        requestRetryOrFinish();
+        return;
+    }
+
+    // Retryable failure: isolate it to this batch and keep the other agents
+    // and the remaining queue running. The failed notes stay in m_passNotes and
+    // are retried after the current work drains.
+    m_retryableError = true;
+    QStringList failedNotes;
+    QHash<QString, quint64> failedGenerations;
+    for (const BatchRef &ref : activeRefs) {
+        if (!failedNotes.contains(ref.noteId))
+            failedNotes.append(ref.noteId);
+        failedGenerations.insert(ref.noteId, ref.generation);
+    }
+    for (const QString &noteId : failedNotes)
+        m_jobs.remove(noteId);
+    for (int i = m_workQueue.size() - 1; i >= 0; --i) {
+        const WorkRef &work = m_workQueue.at(i);
+        if (failedGenerations.contains(work.noteId)
+            && failedGenerations.value(work.noteId) == work.generation) {
+            m_workQueue.removeAt(i);
+        }
+    }
     emit changed();
-    requestRetryOrFinish();
+    schedulePump();
 }
 
 void MemoryExtractorCore::onRawFinished(quint64 requestId, const QString &content)
@@ -698,13 +745,25 @@ void MemoryExtractorCore::onRawFinished(quint64 requestId, const QString &conten
     if (index < 0)
         return;
     const InFlightBatch batch = m_inFlight.takeAt(index);
-    const QList<BatchRef> refs = batch.refs;
     const QDateTime now = QDateTime::currentDateTime();
 
+    // Only process refs that still belong to the current NoteJob generation;
+    // stale in-flight chunks from a replaced/failed job must be ignored.
+    QList<BatchRef> activeRefs;
+    for (const BatchRef &ref : batch.refs) {
+        const auto jobIt = m_jobs.constFind(ref.noteId);
+        if (jobIt != m_jobs.constEnd() && jobIt->generation == ref.generation)
+            activeRefs.append(ref);
+    }
+    if (activeRefs.isEmpty()) {
+        schedulePump();
+        return;
+    }
+
     QStringList expectedKeys;
-    expectedKeys.reserve(refs.size());
+    expectedKeys.reserve(activeRefs.size());
     QStringList noteIds;
-    for (const BatchRef &ref : refs) {
+    for (const BatchRef &ref : activeRefs) {
         expectedKeys.append(ref.key);
         if (!noteIds.contains(ref.noteId))
             noteIds.append(ref.noteId);
@@ -715,7 +774,7 @@ void MemoryExtractorCore::onRawFinished(quint64 requestId, const QString &conten
                                                        : parsed.error;
         qWarning() << "DNote: memory response parse failed:" << message;
         m_retryableError = true;
-        recordBatchFailures(refs, message, now);
+        recordBatchFailures(activeRefs, message, now);
         for (const QString &noteId : noteIds)
             m_jobs.remove(noteId);
         emit changed();
@@ -723,6 +782,7 @@ void MemoryExtractorCore::onRawFinished(quint64 requestId, const QString &conten
         return;
     }
 
+    bool progressed = false;
     for (const QString &noteId : noteIds) {
         auto jobIt = m_jobs.find(noteId);
         if (jobIt == m_jobs.end())
@@ -730,7 +790,7 @@ void MemoryExtractorCore::onRawFinished(quint64 requestId, const QString &conten
         NoteJob &job = jobIt.value();
         bool failed = false;
         QString failure;
-        for (const BatchRef &ref : refs) {
+        for (const BatchRef &ref : activeRefs) {
             if (ref.noteId != noteId)
                 continue;
             const auto parsedIt = parsed.entries.constFind(ref.key);
@@ -761,8 +821,15 @@ void MemoryExtractorCore::onRawFinished(quint64 requestId, const QString &conten
             m_retryableError = true;
             QString ignored;
             m_store->recordFailure(noteId, error, now, &ignored);
+        } else {
+            progressed = true;
         }
         m_jobs.erase(jobIt);
+    }
+    if (progressed) {
+        // Reset the consecutive no-progress retry budget once any note is
+        // committed; remaining failures keep retrying while backlog shrinks.
+        m_retryRound = 0;
     }
     emit changed();
     schedulePump();

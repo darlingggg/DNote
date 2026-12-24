@@ -68,27 +68,6 @@ void applyNoteSnapshot(Note &stored, const Note &snapshot)
     stored.updatedAt = snapshot.updatedAt;
 }
 
-// Returns true when the current window snapshot differs from the window's last
-// saved baseline in any content/appearance field. updatedAt is intentionally
-// ignored so closing an unchanged preview never forces a disk write. Geometry
-// is compared against the persisted Note separately because NoteWindow mutates
-// its in-memory geometry during move/resize before the debounce timer saves it.
-bool noteContentSnapshotDiffers(const Note &baseline, const Note &snapshot)
-{
-    return baseline.color != snapshot.color
-        || baseline.customColor != snapshot.customColor
-        || baseline.fontFamily != snapshot.fontFamily
-        || baseline.pinned != snapshot.pinned
-        || baseline.reminderAt != snapshot.reminderAt
-        || baseline.reminderFired != snapshot.reminderFired
-        || baseline.contentHtml != snapshot.contentHtml
-        || baseline.plainText != snapshot.plainText
-        || baseline.collapsedTodos != snapshot.collapsedTodos
-        || baseline.opacity != snapshot.opacity
-        || baseline.fontPointSize != snapshot.fontPointSize
-        || baseline.layoutVersion != snapshot.layoutVersion;
-}
-
 // Attachments are cleaned only after a window closes, so an empty document can
 // still list an attachment that the user just removed. Ignore that stale list
 // when deciding whether storing the note in the library should delete it.
@@ -237,7 +216,7 @@ void NoteManager::load()
     // DSticky shows one note when everything was hidden, so that starting the
     // application never leaves the desktop without a visible entry point.
     const bool hasDockTabs = std::any_of(m_notes.cbegin(), m_notes.cend(), [](const Note &note) {
-        return !note.inLibrary && !note.hidden && note.dockEdge != DockEdge::None;
+        return !note.hidden && note.dockEdge != DockEdge::None;
     });
     if (m_windows.isEmpty() && !hasDockTabs) {
         for (Note &note : m_notes) {
@@ -276,12 +255,8 @@ const Note *NoteManager::findNote(const QString &id) const
 
 QList<Note> NoteManager::libraryNotes() const
 {
-    QList<Note> library;
-    for (const Note &note : m_notes) {
-        if (note.inLibrary)
-            library.append(note);
-    }
-    std::sort(library.begin(), library.end(), [](const Note &a, const Note &b) {
+    QList<Note> notes = m_notes;
+    std::sort(notes.begin(), notes.end(), [](const Note &a, const Note &b) {
         const int byLocation = QString::localeAwareCompare(a.location, b.location);
         if (byLocation != 0)
             return byLocation < 0;
@@ -290,7 +265,7 @@ QList<Note> NoteManager::libraryNotes() const
             return byTitle < 0;
         return a.id < b.id;
     });
-    return library;
+    return notes;
 }
 
 int NoteManager::activeCount() const
@@ -363,6 +338,8 @@ void NoteManager::createNote(NoteColor color, const QString &location)
     window->setEditing(true);
     updateCounts();
     updateReminders();
+    if (m_libraryWindow && m_libraryWindow->isVisible())
+        m_libraryWindow->setNotes(libraryNotes());
 }
 
 void NoteManager::showNewNoteDialog(NoteColor color)
@@ -454,7 +431,7 @@ void NoteManager::onSaveRequested(const Note &note)
         qWarning() << "DNote: save failed:" << error;
     if (NoteWindow *window = m_windows.value(note.id))
         window->setSaveState(saved ? QStringLiteral("已保存") : QStringLiteral("保存失败"));
-    if (m_libraryWindow && m_libraryWindow->isVisible() && stored->inLibrary)
+    if (m_libraryWindow && m_libraryWindow->isVisible())
         m_libraryWindow->updateNote(*stored);
     updateCounts();
     updateReminders();
@@ -546,16 +523,21 @@ void NoteManager::storeNote(const QString &id)
 void NoteManager::viewLibraryNote(const QString &id)
 {
     Note *note = findNote(id);
-    if (!note || !note->inLibrary)
+    if (!note)
         return;
+    if (note->dockEdge != DockEdge::None) {
+        expandDockedNote(id);
+        return;
+    }
+    if (note->hidden) {
+        note->hidden = false;
+        saveNote(*note);
+    }
     NoteWindow *window = m_windows.value(id);
     if (!window)
         window = createWindow(*note);
     if (!window)
         return;
-    // "查看" starts in view mode even if the window was previously left editing.
-    if (window->isEditing())
-        window->setEditing(false);
     window->show();
     window->raise();
     window->activateWindow();
@@ -584,8 +566,6 @@ bool NoteManager::openNoteById(const QString &id)
     Note *note = findNote(id);
     if (!note)
         return false;
-    if (m_recallWindow)
-        m_recallWindow->hide();
     if (note->inLibrary) {
         restoreNote(id);
     } else if (note->dockEdge != DockEdge::None) {
@@ -643,30 +623,7 @@ void NoteManager::onRecallQuestion(const QString &question)
 void NoteManager::collapseNote(const QString &id)
 {
     Note *note = findNote(id);
-    if (!note)
-        return;
-    if (note->inLibrary) {
-        NoteWindow *window = m_windows.value(id);
-        if (!window)
-            return;
-        // Library notes are already-saved content. Collapsing a preview closes
-        // it without changing inLibrary/location; flush only when the viewed
-        // note actually changed so an untouched preview is not written back.
-        const Note snapshot = window->snapshot();
-        const bool contentChanged = noteContentSnapshotDiffers(window->note(), snapshot);
-        const bool geometryChanged = snapshot.geometry != note->geometry;
-        if (contentChanged || geometryChanged) {
-            closeWindow(id);
-        } else {
-            // Clean attachments only when they are actually stale; an already
-            // clean preview closes without writing the note back.
-            if (needsAttachmentReconcile(*note))
-                reconcileAttachments(*note);
-            closeWindow(id, false);
-        }
-        return;
-    }
-    if (note->dockEdge != DockEdge::None)
+    if (!note || note->dockEdge != DockEdge::None)
         return;
     NoteWindow *window = m_windows.value(id);
 
@@ -778,19 +735,22 @@ void NoteManager::closeWindow(const QString &id, bool allowClose)
 void NoteManager::showAll()
 {
     for (Note &note : m_notes) {
+        // Docked notes (including library notes collapsed into the capsule)
+        // use the same persisted hidden flag as active desktop notes.
+        const bool usesHiddenState = !note.inLibrary || note.dockEdge != DockEdge::None;
+        if (usesHiddenState) {
+            const bool wasHidden = note.hidden;
+            note.hidden = false;
+            if (wasHidden)
+                saveNote(note);
+        }
+        if (note.dockEdge != DockEdge::None)
+            continue; // docked notes reappear through their rail tab
         if (note.inLibrary) {
-            // Library notes open on demand; bring back a view window hidden by
-            // hideAll/toggle without changing the stored library state.
             if (NoteWindow *window = m_windows.value(note.id))
                 window->show();
             continue;
         }
-        const bool wasHidden = note.hidden;
-        note.hidden = false;
-        if (wasHidden)
-            saveNote(note);
-        if (note.dockEdge != DockEdge::None)
-            continue; // docked notes reappear through their rail tab
         createWindow(note)->show();
     }
     rebuildDockRails();
@@ -800,14 +760,11 @@ void NoteManager::showAll()
 void NoteManager::hideAll()
 {
     for (Note &note : m_notes) {
-        if (note.inLibrary) {
-            if (NoteWindow *window = m_windows.value(note.id))
-                window->hide();
-            continue;
-        }
-        if (!note.hidden) {
-            note.hidden = true;
-            saveNote(note);
+        if (!note.inLibrary || note.dockEdge != DockEdge::None) {
+            if (!note.hidden) {
+                note.hidden = true;
+                saveNote(note);
+            }
         }
         if (NoteWindow *window = m_windows.value(note.id))
             window->hide();
@@ -827,7 +784,7 @@ void NoteManager::toggleNotes()
     }
     if (!anyVisible) {
         anyVisible = std::any_of(m_notes.cbegin(), m_notes.cend(), [](const Note &note) {
-            return !note.inLibrary && !note.hidden && note.dockEdge != DockEdge::None;
+            return !note.hidden && note.dockEdge != DockEdge::None;
         });
     }
     if (anyVisible)
@@ -1278,7 +1235,7 @@ void NoteManager::finishTransfer()
         updateCounts();
         updateReminders();
     }
-    if (m_transferDirection == TransferDirection::ImportLibrary && m_libraryWindow
+    if (m_transferDirection != TransferDirection::Export && m_libraryWindow
         && m_libraryWindow->isVisible())
         m_libraryWindow->setNotes(libraryNotes());
 }
@@ -1329,7 +1286,7 @@ void NoteManager::cancelTransfer()
         updateCounts();
         updateReminders();
     }
-    if (m_transferDirection == TransferDirection::ImportLibrary && m_libraryWindow
+    if (m_transferDirection != TransferDirection::Export && m_libraryWindow
         && m_libraryWindow->isVisible())
         m_libraryWindow->setNotes(libraryNotes());
 }
@@ -1342,25 +1299,6 @@ bool NoteManager::saveNote(Note &note)
         return false;
     }
     return true;
-}
-
-bool NoteManager::needsAttachmentReconcile(const Note &note) const
-{
-    const QString directory = m_store->attachmentDir(note.id);
-    if (directory.isEmpty())
-        return false;
-    const QStringList referenced = NoteStore::referencedImages(note.contentHtml);
-    const QDir dir(directory);
-    const QStringList files = dir.entryList(QDir::Files | QDir::NoDotAndDotDot, QDir::Name);
-    for (const QString &file : files) {
-        if (!referenced.contains(dir.filePath(file)))
-            return true;
-    }
-    for (const QString &path : note.attachments) {
-        if (!referenced.contains(path) || !QFile::exists(path))
-            return true;
-    }
-    return false;
 }
 
 void NoteManager::reconcileAttachments(Note &note)
@@ -1422,7 +1360,7 @@ void NoteManager::rebuildDockRails()
     };
     QHash<QString, Build> builds;
     for (const Note &note : m_notes) {
-        if (note.inLibrary || note.hidden || note.dockEdge == DockEdge::None)
+        if (note.hidden || note.dockEdge == DockEdge::None)
             continue;
         QScreen *screen = nullptr;
         for (QScreen *candidate : QGuiApplication::screens()) {
@@ -1492,7 +1430,7 @@ bool NoteManager::dockNote(const QString &id, DockEdge edge, const QString &scre
     if (edge == DockEdge::None)
         return false;
     Note *note = findNote(id);
-    if (!note || note->inLibrary || note->hidden || note->dockEdge != DockEdge::None)
+    if (!note || note->hidden || note->dockEdge != DockEdge::None)
         return false;
     // Keep a single capsule rail: when one already exists, collapse into it
     // regardless of the edge computed from the note position.
@@ -1525,6 +1463,8 @@ bool NoteManager::dockNote(const QString &id, DockEdge edge, const QString &scre
     note->hidden = false;
     if (window)
         closeWindow(id, false);
+    if (m_libraryWindow && m_libraryWindow->isVisible())
+        m_libraryWindow->updateNote(*note);
     rebuildDockRails();
     return true;
 }
@@ -1532,7 +1472,7 @@ bool NoteManager::dockNote(const QString &id, DockEdge edge, const QString &scre
 void NoteManager::expandDockedNote(const QString &id)
 {
     Note *note = findNote(id);
-    if (!note || note->inLibrary)
+    if (!note)
         return;
     note->dockEdge = DockEdge::None;
     note->dockScreen.clear();
@@ -1571,7 +1511,7 @@ void NoteManager::moveDockRail(DockEdge fromEdge, const QString &fromScreen,
         return;
     bool changed = false;
     for (Note &note : m_notes) {
-        if (note.inLibrary || note.hidden || note.dockEdge != fromEdge)
+        if (note.hidden || note.dockEdge != fromEdge)
             continue;
         if (screenNameFor(note) != fromScreen)
             continue;

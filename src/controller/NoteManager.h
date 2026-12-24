@@ -189,7 +189,7 @@ public:
     QList<Note> notes() const { return m_notes; }
 
     /**
-     * @brief Returns library notes sorted by location and title.
+     * @brief Returns all notes sorted by location and title.
      */
     QList<Note> libraryNotes() const;
 
@@ -267,11 +267,6 @@ private:
      * @brief Saves one note, logs failures and reports the result.
      */
     bool saveNote(Note &note);
-
-    /**
-     * @brief Returns whether attachments contain stale files or stale entries.
-     */
-    bool needsAttachmentReconcile(const Note &note) const;
 
     /**
      * @brief Deletes attachments the saved document no longer references.
