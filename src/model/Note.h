@@ -68,6 +68,7 @@ struct Note {
     QDateTime reminderAt;       ///< Reminder time; invalid when unset.
     bool reminderFired = false; ///< Whether the reminder already fired.
     QString contentHtml;        ///< Rich text document stored as HTML.
+    QString contentJson;        ///< TipTap document stored as compact JSON; empty for legacy notes.
     QString plainText;          ///< Plain-text mirror used for titles/search.
     QStringList attachments;    ///< Absolute paths of managed attachments.
     QStringList collapsedTodos; ///< Ordinals of the todo items whose children are folded.

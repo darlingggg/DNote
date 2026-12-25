@@ -1,6 +1,6 @@
 # DNote
 
-DNote 是桌面便签应用 [DSticky](https://juejin.cn/post/7685559824034316339) 的跨平台复刻，支持 Linux X11（X11/DDE）和 Windows 10/11，使用 Qt 6 Widgets + C++17 编写，数据默认保存在本机，并可选通过自建 NoteServer 用账号密码备份/恢复到云端。
+DNote 是桌面便签应用 [DSticky](https://juejin.cn/post/7685559824034316339) 的跨平台复刻，支持 Linux X11（X11/DDE）和 Windows 10/11。桌面宿主使用 C++17 + Qt 6（Widgets 窗口壳 + Qt WebEngine），界面使用 React + TypeScript + Vite + TipTap，数据默认保存在本机，并可选通过自建 NoteServer 用账号密码备份/恢复到云端。
 
 ## 功能
 
@@ -36,24 +36,31 @@ DNote 是桌面便签应用 [DSticky](https://juejin.cn/post/7685559824034316339
 ### Linux
 
 ```bash
+./scripts/build-frontend.sh
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug
 cmake --build build -j"$(nproc)"
 ./build/DNote
 ```
 
-依赖：Qt 6.5+（Widgets、Gui、Core、DBus、Network、Sql、Svg、Test）及 QSQLITE 驱动、CMake 3.21+、Ninja、X11 开发库。
+依赖：Node.js/npm、Qt 6.5+（Widgets、Gui、Core、DBus、Network、Sql、Svg、WebEngineWidgets、WebChannel、Test）及 QSQLITE 驱动、CMake 3.21+、Ninja、X11 开发库。
 
 ### Windows
 
-依赖：MSVC 2022 64-bit、Qt 6.5+（Widgets、Gui、Core、Network、Sql、Svg、Test）及 QSQLITE 驱动、CMake 3.21+。Visual Studio 生成器或 Ninja 均可；Qt 路径需要显式传入，避免使用系统里残留的旧 `QTDIR`。
+依赖：MSVC 2022 64-bit、Qt 6.5+（Widgets、Gui、Core、Network、Sql、Svg、WebEngineWidgets、WebChannel、Test）及 QSQLITE 驱动、Node.js/npm、CMake 3.21+。Visual Studio 生成器或 Ninja 均可；Qt 路径需要显式传入，避免使用系统里残留的旧 `QTDIR`。
 
 ```powershell
+npm --prefix frontend ci
+npm --prefix frontend run typecheck
+npm --prefix frontend test
+npm --prefix frontend run build
 cmake -S . -B build-win -G "Visual Studio 17 2022" -A x64 -DCMAKE_PREFIX_PATH "<Qt>/msvc2022_64"
 cmake --build build-win --config Debug
 .\build-win\Debug\DNote.exe
 ```
 
 ## 测试
+
+前端：`npm --prefix frontend run typecheck`、`npm --prefix frontend test`（请先构建一次 `frontend/`，或在仓库根执行 `./scripts/build-frontend.sh`）。
 
 ### Linux
 

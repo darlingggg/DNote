@@ -132,8 +132,8 @@ bool insertNoteRow(QSqlDatabase &db, const Note &note, QString *error)
         "id, color, custom_color, font_family, font_point_size, layout_version, "
         "pinned, hidden, in_library, dock_edge, dock_screen, x, y, width, height, "
         "created_at, updated_at, reminder_at, reminder_fired, content_html, plain_text, "
-        "attachments_json, collapsed_todos_json, opacity, location) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"));
+        "attachments_json, collapsed_todos_json, opacity, location, content_json) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"));
     query.addBindValue(object.value(QStringLiteral("id")).toString());
     query.addBindValue(object.value(QStringLiteral("color")).toInt());
     query.addBindValue(object.value(QStringLiteral("customColor")).toString());
@@ -159,6 +159,7 @@ bool insertNoteRow(QSqlDatabase &db, const Note &note, QString *error)
     query.addBindValue(compactArrayJson(object.value(QStringLiteral("collapsedTodos")).toArray()));
     query.addBindValue(object.value(QStringLiteral("opacity")).toDouble());
     query.addBindValue(object.value(QStringLiteral("location")).toString());
+    query.addBindValue(object.value(QStringLiteral("contentJson")).toString());
     if (!query.exec()) {
         setError(error, QStringLiteral("写入便签失败：%1").arg(query.lastError().text()));
         return false;

@@ -10,11 +10,13 @@
 #include "app/SmokeTest.h"
 #include "platform/Console.h"
 #include "platform/UserIdentity.h"
+#include "shell/WebEngineRuntime.h"
 #include "ui/Theme.h"
 
 int main(int argc, char *argv[])
 {
     Platform::Console::attachParent();
+    WebEngineRuntime::registerScheme();
     QApplication app(argc, argv);
     QApplication::setApplicationName(QStringLiteral("DNote"));
     QApplication::setApplicationVersion(QStringLiteral(DNOTE_VERSION));

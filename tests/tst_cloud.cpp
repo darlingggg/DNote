@@ -295,6 +295,9 @@ private slots:
         note.attachments = QStringList{QStringLiteral("photo.png")};
         note.contentHtml = QStringLiteral(
             "<p>便携快照</p><img src=\"dnote-attachment://%1/photo.png\">").arg(note.id);
+        note.contentJson = QStringLiteral(
+            "{\"type\":\"doc\",\"content\":[{\"type\":\"image\",\"attrs\":"
+            "{\"src\":\"dnote://media/%1/photo.png\"}}]}").arg(note.id);
         snapshot.notes.append(note);
         NoteProcessing processing;
         processing.noteId = note.id;
@@ -330,6 +333,7 @@ private slots:
         QCOMPARE(parsed.notes.size(), 1);
         QCOMPARE(parsed.notes.first().id, note.id);
         QCOMPARE(parsed.notes.first().attachments, QStringList{QStringLiteral("photo.png")});
+        QCOMPARE(parsed.notes.first().contentJson, note.contentJson);
         QCOMPARE(parsed.processing.size(), 1);
         QCOMPARE(parsed.processing.first().noteId, note.id);
         QCOMPARE(parsed.processing.first().extractedHash, QStringLiteral("hash-value"));
@@ -669,6 +673,10 @@ private slots:
         createAttachment(storeA, note1, tinyPng());
         note1.contentHtml = QStringLiteral("<h1>第一张便签</h1><p>正文</p><img src=\"%1\">")
                                 .arg(QUrl::fromLocalFile(note1.attachments.first()).toString());
+        note1.contentJson = QStringLiteral(
+            "{\"type\":\"doc\",\"content\":[{\"type\":\"image\",\"attrs\":{\"src\":"
+            "\"dnote://media/%1/%2\"}}]}")
+            .arg(note1.id, QFileInfo(note1.attachments.first()).fileName());
         QVERIFY2(storeA.save(note1, &error), qPrintable(error));
 
         Note note2 = makeNote(uuidString(), QStringLiteral("第二张便签"),
@@ -779,6 +787,7 @@ private slots:
                 QVERIFY(note.contentHtml.contains(
                     QUrl::fromLocalFile(note.attachments.first()).toString()));
                 QVERIFY(!note.contentHtml.contains(QStringLiteral("dnote-attachment://")));
+                QCOMPARE(note.contentJson, note1.contentJson);
                 QCOMPARE(note.createdAt.toMSecsSinceEpoch(), note1.createdAt.toMSecsSinceEpoch());
                 QCOMPARE(note.updatedAt.toMSecsSinceEpoch(), note1.updatedAt.toMSecsSinceEpoch());
             } else if (note.id == note2.id) {

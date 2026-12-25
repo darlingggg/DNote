@@ -7,6 +7,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QHash>
 #include <QImage>
 #include <QRegularExpression>
 #include <QSaveFile>
@@ -82,6 +83,24 @@ bool isRemoteDestination(const QString &destination)
     return destination.startsWith(QStringLiteral("http://"), Qt::CaseInsensitive)
         || destination.startsWith(QStringLiteral("https://"), Qt::CaseInsensitive)
         || destination.startsWith(QStringLiteral("data:"), Qt::CaseInsensitive);
+}
+
+bool mediaReferenceFilename(const QString &source, QString *filename)
+{
+    const QUrl url(source);
+    if (url.scheme() != QLatin1String("dnote") || url.host() != QLatin1String("media"))
+        return false;
+    const QString path = url.path();
+    if (!path.startsWith(QLatin1Char('/'))
+        || path.contains(QStringLiteral("..")) || path.contains(QLatin1Char('\\')))
+        return false;
+    const QStringList parts = path.mid(1).split(QLatin1Char('/'));
+    if (parts.size() != 2 || parts.at(0).isEmpty() || parts.at(1).isEmpty()
+        || parts.at(0) == QLatin1String(".") || parts.at(1) == QLatin1String("."))
+        return false;
+    if (filename)
+        *filename = parts.at(1);
+    return true;
 }
 
 struct ImportedImage
@@ -622,7 +641,58 @@ bool MarkdownTransfer::exportNote(const Note &note, const QString &targetPath,
         setError(error, message);
         return false;
     };
-    const QStringList images = NoteStore::referencedImages(note.contentHtml);
+
+    // Markdown images point either at legacy local files or at managed
+    // dnote://media/<noteId>/<filename> attachments. Both forms are copied
+    // into assets/<noteId>/ and rewritten to the exported relative path.
+    struct ExportImage
+    {
+        QString sourcePath;
+        QString destination;
+    };
+    QList<ExportImage> images;
+    for (const QString &sourcePath : NoteStore::referencedImages(note.contentHtml))
+        images.append({sourcePath, markdownDestination(sourcePath)});
+
+    static const QRegularExpression htmlImages(
+        QStringLiteral("<img\\b[^>]*\\bsrc\\s*=\\s*(\"([^\"]*)\"|'([^']*)')"),
+        QRegularExpression::CaseInsensitiveOption);
+    QStringList mediaSources;
+    auto htmlMatches = htmlImages.globalMatch(note.contentHtml);
+    while (htmlMatches.hasNext()) {
+        const QRegularExpressionMatch match = htmlMatches.next();
+        const QString value = match.captured(2).isEmpty() ? match.captured(3)
+                                                          : match.captured(2);
+        if (value.startsWith(QStringLiteral("dnote://media/"), Qt::CaseInsensitive))
+            mediaSources.append(value);
+    }
+    static const QRegularExpression jsonImages(
+        QStringLiteral("\"src\"\\s*:\\s*\"(dnote://media/[^\"]+)\""));
+    auto jsonMatches = jsonImages.globalMatch(note.contentJson);
+    while (jsonMatches.hasNext())
+        mediaSources.append(jsonMatches.next().captured(1));
+
+    QSet<QString> mediaDestinations;
+    for (const QString &source : mediaSources) {
+        QString filename;
+        if (!mediaReferenceFilename(source, &filename))
+            continue;
+        const QString destination = markdownDestination(source);
+        if (mediaDestinations.contains(destination))
+            continue;
+        QString sourcePath;
+        for (const QString &attachment : note.attachments) {
+            if (QFileInfo(attachment).fileName() == filename) {
+                sourcePath = attachment;
+                break;
+            }
+        }
+        if (sourcePath.isEmpty())
+            return failExport(QStringLiteral("图片附件不存在：%1").arg(source));
+        mediaDestinations.insert(destination);
+        images.append({sourcePath, destination});
+    }
+
     if (!images.isEmpty()) {
         const QString assetsRelative = QStringLiteral("assets/") + note.id;
         const QString assetsRoot = targetInfo.absolutePath() + QStringLiteral("/assets");
@@ -638,20 +708,26 @@ bool MarkdownTransfer::exportNote(const Note &note, const QString &targetPath,
             createdDirs.append(assetsDirectory);
 
         QSet<QString> usedNames;
-        for (const QString &sourcePath : images) {
-            const QFileInfo sourceInfo(sourcePath);
+        QHash<QString, QString> copiedSources;
+        for (const ExportImage &image : images) {
+            const QFileInfo sourceInfo(image.sourcePath);
             if (!sourceInfo.exists() || !sourceInfo.isFile())
-                return failExport(QStringLiteral("图片文件不存在：%1").arg(sourcePath));
-            const QString assetName = uniqueAssetName(sourceInfo.fileName(), assetsDirectory,
-                                                      &usedNames);
-            const QString targetAsset = QDir(assetsDirectory).filePath(assetName);
-            if (!QFile::copy(sourceInfo.absoluteFilePath(), targetAsset)) {
-                QFile::remove(targetAsset);
-                return failExport(QStringLiteral("无法复制图片：%1").arg(sourcePath));
+                return failExport(QStringLiteral("图片文件不存在：%1").arg(image.sourcePath));
+            const QString sourceKey = sourceInfo.canonicalFilePath();
+            QString relativePath = copiedSources.value(sourceKey);
+            if (relativePath.isEmpty()) {
+                const QString assetName = uniqueAssetName(sourceInfo.fileName(), assetsDirectory,
+                                                          &usedNames);
+                const QString targetAsset = QDir(assetsDirectory).filePath(assetName);
+                if (!QFile::copy(sourceInfo.absoluteFilePath(), targetAsset)) {
+                    QFile::remove(targetAsset);
+                    return failExport(QStringLiteral("无法复制图片：%1").arg(image.sourcePath));
+                }
+                createdAssets.append(targetAsset);
+                relativePath = assetsRelative + QLatin1Char('/') + assetName;
+                copiedSources.insert(sourceKey, relativePath);
             }
-            createdAssets.append(targetAsset);
-            const QString relativePath = assetsRelative + QLatin1Char('/') + assetName;
-            markdown.replace(QStringLiteral("![](%1)").arg(markdownDestination(sourcePath)),
+            markdown.replace(QStringLiteral("![](%1)").arg(image.destination),
                              QStringLiteral("![](%1)").arg(markdownDestination(relativePath)));
         }
     }

@@ -61,6 +61,7 @@ void applyNoteSnapshot(Note &stored, const Note &snapshot)
     stored.reminderAt = snapshot.reminderAt;
     stored.reminderFired = snapshot.reminderFired;
     stored.contentHtml = snapshot.contentHtml;
+    stored.contentJson = snapshot.contentJson;
     stored.plainText = snapshot.plainText;
     stored.collapsedTodos = snapshot.collapsedTodos;
     stored.opacity = snapshot.opacity;
@@ -1434,7 +1435,7 @@ void NoteManager::reconcileAttachments(Note &note)
     // The document is the source of truth: an attachment survives only while
     // the saved HTML still points at it. Deleting earlier would break undo and
     // a second reference to the same file.
-    const QStringList referenced = NoteStore::referencedImages(note.contentHtml);
+    const QStringList referenced = m_store->referencedAttachmentPaths(note.contentHtml, note.contentJson);
     const QDir dir(directory);
     const QStringList files = dir.entryList(QDir::Files | QDir::NoDotAndDotDot, QDir::Name);
     for (const QString &file : files) {

@@ -1,30 +1,31 @@
 #pragma once
 
-#include "ai/AiTypes.h"
 #include "model/Note.h"
 
 #include <QImage>
 #include <QKeySequence>
-#include <QTextCursor>
+#include <QPoint>
+#include <QRect>
 #include <QTimer>
 #include <QWidget>
 
 #include <functional>
 
 class AiController;
-class AiResultPopup;
-class EditorToolBar;
-class NoteEditor;
-class NoteTopBar;
-class ReminderPopup;
-class QLabel;
-class QKeyEvent;
+class NoteBridge;
+class QCloseEvent;
 class QEnterEvent;
+class QEvent;
 class QHideEvent;
-class QShortcut;
+class QKeyEvent;
+class QMouseEvent;
+class QMoveEvent;
+class QResizeEvent;
+class QShowEvent;
+class QWebEngineView;
 
 /**
- * @brief Frameless note window containing the top bar, editor and toolbar.
+ * @brief Frameless note window hosting the WebEngine note page.
  */
 class NoteWindow : public QWidget
 {
@@ -39,11 +40,6 @@ public:
      * @brief Returns the current note snapshot.
      */
     const Note &note() const { return m_note; }
-
-    /**
-     * @brief Replaces the window contents with another note snapshot.
-     */
-    void setNote(const Note &note);
 
     /**
      * @brief Applies the application-wide default body font.
@@ -82,24 +78,19 @@ public:
     void setAllowClose(bool allow);
 
     /**
-     * @brief Returns the current editor contents and window geometry without saving.
+     * @brief Returns the current note snapshot and window geometry without saving.
      */
     Note snapshot() const;
 
     /**
-     * @brief Stops pending debounced saves and ignores further save requests.
+     * @brief Stops pending geometry saves and ignores further save requests.
      */
     void suspendSaving();
 
     /**
-     * @brief Saves the current editor contents immediately.
+     * @brief Saves the current note snapshot immediately.
      */
     void flushSave();
-
-    /**
-     * @brief Shows the reminder popup below the top bar.
-     */
-    void showReminderPopup();
 
     /**
      * @brief Updates the displayed reminder without reloading the document.
@@ -117,11 +108,6 @@ public:
      * @brief Returns true while the note is editable.
      */
     bool isEditing() const { return m_editing; }
-
-    /**
-     * @brief Returns the floating AI result card, creating it on demand.
-     */
-    AiResultPopup *aiPopup() const { return m_aiPopup; }
 
 signals:
     /**
@@ -188,37 +174,32 @@ protected:
     void closeEvent(QCloseEvent *event) override;
 
     /**
-     * @brief Cancels AI requests and dismisses the popup when the window hides.
+     * @brief Freezes the web page while the window is hidden.
      */
     void hideEvent(QHideEvent *event) override;
 
     /**
-     * @brief Consumes Escape to dismiss the AI popup before editor handling.
-     */
-    bool eventFilter(QObject *watched, QEvent *event) override;
-
-    /**
-     * @brief Collapses the note when Escape is pressed inside the window.
+     * @brief Collapses the note when Escape reaches the shell.
      */
     void keyPressEvent(QKeyEvent *event) override;
 
     /**
-     * @brief Applies X11 window state and restores focus chrome.
+     * @brief Restores the web page and applies X11 window state.
      */
     void showEvent(QShowEvent *event) override;
 
     /**
-     * @brief Starts edge resizing.
+     * @brief Starts edge resizing in the shell margin.
      */
     void mousePressEvent(QMouseEvent *event) override;
 
     /**
-     * @brief Updates resize cursor or manual resize geometry.
+     * @brief Moves/resizes the window or updates the edge resize cursor.
      */
     void mouseMoveEvent(QMouseEvent *event) override;
 
     /**
-     * @brief Ends a manual resize.
+     * @brief Finishes a manual drag or resize and persists geometry.
      */
     void mouseReleaseEvent(QMouseEvent *event) override;
 
@@ -233,7 +214,7 @@ protected:
     void resizeEvent(QResizeEvent *event) override;
 
     /**
-     * @brief Toggles chrome and edit mode on activation changes.
+     * @brief Tracks activation changes and publishes chrome state.
      */
     void changeEvent(QEvent *event) override;
 
@@ -248,113 +229,47 @@ protected:
     void leaveEvent(QEvent *event) override;
 
 private:
+    friend class NoteBridge;
+
     /**
      * @brief Applies edit mode and optionally persists when leaving editing.
      */
     void updateEditing(bool editing, bool persist);
 
     /**
-     * @brief Starts a translation or translation explanation for the current selection.
-     */
-    void triggerAiAction(AiAction action);
-
-    /**
-     * @brief Shows/positions the AI result popup for the current selection.
-     */
-    void showAiPopupAtSelection();
-
-    /**
-     * @brief Closes the AI popup and cancels any in-flight request.
-     */
-    void cancelAiRequest();
-
-    /**
-     * @brief Hides the AI popup without cancelling a completed result state.
-     */
-    void closeAiPopup();
-
-    /**
-     * @brief Restores note window activation after a user-closed AI popup.
-     */
-    void restoreNoteFocus();
-
-    /**
-     * @brief Applies the current AI result to the captured selection.
-     */
-    void applyAiResult();
-
-    void onAiFinished(quint64 requestId, AiAction action, const QString &markdown);
-    void onAiFailed(quint64 requestId, AiAction action, AiError error, const QString &message);
-
-    /**
-     * @brief Builds the card layout and child controls.
-     */
-    void buildUi();
-
-    /**
-     * @brief Connects top bar, editor, toolbar and reminder signals.
-     */
-    void connectSignals();
-
-    /**
-     * @brief Applies the note color to all child controls.
-     */
-    void applyColor();
-
-    /**
-     * @brief Applies the pin state through X11.
+     * @brief Applies the pin state through the platform window integration.
      */
     void applyPinned();
 
     /**
-     * @brief Applies the stored opacity to the card/top bar.
+     * @brief Starts a manual window drag from the top bar request.
      */
-    void applyOpacity();
+    void beginMove();
 
     /**
-     * @brief Applies the stored font size to the editor and toolbar combo.
+     * @brief Starts a native or manual edge resize from a bridge request.
      */
-    void applyFontSize();
+    void beginResize(Qt::Edges edges);
 
     /**
-     * @brief Opens the image chooser and inserts the picked file.
+     * @brief Starts a manual resize tracked by shell mouse events.
      */
-    void insertImageFromDialog();
+    void startManualResize(Qt::Edges edges, const QPoint &globalPosition);
 
     /**
-     * @brief Shows opacity, font size and edit-mode actions.
+     * @brief Hides the note, saves it and reports the hide request.
      */
-    void showMoreMenu();
-
-    /**
-     * @brief Snaps the visible card to screen edges after dragging.
-     */
-    void snapToEdges();
-
-    /**
-     * @brief Keeps the top bar visible and shows/hides editing chrome.
-     */
-    void setChromeVisible(bool visible);
-
-    /**
-     * @brief Refreshes the reminder label from note data.
-     */
-    void updateReminderLabel();
-
-    /**
-     * @brief Refreshes toolbar checked states from the editor cursor.
-     */
-    void updateFormatState();
-
-    /**
-     * @brief Starts the debounced save timer.
-     */
-    void scheduleSave();
+    void hideNote();
 
     /**
      * @brief Emits the current note snapshot for persistence.
      */
     void saveNow();
+
+    /**
+     * @brief Publishes hover/activation chrome state to the page.
+     */
+    void publishChrome();
 
     /**
      * @brief Moves the window back onto a visible screen.
@@ -366,16 +281,16 @@ private:
      */
     Qt::Edges edgesAt(const QPoint &position) const;
 
+    /**
+     * @brief Snaps the visible card to screen edges after dragging.
+     */
+    void snapToEdges();
+
     Note m_note;
     QString m_defaultFontFamily;
-    NoteTopBar *m_topBar = nullptr;
-    NoteEditor *m_editor = nullptr;
-    EditorToolBar *m_toolBar = nullptr;
-    ReminderPopup *m_reminderPopup = nullptr;
-    QLabel *m_reminderLabel = nullptr;
-    QWidget *m_card = nullptr;
+    NoteBridge *m_bridge = nullptr;
+    QWebEngineView *m_view = nullptr;
 
-    QTimer m_saveTimer;
     QTimer m_geometryTimer;
 
     bool m_dragging = false;
@@ -391,17 +306,7 @@ private:
     bool m_active = false;
     bool m_chromeVisible = true;
     bool m_editing = false;
+    bool m_pageLoaded = false;
     std::function<QString(const QString &)> m_fileSaver;
     std::function<QString(const QImage &)> m_imageSaver;
-
-    AiController *m_aiController = nullptr;
-    AiResultPopup *m_aiPopup = nullptr;
-    QShortcut *m_aiTranslateShortcut = nullptr;
-    QShortcut *m_aiExplainShortcut = nullptr;
-    QShortcut *m_saveShortcut = nullptr;
-    quint64 m_aiRequestId = 0;
-    AiAction m_aiAction = AiAction::Translate;
-    QTextCursor m_aiSelection;
-    QString m_aiSelectedText;
-    QString m_aiResultMarkdown;
 };

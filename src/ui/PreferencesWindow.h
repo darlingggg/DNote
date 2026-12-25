@@ -1,46 +1,46 @@
 #pragma once
 
 #include "ai/OpenCodeConfig.h"
-#include "sync/CloudSyncState.h"
 
+#include "shell/FramelessWindow.h"
+
+#include <QJsonObject>
 #include <QKeySequence>
 #include <QList>
-#include <QWidget>
+#include <QString>
 
-class QCheckBox;
-class QComboBox;
-class QKeySequenceEdit;
-class QLabel;
-class QLineEdit;
-class QPushButton;
-class QStackedWidget;
+class PreferencesBridge;
+class QCloseEvent;
+class QHideEvent;
+class QShowEvent;
+class QWebEngineView;
 
 /**
- * @brief Preferences window for shortcuts and local data.
+ * @brief Native window host for the WebEngine preferences page.
  */
-class PreferencesWindow : public QWidget
+class PreferencesWindow : public FramelessWindow
 {
     Q_OBJECT
 public:
     /**
-     * @brief Builds the preferences UI.
+     * @brief Creates the preferences window.
      */
     explicit PreferencesWindow(QWidget *parent = nullptr);
 
     /**
-     * @brief Populates the three shortcut editors.
+     * @brief Populates the three shortcut settings.
      */
     void setShortcuts(const QKeySequence &newShortcut,
                       const QKeySequence &showAllShortcut,
                       const QKeySequence &hideAllShortcut);
 
     /**
-     * @brief Populates the global memory recall shortcut editor.
+     * @brief Populates the global memory recall shortcut.
      */
     void setRecallShortcut(const QKeySequence &shortcut);
 
     /**
-     * @brief Updates the active/library counts on the data page.
+     * @brief Updates the active/library counts.
      */
     void setDataCounts(int active, int library);
 
@@ -50,12 +50,12 @@ public:
     void setDockAtEdges(bool enabled);
 
     /**
-     * @brief Updates the default body font shown on the general page.
+     * @brief Updates the default body font family.
      */
     void setDefaultFontFamily(const QString &family);
 
     /**
-     * @brief Populates the two window-scoped AI shortcut editors.
+     * @brief Populates the two window-scoped AI shortcut settings.
      */
     void setAiShortcuts(const QKeySequence &translateShortcut,
                         const QKeySequence &explainShortcut);
@@ -72,12 +72,12 @@ public:
                         const QString &errorMessage = QString());
 
     /**
-     * @brief Updates the small status/error text on the AI page.
+     * @brief Updates the small status text on the AI page.
      */
     void setAiStatusMessage(const QString &message);
 
     /**
-     * @brief Updates the automatic memory checkbox without emitting.
+     * @brief Updates the automatic memory setting without emitting.
      */
     void setMemoryEnabled(bool enabled);
 
@@ -115,210 +115,67 @@ public:
     void clearCloudPassword();
 
 signals:
-    /**
-     * @brief Emitted when any shortcut editor changes.
-     */
     void shortcutsChanged(const QKeySequence &newShortcut,
                           const QKeySequence &showAllShortcut,
                           const QKeySequence &hideAllShortcut);
-
-    /**
-     * @brief Emitted when the user asks to restore defaults.
-     */
     void restoreDefaultsRequested();
-
-    /**
-     * @brief Emitted when the global memory recall shortcut changes.
-     */
     void recallShortcutChanged(const QKeySequence &shortcut);
-
-    /**
-     * @brief Emitted when the user asks to open the data directory.
-     */
     void openDataDirRequested();
-
-    /**
-     * @brief Emitted when the edge-docking checkbox changes.
-     */
     void dockAtEdgesChanged(bool enabled);
-
-    /**
-     * @brief Emitted when the default body font changes; empty restores the built-in default font.
-     */
     void defaultFontFamilyChanged(const QString &family);
-
-    /**
-     * @brief Emitted when either AI shortcut editor changes.
-     */
     void aiShortcutsChanged(const QKeySequence &translateShortcut,
                             const QKeySequence &explainShortcut);
-
-    /**
-     * @brief Emitted when the selected OpenCode provider/model changes.
-     */
     void aiSelectionChanged(const QString &provider, const QString &model);
-
-    /**
-     * @brief Emitted when automatic note memory extraction is toggled.
-     */
     void memoryEnabledChanged(bool enabled);
-
-    /**
-     * @brief Emitted when the user asks to extract all pending memories now.
-     */
     void organizeMemoryRequested();
-
-    /**
-     * @brief Emitted when the user asks to log in to cloud sync.
-     */
     void cloudLoginRequested(const QString &serverUrl, const QString &username,
                              const QString &password);
-
-    /**
-     * @brief Emitted when the user asks to register a cloud account and log in.
-     */
     void cloudRegisterRequested(const QString &serverUrl, const QString &username,
                                 const QString &password);
-
-    /**
-     * @brief Emitted when the user asks to log out of cloud sync.
-     */
     void cloudLogoutRequested();
-
-    /**
-     * @brief Emitted when the user asks to upload the current cloud snapshot.
-     */
     void cloudUploadRequested();
-
-    /**
-     * @brief Emitted when the user asks to restore the latest cloud snapshot.
-     */
     void cloudRestoreRequested();
-
-    /**
-     * @brief Emitted when the user asks to cancel the running cloud operation.
-     */
     void cloudCancelRequested();
-
-    /**
-     * @brief Emitted when the preferences window is shown or hidden.
-     */
     void visibilityChanged(bool visible);
 
 protected:
-    /**
-     * @brief Paints the window shadow and white card.
-     */
-    void paintEvent(QPaintEvent *event) override;
-
-    /**
-     * @brief Emits visibilityChanged(true) and repaints editors.
-     */
     void showEvent(QShowEvent *event) override;
-
-    /**
-     * @brief Emits visibilityChanged(false).
-     */
     void hideEvent(QHideEvent *event) override;
+    void closeEvent(QCloseEvent *event) override;
 
 private:
-    /**
-     * @brief Builds the shortcuts page.
-     */
-    QWidget *buildShortcutsPage();
+    friend class PreferencesBridge;
 
-    /**
-     * @brief Builds the data page.
-     */
-    QWidget *buildDataPage();
+    QJsonObject stateJson() const;
+    void pushState();
 
-    /**
-     * @brief Builds the general behavior page.
-     */
-    QWidget *buildGeneralPage();
-
-    /**
-     * @brief Builds the OpenCode AI settings page.
-     */
-    QWidget *buildAiPage();
-
-    /**
-     * @brief Builds the cloud sync account and action page.
-     */
-    QWidget *buildCloudPage();
-
-    /**
-     * @brief Enables cloud buttons and fields according to busy/logged-in state.
-     */
-    void updateCloudActionState();
-
-    /**
-     * @brief Emits the current shortcut values.
-     */
-    void emitShortcuts();
-
-    /**
-     * @brief Emits the current window-scoped AI shortcut values.
-     */
-    void emitAiShortcuts();
-
-    /**
-     * @brief Emits the current global memory recall shortcut.
-     */
-    void emitRecallShortcut();
-
-    /**
-     * @brief Fills model choices for the selected provider.
-     */
-    void populateAiModels(const QString &providerId, const QString &preferredModel);
-
-    /**
-     * @brief Emits the current provider/model selection.
-     */
-    void emitAiSelection();
-
-    QStackedWidget *m_stack = nullptr;
-    QPushButton *m_shortcutTab = nullptr;
-    QPushButton *m_generalTab = nullptr;
-    QPushButton *m_dataTab = nullptr;
-    QPushButton *m_aiTab = nullptr;
-    QPushButton *m_cloudTab = nullptr;
-    QKeySequenceEdit *m_newEdit = nullptr;
-    QKeySequenceEdit *m_showAllEdit = nullptr;
-    QKeySequenceEdit *m_hideAllEdit = nullptr;
-    QKeySequenceEdit *m_recallEdit = nullptr;
-    QKeySequenceEdit *m_aiTranslateEdit = nullptr;
-    QKeySequenceEdit *m_aiExplainEdit = nullptr;
-    QComboBox *m_aiProviderCombo = nullptr;
-    QComboBox *m_aiModelCombo = nullptr;
-    QLabel *m_aiStatusLabel = nullptr;
-    QCheckBox *m_memoryCheckbox = nullptr;
-    QLabel *m_memoryStatusLabel = nullptr;
-    QPushButton *m_organizeMemoryButton = nullptr;
+    QKeySequence m_newShortcut;
+    QKeySequence m_showAllShortcut;
+    QKeySequence m_hideAllShortcut;
+    QKeySequence m_recallShortcut;
+    QKeySequence m_aiTranslateShortcut;
+    QKeySequence m_aiExplainShortcut;
+    int m_activeCount = 0;
+    int m_libraryCount = 0;
+    bool m_dockAtEdges = false;
+    QString m_defaultFontFamily;
     QList<OpenCodeProvider> m_aiProviders;
-    QLineEdit *m_cloudServerEdit = nullptr;
-    QLineEdit *m_cloudUserEdit = nullptr;
-    QLineEdit *m_cloudPasswordEdit = nullptr;
-    QLabel *m_cloudStatusLabel = nullptr;
-    QPushButton *m_cloudLoginButton = nullptr;
-    QPushButton *m_cloudRegisterButton = nullptr;
-    QPushButton *m_cloudLogoutButton = nullptr;
-    QPushButton *m_cloudUploadButton = nullptr;
-    QPushButton *m_cloudRestoreButton = nullptr;
-    QPushButton *m_cloudCancelButton = nullptr;
+    QString m_aiProviderId;
+    QString m_aiModelId;
+    QString m_aiError;
+    QString m_aiStatus;
+    bool m_memoryEnabled = false;
+    int m_memoryExtracted = 0;
+    int m_memoryPending = 0;
+    QString m_memoryLastError;
+    bool m_memoryOrganizing = false;
+    QString m_cloudServerUrl;
+    QString m_cloudUsername;
+    QString m_cloudStatus;
     bool m_cloudLoggedIn = false;
     bool m_cloudBusy = false;
-    bool m_cloudCancelEnabled = true;
-    QCheckBox *m_dockCheckbox = nullptr;
-    QLabel *m_countsLabel = nullptr;
-    QPushButton *m_defaultFontButton = nullptr;
-    QPushButton *m_resetFontButton = nullptr;
-    QString m_defaultFontFamily;
-    QKeySequence m_acceptedNew;
-    QKeySequence m_acceptedShowAll;
-    QKeySequence m_acceptedHideAll;
-    QKeySequence m_acceptedRecall;
-    QKeySequence m_acceptedAiTranslate;
-    QKeySequence m_acceptedAiExplain;
-    bool m_updating = false;
+    bool m_cloudCancelEnabled = false;
+
+    QWebEngineView *m_view = nullptr;
+    PreferencesBridge *m_bridge = nullptr;
 };

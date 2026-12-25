@@ -12,6 +12,8 @@ if [[ -z "$version" ]]; then
 fi
 arch="$(dpkg --print-architecture)"
 
+"$root/scripts/build-frontend.sh"
+
 cmake -S "$root" -B "$build_dir" -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build "$build_dir" --parallel "$jobs"
 
