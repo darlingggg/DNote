@@ -51,6 +51,18 @@ $packageName = "DNote-$version-windows-x64"
 $packageDir = Join-Path $distPath $packageName
 $zipPath = Join-Path $distPath "$packageName.zip"
 
+Push-Location (Join-Path $root "frontend")
+try {
+    if (-not (Test-Path "node_modules")) {
+        Invoke-Native "npm" @("ci")
+    }
+    Invoke-Native "npm" @("run", "typecheck")
+    Invoke-Native "npm" @("test")
+    Invoke-Native "npm" @("run", "build")
+} finally {
+    Pop-Location
+}
+
 $configureArgs = @(
     "-S", $root,
     "-B", $buildPath,
@@ -173,6 +185,7 @@ Plugins = .
 
 $requiredFiles = @(
     $targetExe,
+    (Join-Path $packageDir "QtWebEngineProcess.exe"),
     (Join-Path $packageDir "platforms\qwindows.dll"),
     (Join-Path $packageDir "sqldrivers\qsqlite.dll")
 )

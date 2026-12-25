@@ -124,6 +124,20 @@ public:
      */
     static QStringList referencedImages(const QString &html);
 
+    /**
+     * @brief Returns the local attachment paths a note document references.
+     *
+     * Resolves legacy `img src="file://..."` paths and
+     * `dnote://media/<noteId>/<filename>` URLs from both the HTML mirror and
+     * the TipTap JSON document under this store's attachments root. Media URLs
+     * with invalid paths or traversal segments are ignored.
+     *
+     * @param html Serialized note document.
+     * @param contentJson Optional TipTap JSON document.
+     */
+    QStringList referencedAttachmentPaths(const QString &html,
+                                          const QString &contentJson = QString()) const;
+
 private:
     /**
      * @brief Ensures the data root and attachments/ exist.

@@ -84,6 +84,7 @@ QJsonObject Note::toJson() const
     object.insert(QStringLiteral("reminderAt"), reminderAt.toString(Qt::ISODateWithMs));
     object.insert(QStringLiteral("reminderFired"), reminderFired);
     object.insert(QStringLiteral("contentHtml"), contentHtml);
+    object.insert(QStringLiteral("contentJson"), contentJson);
     object.insert(QStringLiteral("plainText"), plainText);
     object.insert(QStringLiteral("opacity"), opacity);
     object.insert(QStringLiteral("fontPointSize"), fontPointSize);
@@ -135,6 +136,7 @@ Note Note::fromJson(const QJsonObject &object)
     if (!note.reminderAt.isValid())
         note.reminderFired = false;
     note.contentHtml = object.value(QStringLiteral("contentHtml")).toString();
+    note.contentJson = object.value(QStringLiteral("contentJson")).toString();
     note.plainText = object.value(QStringLiteral("plainText")).toString();
     note.opacity = std::clamp(object.value(QStringLiteral("opacity")).toDouble(1.0), 0.35, 1.0);
     note.layoutVersion = object.value(QStringLiteral("layoutVersion")).toInt(1);

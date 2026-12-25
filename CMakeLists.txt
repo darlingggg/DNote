@@ -1,5 +1,5 @@
 ﻿cmake_minimum_required(VERSION 3.21)
-project(DNote VERSION 0.6.52 LANGUAGES CXX)
+project(DNote VERSION 0.6.53 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -16,7 +16,7 @@ configure_file(
     @ONLY
 )
 
-set(DNOTE_QT_COMPONENTS Widgets Gui Core Network Sql Svg Test)
+set(DNOTE_QT_COMPONENTS Widgets Gui Core Network Sql Svg Test WebEngineWidgets WebChannel)
 if(UNIX AND NOT APPLE)
     list(APPEND DNOTE_QT_COMPONENTS DBus)
     find_package(X11 REQUIRED)
@@ -30,9 +30,12 @@ find_package(Qt6 6.5 REQUIRED COMPONENTS ${DNOTE_QT_COMPONENTS})
 set(DNOTE_INCLUDE_DIRS
     ${CMAKE_CURRENT_SOURCE_DIR}/src
     ${CMAKE_CURRENT_SOURCE_DIR}/src/app
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/bridge
     ${CMAKE_CURRENT_SOURCE_DIR}/src/controller
     ${CMAKE_CURRENT_SOURCE_DIR}/src/model
     ${CMAKE_CURRENT_SOURCE_DIR}/src/platform
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/shell
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/sync
     ${CMAKE_CURRENT_SOURCE_DIR}/src/ui
     ${CMAKE_CURRENT_SOURCE_DIR}/src/util
 )
@@ -113,32 +116,46 @@ add_library(dnote_memory STATIC
 target_include_directories(dnote_memory PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(dnote_memory PUBLIC dnote_model dnote_ai Qt6::Core Qt6::Network Qt6::Sql)
 
+add_library(dnote_sync STATIC
+    src/sync/CloudSnapshotCodec.cpp
+    src/sync/CloudSnapshotStore.cpp
+    src/sync/CloudSyncState.cpp
+    src/sync/CloudSyncService.cpp
+)
+target_include_directories(dnote_sync PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_include_directories(dnote_sync PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/generated)
+target_link_libraries(dnote_sync PUBLIC dnote_model dnote_memory Qt6::Core Qt6::Network Qt6::Sql)
+
 add_executable(DNote
     resources/dnote.qrc
+    ${CMAKE_CURRENT_BINARY_DIR}/frontend.qrc
     src/main.cpp
     src/app/AppController.cpp
     src/app/SingleInstance.cpp
     src/app/SmokeTest.cpp
     src/app/TrayController.cpp
+    src/bridge/BridgeDto.cpp
+    src/bridge/WebBridge.cpp
+    src/bridge/NoteBridge.cpp
+    src/bridge/LibraryBridge.cpp
+    src/bridge/PreferencesBridge.cpp
+    src/bridge/RecallBridge.cpp
     src/controller/AiController.cpp
     src/controller/MarkdownTransfer.cpp
     src/controller/NoteManager.cpp
-    src/ui/AiResultPopup.cpp
-    src/ui/LibraryWindow.cpp
-    src/ui/ColorDot.cpp
+    src/shell/DnoteUrlSchemeHandler.cpp
+    src/shell/FramelessWindow.cpp
+    src/shell/WebEngineRuntime.cpp
     src/ui/DockRail.cpp
-    src/ui/EditorToolBar.cpp
     src/ui/ExportSelectionDialog.cpp
-    src/ui/IconButton.cpp
     src/ui/IconFactory.cpp
+    src/ui/LibraryWindow.cpp
     src/ui/NewNoteLocationDialog.cpp
     src/ui/NoteEditor.cpp
-    src/ui/NoteTopBar.cpp
     src/ui/NoteWindow.cpp
     src/ui/OverlayWindow.cpp
     src/ui/PreferencesWindow.cpp
     src/ui/RecallWindow.cpp
-    src/ui/ReminderPopup.cpp
     src/ui/SlashMenu.cpp
     src/ui/Theme.cpp
     src/ui/Toast.cpp
@@ -149,11 +166,14 @@ target_link_libraries(DNote PRIVATE
     dnote_model
     dnote_ai
     dnote_memory
+    dnote_sync
     Qt6::Widgets
     Qt6::Gui
     Qt6::Core
     Qt6::Network
     Qt6::Svg
+    Qt6::WebEngineWidgets
+    Qt6::WebChannel
 )
 target_include_directories(DNote PRIVATE
     ${DNOTE_INCLUDE_DIRS}
@@ -165,6 +185,23 @@ if(WIN32)
     set_target_properties(DNote PROPERTIES WIN32_EXECUTABLE TRUE)
     target_link_libraries(DNote PRIVATE Qt6::EntryPointPrivate)
 endif()
+
+# The React frontend is built by scripts/build-frontend.sh before configure.
+# Copy it into the build tree once so rcc can embed it as /web resources.
+set(DNOTE_FRONTEND_DIST "${CMAKE_CURRENT_SOURCE_DIR}/frontend/dist")
+if(NOT EXISTS "${DNOTE_FRONTEND_DIST}/index.html")
+    message(FATAL_ERROR "frontend/dist is missing; run scripts/build-frontend.sh before configuring")
+endif()
+file(REMOVE_RECURSE "${CMAKE_CURRENT_BINARY_DIR}/web")
+file(COPY "${DNOTE_FRONTEND_DIST}/" DESTINATION "${CMAKE_CURRENT_BINARY_DIR}/web")
+file(GLOB_RECURSE DNOTE_WEB_FILES RELATIVE "${CMAKE_CURRENT_BINARY_DIR}"
+    "${CMAKE_CURRENT_BINARY_DIR}/web/*")
+set(DNOTE_WEB_QRC "<RCC>\n<qresource prefix=\"/\">\n")
+foreach(web_file IN LISTS DNOTE_WEB_FILES)
+    string(APPEND DNOTE_WEB_QRC "<file>${web_file}</file>\n")
+endforeach()
+string(APPEND DNOTE_WEB_QRC "</qresource>\n</RCC>\n")
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/frontend.qrc" "${DNOTE_WEB_QRC}")
 
 enable_testing()
 
@@ -205,6 +242,11 @@ target_link_libraries(tst_memory_recall PRIVATE dnote_memory dnote_model dnote_a
 target_include_directories(tst_memory_recall PRIVATE ${DNOTE_INCLUDE_DIRS})
 add_test(NAME tst_memory_recall COMMAND tst_memory_recall)
 
+add_executable(tst_cloud tests/tst_cloud.cpp)
+target_link_libraries(tst_cloud PRIVATE dnote_sync dnote_memory dnote_model dnote_ai Qt6::Test)
+target_include_directories(tst_cloud PRIVATE ${DNOTE_INCLUDE_DIRS})
+add_test(NAME tst_cloud COMMAND tst_cloud)
+
 add_executable(tst_transfer tests/tst_transfer.cpp
     resources/dnote.qrc
     src/controller/MarkdownTransfer.cpp
@@ -239,44 +281,58 @@ target_link_libraries(tst_singleinstance PRIVATE Qt6::Core Qt6::Network Qt6::Tes
 target_include_directories(tst_singleinstance PRIVATE ${DNOTE_INCLUDE_DIRS})
 add_test(NAME tst_singleinstance COMMAND tst_singleinstance)
 
-add_executable(tst_notemanager tests/tst_notemanager.cpp
-    resources/dnote.qrc
-    src/controller/AiController.cpp
-    src/controller/MarkdownTransfer.cpp
-    src/controller/NoteManager.cpp
-    src/ui/AiResultPopup.cpp
-    src/ui/LibraryWindow.cpp
-    src/ui/ColorDot.cpp
-    src/ui/DockRail.cpp
-    src/ui/EditorToolBar.cpp
-    src/ui/ExportSelectionDialog.cpp
-    src/ui/IconButton.cpp
-    src/ui/IconFactory.cpp
-    src/ui/NewNoteLocationDialog.cpp
-    src/ui/NoteEditor.cpp
-    src/ui/NoteTopBar.cpp
+add_executable(tst_bridge tests/tst_bridge.cpp
+    src/bridge/WebBridge.cpp
+    src/bridge/BridgeDto.cpp
+)
+target_link_libraries(tst_bridge PRIVATE dnote_model Qt6::Test)
+target_include_directories(tst_bridge PRIVATE ${DNOTE_INCLUDE_DIRS})
+add_test(NAME tst_bridge COMMAND tst_bridge)
+
+add_executable(tst_web_scheme tests/tst_web_scheme.cpp
+    src/shell/DnoteUrlSchemeHandler.cpp
+)
+target_link_libraries(tst_web_scheme PRIVATE dnote_util Qt6::WebEngineWidgets Qt6::Test)
+target_include_directories(tst_web_scheme PRIVATE ${DNOTE_INCLUDE_DIRS})
+add_test(NAME tst_web_scheme COMMAND tst_web_scheme)
+set_tests_properties(tst_web_scheme PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+add_executable(tst_bridge_hosts tests/tst_bridge_hosts.cpp
+    src/bridge/WebBridge.cpp
+    src/bridge/BridgeDto.cpp
+    src/bridge/NoteBridge.cpp
+    src/bridge/LibraryBridge.cpp
+    src/bridge/PreferencesBridge.cpp
+    src/bridge/RecallBridge.cpp
+    src/shell/WebEngineRuntime.cpp
+    src/shell/DnoteUrlSchemeHandler.cpp
+    src/shell/FramelessWindow.cpp
     src/ui/NoteWindow.cpp
-    src/ui/OverlayWindow.cpp
+    src/ui/LibraryWindow.cpp
     src/ui/PreferencesWindow.cpp
     src/ui/RecallWindow.cpp
-    src/ui/ReminderPopup.cpp
-    src/ui/SlashMenu.cpp
     src/ui/Theme.cpp
-    src/ui/Toast.cpp
-    src/ui/TransferProgressDialog.cpp
+    src/controller/AiController.cpp
 )
-target_link_libraries(tst_notemanager PRIVATE
+target_link_libraries(tst_bridge_hosts PRIVATE
     dnote_platform
     dnote_model
     dnote_ai
     dnote_memory
+    dnote_sync
     Qt6::Widgets
+    Qt6::Gui
+    Qt6::Core
+    Qt6::Network
     Qt6::Svg
+    Qt6::WebEngineWidgets
+    Qt6::WebChannel
     Qt6::Test
 )
-target_include_directories(tst_notemanager PRIVATE ${DNOTE_INCLUDE_DIRS})
-add_test(NAME tst_notemanager COMMAND tst_notemanager)
-set_tests_properties(tst_notemanager PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+target_include_directories(tst_bridge_hosts PRIVATE ${DNOTE_INCLUDE_DIRS})
+add_test(NAME tst_bridge_hosts COMMAND tst_bridge_hosts)
+set_tests_properties(tst_bridge_hosts PROPERTIES ENVIRONMENT
+    "QT_QPA_PLATFORM=offscreen;QTWEBENGINE_DISABLE_SANDBOX=1;QTWEBENGINE_CHROMIUM_FLAGS=--disable-gpu --disable-software-rasterizer")
 
 if(UNIX AND NOT APPLE)
     # The tray contract is verified offline: the test checks the wire signatures,
@@ -326,7 +382,7 @@ if(UNIX AND NOT APPLE)
     set(CPACK_DEBIAN_PACKAGE_SECTION "utils")
     set(CPACK_DEBIAN_PACKAGE_PRIORITY "optional")
     set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
-    set(CPACK_DEBIAN_PACKAGE_DEPENDS "libqt6sql6-sqlite")
+    set(CPACK_DEBIAN_PACKAGE_DEPENDS "libqt6sql6-sqlite, libqt6webenginecore6-bin")
     set(CPACK_DEBIAN_FILE_NAME DEB-DEFAULT)
     set(CPACK_PACKAGING_INSTALL_PREFIX "/usr")
     set(CPACK_GENERATOR "DEB")

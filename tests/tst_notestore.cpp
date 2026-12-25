@@ -52,6 +52,9 @@ private slots:
         note.reminderAt = note.createdAt.addSecs(3600);
         note.reminderFired = true;
         note.contentHtml = QStringLiteral("<p>你好</p>");
+        note.contentJson = QStringLiteral(
+            "{\"type\":\"doc\",\"content\":[{\"type\":\"paragraph\","
+            "\"content\":[{\"type\":\"text\",\"text\":\"你好\"}]}]}");
         note.plainText = QStringLiteral("你好");
         note.attachments = {QDir(directory.path()).filePath(QStringLiteral("a.png"))};
         note.collapsedTodos = {QStringLiteral("0")};
@@ -81,6 +84,7 @@ private slots:
         QCOMPARE(loaded.first().reminderAt, note.reminderAt);
         QCOMPARE(loaded.first().reminderFired, true);
         QCOMPARE(loaded.first().contentHtml, note.contentHtml);
+        QCOMPARE(loaded.first().contentJson, note.contentJson);
         QCOMPARE(loaded.first().plainText, note.plainText);
         QCOMPARE(loaded.first().attachments, note.attachments);
         QCOMPARE(loaded.first().collapsedTodos, note.collapsedTodos);
@@ -105,6 +109,11 @@ private slots:
         const Note restored = Note::fromJson(legacy);
         QCOMPARE(restored.inLibrary, true);
         QCOMPARE(restored.location, QStringLiteral("学习日记/算法"));
+        QCOMPARE(restored.contentJson, QString());
+        QJsonObject nonStringContent;
+        nonStringContent.insert(QStringLiteral("id"), QStringLiteral("x"));
+        nonStringContent.insert(QStringLiteral("contentJson"), 42);
+        QCOMPARE(Note::fromJson(nonStringContent).contentJson, QString());
 
         Note invalid;
         invalid.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
@@ -189,7 +198,7 @@ private slots:
             QSqlQuery query(db);
             QVERIFY(query.exec(QStringLiteral("PRAGMA user_version")));
             QVERIFY(query.next());
-            QCOMPARE(query.value(0).toInt(), 4);
+            QCOMPARE(query.value(0).toInt(), 5);
             query.finish();
             QVERIFY(query.exec(QStringLiteral("PRAGMA table_info(notes)")));
             QStringList columns;
@@ -197,10 +206,138 @@ private slots:
                 columns.append(query.value(1).toString());
             QVERIFY(columns.contains(QStringLiteral("in_library")));
             QVERIFY(columns.contains(QStringLiteral("location")));
+            QVERIFY(columns.contains(QStringLiteral("content_json")));
             QVERIFY(!columns.contains(QStringLiteral("archived")));
             db.close();
         }
         QSqlDatabase::removeDatabase(connectionName);
+    }
+
+    void migratesVersion4DatabaseToContentJsonSchema()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        NoteStore store(directory.path());
+        const QString noteId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        const QString connectionName = QStringLiteral("dnote_test_v4_migration");
+        {
+            QSqlDatabase db = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"),
+                                                        connectionName);
+            db.setDatabaseName(store.databasePath());
+            QVERIFY(db.open());
+            QSqlQuery query(db);
+            QVERIFY2(query.exec(QStringLiteral(
+                         "CREATE TABLE notes ("
+                         "id TEXT PRIMARY KEY NOT NULL, color INTEGER NOT NULL, "
+                         "custom_color TEXT NOT NULL, font_family TEXT NOT NULL, "
+                         "font_point_size INTEGER NOT NULL, layout_version INTEGER NOT NULL, "
+                         "pinned INTEGER NOT NULL, hidden INTEGER NOT NULL, "
+                         "in_library INTEGER NOT NULL, dock_edge TEXT NOT NULL, "
+                         "dock_screen TEXT NOT NULL, x INTEGER NOT NULL, y INTEGER NOT NULL, "
+                         "width INTEGER NOT NULL, height INTEGER NOT NULL, "
+                         "created_at TEXT NOT NULL, updated_at TEXT NOT NULL, "
+                         "reminder_at TEXT NOT NULL, reminder_fired INTEGER NOT NULL, "
+                         "content_html TEXT NOT NULL, plain_text TEXT NOT NULL, "
+                         "attachments_json TEXT NOT NULL, collapsed_todos_json TEXT NOT NULL, "
+                         "opacity REAL NOT NULL, location TEXT NOT NULL DEFAULT '')")),
+                     qPrintable(query.lastError().text()));
+            QSqlQuery insert(db);
+            insert.prepare(QStringLiteral(
+                "INSERT INTO notes VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, "
+                "?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"));
+            insert.addBindValue(noteId);
+            insert.addBindValue(2);
+            insert.addBindValue(QStringLiteral("#3E4254"));
+            insert.addBindValue(QStringLiteral("Noto Sans CJK SC"));
+            insert.addBindValue(16);
+            insert.addBindValue(2);
+            insert.addBindValue(0);
+            insert.addBindValue(1);
+            insert.addBindValue(1);
+            insert.addBindValue(QStringLiteral("right"));
+            insert.addBindValue(QStringLiteral("HDMI-1"));
+            insert.addBindValue(10);
+            insert.addBindValue(20);
+            insert.addBindValue(400);
+            insert.addBindValue(500);
+            insert.addBindValue(QStringLiteral("2026-12-24T01:02:03.000"));
+            insert.addBindValue(QStringLiteral("2026-12-24T04:05:06.000"));
+            insert.addBindValue(QStringLiteral("2026-12-25T00:00:00.000"));
+            insert.addBindValue(1);
+            insert.addBindValue(QStringLiteral("<p>v4 content</p>"));
+            insert.addBindValue(QStringLiteral("v4 content"));
+            insert.addBindValue(QStringLiteral("[\"/tmp/a.png\"]"));
+            insert.addBindValue(QStringLiteral("[\"0\"]"));
+            insert.addBindValue(0.7);
+            insert.addBindValue(QStringLiteral("学习日记/算法"));
+            QVERIFY2(insert.exec(), qPrintable(insert.lastError().text()));
+            QVERIFY(query.exec(QStringLiteral("PRAGMA user_version = 4")));
+            db.close();
+        }
+        QSqlDatabase::removeDatabase(connectionName);
+
+        NoteStore upgraded(directory.path());
+        QString error;
+        const QList<Note> loaded = upgraded.loadAll(&error);
+        QVERIFY2(error.isEmpty(), qPrintable(error));
+        QCOMPARE(loaded.size(), 1);
+        const Note &note = loaded.first();
+        QCOMPARE(note.id, noteId);
+        QCOMPARE(note.color, NoteColor::Blue);
+        QCOMPARE(note.customColor, QStringLiteral("#3E4254"));
+        QCOMPARE(note.fontFamily, QStringLiteral("Noto Sans CJK SC"));
+        QCOMPARE(note.fontPointSize, 16);
+        QCOMPARE(note.layoutVersion, 2);
+        QCOMPARE(note.pinned, false);
+        QCOMPARE(note.hidden, true);
+        QCOMPARE(note.inLibrary, true);
+        QCOMPARE(note.location, QStringLiteral("学习日记/算法"));
+        QCOMPARE(note.dockEdge, DockEdge::Right);
+        QCOMPARE(note.dockScreen, QStringLiteral("HDMI-1"));
+        QCOMPARE(note.geometry, QRect(10, 20, 400, 500));
+        QCOMPARE(note.createdAt,
+                 QDateTime::fromString(QStringLiteral("2026-12-24T01:02:03.000"),
+                                       Qt::ISODateWithMs));
+        QCOMPARE(note.updatedAt,
+                 QDateTime::fromString(QStringLiteral("2026-12-24T04:05:06.000"),
+                                       Qt::ISODateWithMs));
+        QCOMPARE(note.reminderAt,
+                 QDateTime::fromString(QStringLiteral("2026-12-25T00:00:00.000"),
+                                       Qt::ISODateWithMs));
+        QCOMPARE(note.reminderFired, true);
+        QCOMPARE(note.contentHtml, QStringLiteral("<p>v4 content</p>"));
+        QVERIFY(note.contentJson.isEmpty());
+        QCOMPARE(note.plainText, QStringLiteral("v4 content"));
+        QCOMPARE(note.attachments, QStringList{QStringLiteral("/tmp/a.png")});
+        QCOMPARE(note.collapsedTodos, QStringList{QStringLiteral("0")});
+        QCOMPARE(note.opacity, 0.7);
+
+        {
+            QSqlDatabase db = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"),
+                                                        connectionName);
+            db.setDatabaseName(upgraded.databasePath());
+            QVERIFY(db.open());
+            QSqlQuery query(db);
+            QVERIFY(query.exec(QStringLiteral("PRAGMA user_version")));
+            QVERIFY(query.next());
+            QCOMPARE(query.value(0).toInt(), 5);
+            query.finish();
+            QVERIFY(query.exec(QStringLiteral("PRAGMA table_info(notes)")));
+            QStringList columns;
+            while (query.next())
+                columns.append(query.value(1).toString());
+            QVERIFY(columns.contains(QStringLiteral("content_json")));
+            db.close();
+        }
+        QSqlDatabase::removeDatabase(connectionName);
+
+        Note updated = note;
+        updated.contentJson = QStringLiteral("{\"type\":\"doc\",\"content\":[]}");
+        QVERIFY2(upgraded.save(updated, &error), qPrintable(error));
+        const QList<Note> reloaded = upgraded.loadAll(&error);
+        QVERIFY2(error.isEmpty(), qPrintable(error));
+        QCOMPARE(reloaded.size(), 1);
+        QCOMPARE(reloaded.first().contentJson, updated.contentJson);
     }
 
     void migratesLegacyJsonToSqliteAndBacksUp()
@@ -516,6 +653,63 @@ private slots:
         QCOMPARE(NoteStore::referencedImages(QStringLiteral("<p>src=\"file:///tmp/a.png\"</p>")),
                  QStringList());
         QCOMPARE(NoteStore::referencedImages(QString()), QStringList());
+    }
+
+    void referencedAttachmentPathsResolvesLegacyAndMediaUrls()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        NoteStore store(directory.path());
+        const QString noteId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        // /tmp/... is a file:// URL literal for parser tests, never written.
+        const QString html = QStringLiteral(
+            "<p><img src=\"file:///tmp/legacy.png\">"
+            "<img src='dnote://media/%1/pasted.png'>"
+            "<img src=\"dnote://media/%1/pasted.png\">"
+            "<img src=\"dnote://media/%1/../outside.png\">"
+            "<img src=\"dnote://media/%1/sub/nested.png\">"
+            "<img src=\"dnote://media/%1/\">"
+            "<img src=\"https://example.com/remote.png\"></p>").arg(noteId);
+
+        const QStringList referenced = store.referencedAttachmentPaths(html);
+        QCOMPARE(referenced.size(), 2);
+        QVERIFY(referenced.contains(QStringLiteral("/tmp/legacy.png")));
+        QVERIFY(referenced.contains(store.attachmentsRoot() + QLatin1Char('/') + noteId
+                                    + QStringLiteral("/pasted.png")));
+    }
+
+    void referencedAttachmentPathsScansContentJsonAndDeduplicates()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        NoteStore store(directory.path());
+        const QString noteId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        const QString contentJson = QStringLiteral(
+            "{\"type\":\"doc\",\"content\":["
+            "{\"type\":\"image\",\"attrs\":{\"src\":\"dnote://media/%1/json-only.png\"}},"
+            "{\"type\":\"image\",\"attrs\":{\"src\":\"dnote://media/%1/shared.png\"}},"
+            "{\"type\":\"image\",\"attrs\":{\"src\":\"dnote://media/%1/../outside.png\"}},"
+            "{\"type\":\"image\",\"attrs\":{\"src\":\"dnote://media/%1/sub/nested.png\"}},"
+            "{\"type\":\"text\",\"text\":\"dnote://media/%1/plain-text.png\"}]}").arg(noteId);
+        // /tmp/... is a file:// URL literal for parser tests, never written.
+        const QString html = QStringLiteral(
+            "<p><img src=\"file:///tmp/legacy.png\">"
+            "<img src=\"dnote://media/%1/shared.png\"></p>").arg(noteId);
+
+        const QString mediaRoot = store.attachmentsRoot() + QLatin1Char('/') + noteId
+            + QLatin1Char('/');
+        const QStringList referenced = store.referencedAttachmentPaths(html, contentJson);
+        QCOMPARE(referenced.size(), 3);
+        QVERIFY(referenced.contains(QStringLiteral("/tmp/legacy.png")));
+        QVERIFY(referenced.contains(mediaRoot + QStringLiteral("shared.png")));
+        QVERIFY(referenced.contains(mediaRoot + QStringLiteral("json-only.png")));
+
+        const QStringList jsonOnly = store.referencedAttachmentPaths(QString(), contentJson);
+        QCOMPARE(jsonOnly.size(), 2);
+        QVERIFY(jsonOnly.contains(mediaRoot + QStringLiteral("shared.png")));
+        QVERIFY(jsonOnly.contains(mediaRoot + QStringLiteral("json-only.png")));
+
+        QCOMPARE(store.referencedAttachmentPaths(html).size(), 2);
     }
 };
 

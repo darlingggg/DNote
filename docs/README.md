@@ -1,6 +1,6 @@
 # DNote
 
-DNote 是桌面便签应用 [DSticky](https://juejin.cn/post/7685559824034316339) 的跨平台复刻，支持 Linux X11（X11/DDE）和 Windows 10/11，使用 Qt 6 Widgets + C++17 编写，数据全部保存在本机。
+DNote 是桌面便签应用 [DSticky](https://juejin.cn/post/7685559824034316339) 的跨平台复刻，支持 Linux X11（X11/DDE）和 Windows 10/11。桌面宿主使用 C++17 + Qt 6（Widgets 窗口壳 + Qt WebEngine），界面使用 React + TypeScript + Vite + TipTap，数据默认保存在本机，并可选通过自建 NoteServer 用账号密码备份/恢复到云端。
 
 ## 功能
 
@@ -27,32 +27,40 @@ DNote 是桌面便签应用 [DSticky](https://juejin.cn/post/7685559824034316339
 - 边缘条：点击顶栏收纳按钮或把便签拖到屏幕边缘都会收纳；边缘条本身可拖动，松手吸附最近屏幕边缘；悬停收纳标签会显示与 Win 分支一致的预览卡片（纸色竖条 + 两行正文摘要），随标签位置展开并限制在屏幕工作区内，离开、拖动或点击时隐藏。
 - 托盘菜单：Linux 使用 DDE SNI（`org.kde.StatusNotifierItem`），Windows 使用系统托盘图标；菜单均包含偏好设置、回忆便签、新建、显示/隐藏全部、便签库、导入 Markdown、导入文件夹到便签库、导出 Markdown、关于、退出。Windows 托盘左键/右键弹出菜单，双击新建便签。
 - 单实例：再次启动通过本地 socket/命名管道发送命令，不重复开进程；支持 `--new`、`--show-all`、`--hide-all`、`--toggle`、`--library`（`--archive` 为兼容别名）、`--import-library <目录>`、`--preferences`、`--recall`、`--quit`。Windows 单实例 key 按当前用户 SID 隔离。
-- 偏好设置：快捷键（Alt+1/2/3 与 Ctrl+I 回忆便签）、默认正文字体（默认显示“JetBrains Mono（内置）”，可恢复内置字体）、边缘收纳、数据目录与数量、AI 页（OpenCode provider/model、划词翻译/翻译讲解快捷键、便签记忆开关与整理状态）。
-- 本地优先：无账号、无云同步、无广告/统计。
+- 偏好设置：快捷键（Alt+1/2/3 与 Ctrl+I 回忆记忆）、默认正文字体（默认显示“JetBrains Mono（内置）”，可恢复内置字体）、边缘收纳、数据目录与数量、AI 页（OpenCode provider/model、划词翻译/翻译讲解快捷键、便签记忆开关与整理状态）、云同步页（账号登录/注册/退出，手动上传与从云端恢复）。
+- 云同步：可选使用账号 + 密码连接自建 NoteServer，把便签、抽取状态、已整理记忆与图片附件作为带版本校验的快照上传；恢复时先下载并校验全部数据，备份本地 `dnote.db` 与附件后再原子替换，并可重建本地记忆检索索引。密码不落盘，登录令牌存于独立 `cloud.json`；不做后台自动上传。协议与使用细节见 `docs/云同步方案.md`。
+- 本地优先：无需账号即可离线使用；云端同步仅在用户于“偏好设置 → 云同步”手动点击登录/上传/恢复时触发；无广告/统计。
 
 ## 构建与运行
 
 ### Linux
 
 ```bash
+./scripts/build-frontend.sh
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug
 cmake --build build -j"$(nproc)"
 ./build/DNote
 ```
 
-依赖：Qt 6.5+（Widgets、Gui、Core、DBus、Network、Sql、Svg、Test）及 QSQLITE 驱动、CMake 3.21+、Ninja、X11 开发库。
+依赖：Node.js/npm、Qt 6.5+（Widgets、Gui、Core、DBus、Network、Sql、Svg、WebEngineWidgets、WebChannel、Test）及 QSQLITE 驱动、CMake 3.21+、Ninja、X11 开发库。
 
 ### Windows
 
-依赖：MSVC 2022 64-bit、Qt 6.5+（Widgets、Gui、Core、Network、Sql、Svg、Test）及 QSQLITE 驱动、CMake 3.21+。Visual Studio 生成器或 Ninja 均可；Qt 路径需要显式传入，避免使用系统里残留的旧 `QTDIR`。
+依赖：MSVC 2022 64-bit、Qt 6.5+（Widgets、Gui、Core、Network、Sql、Svg、WebEngineWidgets、WebChannel、Test）及 QSQLITE 驱动、Node.js/npm、CMake 3.21+。Visual Studio 生成器或 Ninja 均可；Qt 路径需要显式传入，避免使用系统里残留的旧 `QTDIR`。
 
 ```powershell
+npm --prefix frontend ci
+npm --prefix frontend run typecheck
+npm --prefix frontend test
+npm --prefix frontend run build
 cmake -S . -B build-win -G "Visual Studio 17 2022" -A x64 -DCMAKE_PREFIX_PATH "<Qt>/msvc2022_64"
 cmake --build build-win --config Debug
 .\build-win\Debug\DNote.exe
 ```
 
 ## 测试
+
+前端：`npm --prefix frontend run typecheck`、`npm --prefix frontend test`（请先构建一次 `frontend/`，或在仓库根执行 `./scripts/build-frontend.sh`）。
 
 ### Linux
 
@@ -94,7 +102,7 @@ cmake --build build-deb --target package
 sudo apt install ./build-deb/dnote_<版本>_<架构>.deb
 ```
 
-生成的 deb 固定输出到 `build-deb/dnote_<版本>_<架构>.deb`（当前 amd64 为 `build-deb/dnote_0.6.52_amd64.deb`）。
+生成的 deb 固定输出到 `build-deb/dnote_<版本>_<架构>.deb`（当前 amd64 为 `build-deb/dnote_0.6.53_amd64.deb`）。
 
 安装后可从应用菜单启动 DNote，或直接执行 `DNote`。
 
@@ -122,6 +130,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\package-windows.ps1 -QtPrefix
 - 旧版 JSON 迁移备份：`~/.local/share/DNote/backup/notes-<时间戳>/`
 - 设置：`~/.config/DNote/DNote.conf`；设置 `XDG_CONFIG_HOME` 时为 `$XDG_CONFIG_HOME/DNote/DNote.conf`
 - AI 选择：`~/.config/DNote/ai.json`（仅保存所选 OpenCode provider/model，不含 Key）
+- 云同步：`~/.config/DNote/cloud.json`（保存服务器地址、账号、登录令牌与上次同步版本，不含密码；恢复备份在 `~/.local/share/DNote/backup/cloud-restore-<时间戳>/`）
 
 ### Windows
 
@@ -130,6 +139,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\package-windows.ps1 -QtPrefix
 - 旧版 JSON 迁移备份：`%LOCALAPPDATA%\DNote\backup\notes-<时间戳>\`
 - 设置：`%APPDATA%\DNote\DNote.conf`
 - AI 选择：`%APPDATA%\DNote\ai.json`（仅保存所选 OpenCode provider/model，不含 Key）
+- 云同步：`%APPDATA%\DNote\cloud.json`（保存服务器地址、账号、登录令牌与上次同步版本，不含密码；恢复备份在 `%LOCALAPPDATA%\DNote\backup\cloud-restore-<时间戳>/`）
 - OpenCode 配置：默认 `%USERPROFILE%\.config\opencode\opencode.json`，也支持 `%APPDATA%\opencode\`、`%LOCALAPPDATA%\opencode\`、`XDG_CONFIG_HOME`、`OPENCODE_CONFIG`（配置文件路径）和 `OPENCODE_CONFIG_DIR`（配置目录）。找不到配置时偏好设置 AI 页会显示缺失路径和配置提示。
 
 ## 平台说明

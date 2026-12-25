@@ -4,7 +4,9 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QList>
 #include <QObject>
+#include <QPair>
 #include <QPointer>
 #include <QSharedPointer>
 #include <QTcpServer>
@@ -19,6 +21,7 @@ struct MockResponse
     QByteArray body;
     QByteArray location;
     int delayMs = 0;
+    QList<QPair<QByteArray, QByteArray>> headers;
 };
 
 class MockHttpServer : public QObject
@@ -59,9 +62,10 @@ public:
                             lastRequestLine = lines.isEmpty() ? QByteArray() : lines.first().trimmed();
                             lastRequestHeaders = headerBlock;
                             lastRequestBody = buffer->mid(headerEnd + 4, contentLength);
+                            const bool isHead = lastRequestLine.startsWith("HEAD ");
                             const MockResponse spec =
                                 responder ? responder(lastRequestBody) : response;
-                            sendResponse(socket, spec);
+                            sendResponse(socket, spec, isHead);
                         });
             }
         });
@@ -78,20 +82,24 @@ public:
     std::function<MockResponse(const QByteArray &)> responder;
 
 private:
-    void sendResponse(QTcpSocket *socket, const MockResponse &spec)
+    void sendResponse(QTcpSocket *socket, const MockResponse &spec, bool isHead)
     {
         QPointer<QTcpSocket> target(socket);
-        const auto write = [target, spec] {
+        const auto write = [target, spec, isHead] {
             if (!target || target->state() != QAbstractSocket::ConnectedState)
                 return;
             QByteArray reason;
             switch (spec.status) {
             case 200: reason = "OK"; break;
+            case 201: reason = "Created"; break;
+            case 204: reason = "No Content"; break;
             case 302: reason = "Found"; break;
             case 400: reason = "Bad Request"; break;
             case 401: reason = "Unauthorized"; break;
             case 403: reason = "Forbidden"; break;
             case 404: reason = "Not Found"; break;
+            case 409: reason = "Conflict"; break;
+            case 413: reason = "Payload Too Large"; break;
             case 429: reason = "Too Many Requests"; break;
             case 500: reason = "Internal Server Error"; break;
             default: reason = "Status"; break;
@@ -101,9 +109,12 @@ private:
             response += "Content-Type: application/json\r\n";
             if (!spec.location.isEmpty())
                 response += "Location: " + spec.location + "\r\n";
+            for (const QPair<QByteArray, QByteArray> &header : spec.headers)
+                response += header.first + ": " + header.second + "\r\n";
             response += "Content-Length: " + QByteArray::number(spec.body.size()) + "\r\n";
             response += "Connection: close\r\n\r\n";
-            response += spec.body;
+            if (!isHead)
+                response += spec.body;
             target->write(response);
             target->flush();
             target->disconnectFromHost();

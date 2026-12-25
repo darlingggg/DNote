@@ -92,6 +92,61 @@ private slots:
         QVERIFY(QFileInfo::exists(assetPath));
     }
 
+    void exportsDnoteMediaImages()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const QString noteId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        const QString sourceDir = directory.path() + QStringLiteral("/media");
+        QVERIFY(QDir().mkpath(sourceDir));
+        const QString imagePath = sourceDir + QStringLiteral("/photo.png");
+        QImage image(16, 12, QImage::Format_ARGB32);
+        image.fill(Qt::darkCyan);
+        QVERIFY(image.save(imagePath));
+        QFile sourceFile(imagePath);
+        QVERIFY(sourceFile.open(QIODevice::ReadOnly));
+        const QByteArray sourceBytes = sourceFile.readAll();
+        sourceFile.close();
+
+        Note note = makeNote(
+            QStringLiteral("媒体图片"),
+            QStringLiteral("<p>媒体图片</p><img src=\"dnote://media/%1/photo.png\">")
+                .arg(noteId),
+            QStringLiteral("媒体图片"));
+        note.id = noteId;
+        note.attachments = {imagePath};
+        note.contentJson = QStringLiteral(
+            "{\"type\":\"doc\",\"content\":[{\"type\":\"image\",\"attrs\":"
+            "{\"src\":\"dnote://media/%1/photo.png\"}}]}").arg(noteId);
+
+        const QString target = directory.path() + QStringLiteral("/out/媒体图片.md");
+        QString error;
+        QVERIFY2(MarkdownTransfer::exportNote(note, target, &error), qPrintable(error));
+        QFile exported(target);
+        QVERIFY(exported.open(QIODevice::ReadOnly));
+        const QString markdown = QString::fromUtf8(exported.readAll());
+        exported.close();
+        const QString relativeAsset = QStringLiteral("assets/") + noteId
+            + QStringLiteral("/photo.png");
+        QVERIFY2(markdown.contains(QStringLiteral("![](%1)").arg(relativeAsset)),
+                 qPrintable(markdown));
+        QVERIFY(!markdown.contains(QStringLiteral("dnote://media")));
+        const QString assetPath = directory.path() + QStringLiteral("/out/") + relativeAsset;
+        QFile copied(assetPath);
+        QVERIFY(copied.open(QIODevice::ReadOnly));
+        QCOMPARE(copied.readAll(), sourceBytes);
+        copied.close();
+
+        Note missing = note;
+        missing.attachments.clear();
+        const QString missingTarget = directory.path() + QStringLiteral("/missing/媒体图片.md");
+        error.clear();
+        QVERIFY(!MarkdownTransfer::exportNote(missing, missingTarget, &error));
+        QVERIFY(error.contains(QStringLiteral("图片")));
+        QVERIFY(!QFileInfo::exists(missingTarget));
+        QVERIFY(!QDir(directory.path() + QStringLiteral("/missing/assets")).exists());
+    }
+
     void exportFileNamesSanitizeAndAvoidOverwrite()
     {
         QTemporaryDir directory;

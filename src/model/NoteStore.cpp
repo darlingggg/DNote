@@ -25,7 +25,7 @@
 
 namespace {
 
-constexpr int SchemaVersion = 4;
+constexpr int SchemaVersion = 5;
 
 bool isValidNoteId(const QString &id)
 {
@@ -89,7 +89,8 @@ QString schemaSql()
         "attachments_json TEXT NOT NULL,"
         "collapsed_todos_json TEXT NOT NULL,"
         "opacity REAL NOT NULL,"
-        "location TEXT NOT NULL DEFAULT ''"
+        "location TEXT NOT NULL DEFAULT '',"
+        "content_json TEXT NOT NULL DEFAULT ''"
         ")");
 }
 
@@ -139,7 +140,7 @@ const QString kNoteColumns = QStringLiteral(
     "id, color, custom_color, font_family, font_point_size, layout_version, "
     "pinned, hidden, in_library, dock_edge, dock_screen, x, y, width, height, "
     "created_at, updated_at, reminder_at, reminder_fired, content_html, plain_text, "
-    "attachments_json, collapsed_todos_json, opacity, location");
+    "attachments_json, collapsed_todos_json, opacity, location, content_json");
 
 bool execute(QSqlDatabase &db, const QString &sql, const QString &context, QString *error)
 {
@@ -201,8 +202,8 @@ bool upsertNote(QSqlDatabase &db, const Note &note, QString *error)
         "id, color, custom_color, font_family, font_point_size, layout_version, "
         "pinned, hidden, in_library, dock_edge, dock_screen, x, y, width, height, "
         "created_at, updated_at, reminder_at, reminder_fired, content_html, plain_text, "
-        "attachments_json, collapsed_todos_json, opacity, location"
-        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+        "attachments_json, collapsed_todos_json, opacity, location, content_json"
+        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
         "ON CONFLICT(id) DO UPDATE SET "
         "color = excluded.color, custom_color = excluded.custom_color, "
         "font_family = excluded.font_family, font_point_size = excluded.font_point_size, "
@@ -215,7 +216,7 @@ bool upsertNote(QSqlDatabase &db, const Note &note, QString *error)
         "content_html = excluded.content_html, plain_text = excluded.plain_text, "
         "attachments_json = excluded.attachments_json, "
         "collapsed_todos_json = excluded.collapsed_todos_json, opacity = excluded.opacity, "
-        "location = excluded.location"));
+        "location = excluded.location, content_json = excluded.content_json"));
     query.addBindValue(object.value(QStringLiteral("id")).toString());
     query.addBindValue(object.value(QStringLiteral("color")).toInt());
     query.addBindValue(object.value(QStringLiteral("customColor")).toString());
@@ -241,6 +242,7 @@ bool upsertNote(QSqlDatabase &db, const Note &note, QString *error)
     query.addBindValue(QString::fromUtf8(compactArrayJson(object.value(QStringLiteral("collapsedTodos")))));
     query.addBindValue(object.value(QStringLiteral("opacity")).toDouble());
     query.addBindValue(object.value(QStringLiteral("location")).toString());
+    query.addBindValue(object.value(QStringLiteral("contentJson")).toString());
     if (!query.exec()) {
         setError(error, QStringLiteral("保存便签失败: %1").arg(query.lastError().text()));
         return false;
@@ -276,6 +278,7 @@ bool readNoteRow(QSqlQuery &query, Note *note)
     object.insert(QStringLiteral("collapsedTodos"), parseJsonArray(query.value(22)));
     object.insert(QStringLiteral("opacity"), query.value(23).toDouble());
     object.insert(QStringLiteral("location"), query.value(24).toString());
+    object.insert(QStringLiteral("contentJson"), query.value(25).toString());
     *note = Note::fromJson(object);
     if (!isValidNoteId(note->id)) {
         qWarning() << "DNote: ignoring note with invalid id" << note->id;
@@ -423,6 +426,21 @@ bool migrateNotesToLibrarySchema(QSqlDatabase &db, QString *error)
     return true;
 }
 
+bool migrateNotesSchema(QSqlDatabase &db, int version, QString *error)
+{
+    if (version <= 3 && !migrateNotesToLibrarySchema(db, error))
+        return false;
+    bool hasContentJson = false;
+    if (!notesHasColumn(db, QStringLiteral("content_json"), &hasContentJson, error))
+        return false;
+    if (!hasContentJson
+        && !execute(db,
+                    QStringLiteral("ALTER TABLE notes ADD COLUMN content_json TEXT NOT NULL DEFAULT ''"),
+                    QStringLiteral("无法添加便签内容列"), error))
+        return false;
+    return true;
+}
+
 bool ensureSchema(const NoteStore &store, QSqlDatabase &db, QString *error)
 {
     QSqlQuery versionQuery(db);
@@ -447,6 +465,13 @@ bool ensureSchema(const NoteStore &store, QSqlDatabase &db, QString *error)
             return false;
         }
         tableCheck.finish();
+        bool hasContentJson = false;
+        if (!notesHasColumn(db, QStringLiteral("content_json"), &hasContentJson, error))
+            return false;
+        if (!hasContentJson) {
+            setError(error, QStringLiteral("数据库 schema 不完整: 缺少 content_json 列"));
+            return false;
+        }
         QSqlQuery metaCheck(db);
         if (!metaCheck.exec(QStringLiteral(
                 "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'store_meta'"))
@@ -459,7 +484,7 @@ bool ensureSchema(const NoteStore &store, QSqlDatabase &db, QString *error)
         tryEnsureMemoryFts(db);
         return true;
     }
-    if (version >= 1 && version <= 3) {
+    if (version >= 1 && version < SchemaVersion) {
         QSqlQuery tableCheck(db);
         tableCheck.prepare(QStringLiteral(
             "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?"));
@@ -487,11 +512,11 @@ bool ensureSchema(const NoteStore &store, QSqlDatabase &db, QString *error)
             return false;
         }
         tryEnsureMemoryFts(db);
-        if (!migrateNotesToLibrarySchema(db, error)) {
+        if (!migrateNotesSchema(db, version, error)) {
             db.rollback();
             return false;
         }
-        if (!execute(db, QStringLiteral("PRAGMA user_version = 4"),
+        if (!execute(db, QStringLiteral("PRAGMA user_version = 5"),
                      QStringLiteral("无法写入数据库版本"), error)) {
             db.rollback();
             return false;
@@ -542,7 +567,7 @@ bool ensureSchema(const NoteStore &store, QSqlDatabase &db, QString *error)
             return false;
         }
     }
-    if (!execute(db, QStringLiteral("PRAGMA user_version = 4"),
+    if (!execute(db, QStringLiteral("PRAGMA user_version = 5"),
                  QStringLiteral("无法写入数据库版本"), error)) {
         db.rollback();
         return false;
@@ -793,5 +818,44 @@ QStringList NoteStore::referencedImages(const QString &html)
         if (!local.isEmpty() && !paths.contains(local))
             paths.append(local);
     }
+    return paths;
+}
+
+QStringList NoteStore::referencedAttachmentPaths(const QString &html,
+                                                 const QString &contentJson) const
+{
+    QStringList paths = referencedImages(html);
+    auto appendMedia = [&](const QString &value) {
+        const QUrl url(value);
+        if (url.scheme() != QLatin1String("dnote") || url.host() != QLatin1String("media"))
+            return;
+        const QString path = url.path();
+        if (!path.startsWith(QLatin1Char('/'))
+            || path.contains(QStringLiteral("..")) || path.contains(QLatin1Char('\\')))
+            return;
+        const QStringList parts = path.mid(1).split(QLatin1Char('/'));
+        if (parts.size() != 2 || parts.at(0).isEmpty() || parts.at(1).isEmpty()
+            || parts.at(0) == QLatin1String(".") || parts.at(1) == QLatin1String("."))
+            return;
+        const QString target = attachmentsRoot() + QLatin1Char('/') + parts.at(0)
+            + QLatin1Char('/') + parts.at(1);
+        if (!paths.contains(target))
+            paths.append(target);
+    };
+    static const QRegularExpression sources(
+        QStringLiteral("<img\\b[^>]*\\bsrc\\s*=\\s*(\"([^\"]*)\"|'([^']*)')"),
+        QRegularExpression::CaseInsensitiveOption);
+
+    auto matches = sources.globalMatch(html);
+    while (matches.hasNext()) {
+        const QRegularExpressionMatch match = matches.next();
+        appendMedia(match.captured(2).isEmpty() ? match.captured(3) : match.captured(2));
+    }
+
+    static const QRegularExpression jsonMedia(
+        QStringLiteral("\"src\"\\s*:\\s*\"(dnote://media/[^\"]+)\""));
+    auto jsonMatches = jsonMedia.globalMatch(contentJson);
+    while (jsonMatches.hasNext())
+        appendMedia(jsonMatches.next().captured(1));
     return paths;
 }

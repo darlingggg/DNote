@@ -2,26 +2,28 @@
 
 #include "memory/MemoryRecall.h"
 
+#include "shell/FramelessWindow.h"
+
+#include <QJsonArray>
+#include <QJsonObject>
 #include <QList>
 #include <QString>
-#include <QWidget>
 
-class QLabel;
-class QLineEdit;
-class QPushButton;
-class QScrollArea;
-class QTextBrowser;
-class QVBoxLayout;
+class QCloseEvent;
+class QHideEvent;
+class QShowEvent;
+class QWebEngineView;
+class RecallBridge;
 
 /**
- * @brief Standalone single-turn memory recall window.
+ * @brief Native window host for the WebEngine memory recall page.
  */
-class RecallWindow : public QWidget
+class RecallWindow : public FramelessWindow
 {
     Q_OBJECT
 public:
     /**
-     * @brief Builds the empty recall window.
+     * @brief Creates the empty recall window.
      */
     explicit RecallWindow(QWidget *parent = nullptr);
 
@@ -45,22 +47,7 @@ public:
      */
     void showError(const QString &message);
 
-    /**
-     * @brief Returns whether a request is currently displayed as loading.
-     */
-    bool isLoading() const { return m_loading; }
-
-    /**
-     * @brief Returns the current input text (used by tests).
-     */
-    QString questionText() const;
-
-    /**
-     * @brief Replaces the input text (used by tests).
-     */
-    void setQuestionText(const QString &text);
-
-signals:
+    signals:
     /**
      * @brief Emitted when the user submits a non-empty question.
      */
@@ -77,35 +64,24 @@ signals:
     void openNoteRequested(const QString &noteId);
 
 protected:
-    /**
-     * @brief Paints the rounded card and shadow.
-     */
-    void paintEvent(QPaintEvent *event) override;
-
-    /**
-     * @brief Esc cancels loading or hides the window.
-     */
-    void keyPressEvent(QKeyEvent *event) override;
-
-    /**
-     * @brief Cancels any in-flight request and hides on window close.
-     */
+    void showEvent(QShowEvent *event) override;
+    void hideEvent(QHideEvent *event) override;
     void closeEvent(QCloseEvent *event) override;
 
 private:
-    void submit();
-    void clearSources();
-    void addSourceCard(const RecallSource &source, int index);
-    void setLoading(bool loading);
-    void setStatus(const QString &message);
+    friend class RecallBridge;
 
-    QLineEdit *m_questionEdit = nullptr;
-    QPushButton *m_askButton = nullptr;
-    QLabel *m_statusLabel = nullptr;
-    QTextBrowser *m_answerView = nullptr;
-    QLabel *m_sourcesTitle = nullptr;
-    QScrollArea *m_sourcesScroll = nullptr;
-    QWidget *m_sourcesContainer = nullptr;
-    QVBoxLayout *m_sourcesLayout = nullptr;
+    QJsonObject stateJson() const;
+    QJsonArray sourcesJson() const;
+
     bool m_loading = false;
+    bool m_pageReady = false;
+    bool m_pageLoaded = false;
+    bool m_focusPending = false;
+    QString m_question;
+    QString m_answer;
+    QList<RecallSource> m_sources;
+    QString m_error;
+    QWebEngineView *m_view = nullptr;
+    RecallBridge *m_bridge = nullptr;
 };

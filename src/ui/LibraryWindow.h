@@ -2,22 +2,21 @@
 
 #include "model/Note.h"
 
-#include <QHash>
-#include <QList>
-#include <QString>
-#include <QWidget>
+#include "shell/FramelessWindow.h"
 
-class QLabel;
-class QTreeWidget;
-class QVBoxLayout;
+#include <QJsonObject>
+#include <QList>
+
+class LibraryBridge;
+class QCloseEvent;
+class QHideEvent;
+class QShowEvent;
+class QWebEngineView;
 
 /**
- * @brief Window listing library notes organized by their folder location.
- *
- * The left pane is a folder tree built from Note::location and the right pane
- * shows the notes under the selected folder (including its descendants).
+ * @brief Native window host for the WebEngine library page.
  */
-class LibraryWindow : public QWidget
+class LibraryWindow : public FramelessWindow
 {
     Q_OBJECT
 public:
@@ -27,15 +26,12 @@ public:
     explicit LibraryWindow(QWidget *parent = nullptr);
 
     /**
-     * @brief Replaces the visible folder tree and note rows.
+     * @brief Replaces the visible note list.
      */
     void setNotes(const QList<Note> &notes);
 
     /**
-     * @brief Refreshes a note's stored copy and any visible row after a save.
-     *
-     * Location changes rebuild the folder tree; otherwise only the visible row
-     * labels and color dot are updated so debounced saves stay cheap.
+     * @brief Replaces a note by id or appends it, then refreshes the page.
      */
     void updateNote(const Note &note);
 
@@ -51,42 +47,18 @@ signals:
     void deleteRequested(const QString &id);
 
 protected:
-    /**
-     * @brief Paints the window shadow and white card.
-     */
-    void paintEvent(QPaintEvent *event) override;
+    void showEvent(QShowEvent *event) override;
+    void hideEvent(QHideEvent *event) override;
+    void closeEvent(QCloseEvent *event) override;
 
 private:
-    /**
-     * @brief Builds the folder tree from the current notes and restores the
-     *        previous selection when the folder still exists.
-     */
-    void rebuildFolderTree();
+    friend class LibraryBridge;
 
-    /**
-     * @brief Filters the note rows by the selected folder tree item.
-     */
-    void applyFolderFilter();
-
-    /**
-     * @brief Hides and schedules deletion of all current note rows.
-     */
-    void clearRows();
-
-    /**
-     * @brief Rebuilds the right-hand rows for the supplied notes.
-     */
-    void setVisibleNotes(const QList<Note> &notes);
-
-    /**
-     * @brief Builds one library note row.
-     */
-    QWidget *createRow(const Note &note);
+    static QJsonObject summaryJson(const Note &note);
+    QJsonObject notesPayload() const;
+    void pushNoteUpdated(const Note &note);
 
     QList<Note> m_notes;
-    QHash<QString, QWidget *> m_rowById;
-    QTreeWidget *m_folderTree = nullptr;
-    QVBoxLayout *m_rowsLayout = nullptr;
-    QLabel *m_countLabel = nullptr;
-    QLabel *m_emptyLabel = nullptr;
+    QWebEngineView *m_view = nullptr;
+    LibraryBridge *m_bridge = nullptr;
 };
