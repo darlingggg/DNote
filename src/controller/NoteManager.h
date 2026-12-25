@@ -7,16 +7,11 @@
 #include <QList>
 #include <QObject>
 
-class AiController;
 class DockRail;
 class LibraryWindow;
-class MemoryExtractor;
-class MemoryRecall;
-class MemoryStore;
 class NoteStore;
 class NoteWindow;
 class PreferencesWindow;
-class RecallWindow;
 class ReminderScheduler;
 class Settings;
 class Toast;
@@ -44,11 +39,6 @@ public:
      * @brief Loads notes and opens the active note windows.
      */
     void load();
-
-    /**
-     * @brief Silently starts organizing pending memories after app startup.
-     */
-    void startMemoryExtractionOnStartup();
 
     /**
      * @brief Creates and opens a new note.
@@ -88,11 +78,6 @@ public:
      * @brief Opens or raises preferences.
      */
     void showPreferences();
-
-    /**
-     * @brief Opens or raises the memory recall window and focuses its input.
-     */
-    void showRecall();
 
     /**
      * @brief Opens the Markdown import dialog and starts a batch import.
@@ -150,7 +135,7 @@ public:
     void restoreNote(const QString &id);
 
     /**
-     * @brief Shows, restores or expands a note by ID and hides the recall window.
+     * @brief Shows, restores or expands a note by ID.
      */
     bool openNoteById(const QString &id);
 
@@ -203,21 +188,6 @@ public:
      */
     int libraryCount() const;
 
-    /**
-     * @brief Returns the AI controller shared by note windows.
-     */
-    AiController *aiController() const { return m_aiController; }
-
-    /**
-     * @brief Returns the silent memory extractor used for Ctrl+S and exit.
-     */
-    MemoryExtractor *memoryExtractor() const { return m_memoryExtractor; }
-
-    /**
-     * @brief Returns the memory recall controller used by the recall window.
-     */
-    MemoryRecall *memoryRecall() const { return m_memoryRecall; }
-
 signals:
     /**
      * @brief Emitted when shortcut preferences change.
@@ -225,11 +195,6 @@ signals:
     void shortcutsChanged(const QKeySequence &newShortcut,
                           const QKeySequence &showAllShortcut,
                           const QKeySequence &hideAllShortcut);
-
-    /**
-     * @brief Emitted when the global recall shortcut changes.
-     */
-    void recallShortcutChanged(const QKeySequence &shortcut);
 
     /**
      * @brief Emitted when active/library counts change.
@@ -308,14 +273,10 @@ private:
     void closeWindow(const QString &id, bool allowClose = true);
 
     void onSaveRequested(const Note &note);
-    void onManualSaveRequested(const QString &id);
     void onHideRequested(const QString &id);
     void onStoreRequested(const QString &id);
     void onReminderDue(const QString &id);
     void onDragFinished(const QString &id, const QPoint &globalPosition);
-    void organizeMemories();
-    void updateMemoryStatus();
-    void onRecallQuestion(const QString &question);
 
     enum class TransferDirection {
         Import,
@@ -340,11 +301,6 @@ private:
 
     NoteStore *m_store = nullptr;
     Settings *m_settings = nullptr;
-    AiController *m_aiController = nullptr;
-    MemoryStore *m_memoryStore = nullptr;
-    MemoryExtractor *m_memoryExtractor = nullptr;
-    MemoryRecall *m_memoryRecall = nullptr;
-    RecallWindow *m_recallWindow = nullptr;
     QList<Note> m_notes;
     QHash<QString, NoteWindow *> m_windows;
     QHash<QString, DockRail *> m_dockRails;

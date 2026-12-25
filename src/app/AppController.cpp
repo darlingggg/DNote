@@ -36,11 +36,6 @@ void AppController::start()
                 if (!m_preferencesVisible)
                     restartHotkeys();
             });
-    connect(m_manager, &NoteManager::recallShortcutChanged, this,
-            [this](const QKeySequence &) {
-                if (!m_preferencesVisible)
-                    restartHotkeys();
-            });
     connect(m_manager, &NoteManager::preferencesVisibilityChanged, this, [this](bool visible) {
         m_preferencesVisible = visible;
         if (!m_hotkey)
@@ -55,7 +50,6 @@ void AppController::start()
 
     m_tray = new TrayController(this);
     connect(m_tray, &TrayController::preferencesRequested, m_manager, &NoteManager::showPreferences);
-    connect(m_tray, &TrayController::recallRequested, m_manager, &NoteManager::showRecall);
     connect(m_tray, &TrayController::newNoteRequested, m_manager, [this] { m_manager->showNewNoteDialog(); });
     connect(m_tray, &TrayController::showAllRequested, m_manager, &NoteManager::showAll);
     connect(m_tray, &TrayController::hideAllRequested, m_manager, &NoteManager::hideAll);
@@ -74,7 +68,6 @@ void AppController::start()
     m_hotkey = createGlobalHotkey(this);
     connect(m_hotkey, &GlobalHotkey::triggered, this, &AppController::handleCommand);
     restartHotkeys();
-    m_manager->startMemoryExtractionOnStartup();
 }
 
 void AppController::restartHotkeys()
@@ -86,7 +79,6 @@ void AppController::restartHotkeys()
     bindings.insert(QStringLiteral("new"), m_settings->newShortcut());
     bindings.insert(QStringLiteral("show-all"), m_settings->showAllShortcut());
     bindings.insert(QStringLiteral("hide-all"), m_settings->hideAllShortcut());
-    bindings.insert(QStringLiteral("recall"), m_settings->recallShortcut());
     if (!m_hotkey->start(bindings))
         qWarning() << "DNote: global shortcuts unavailable" << m_hotkey->lastError();
 }

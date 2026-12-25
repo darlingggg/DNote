@@ -1,6 +1,5 @@
 #include "NoteStore.h"
 
-#include "MemoryFtsSchema.h"
 #include "SqliteConnection.h"
 #include "util/Paths.h"
 
@@ -102,37 +101,6 @@ QString metaSchemaSql()
         ")");
 }
 
-QStringList memorySchemaStatements()
-{
-    return {
-        QStringLiteral(
-            "CREATE TABLE IF NOT EXISTS note_processing ("
-            "note_id TEXT PRIMARY KEY NOT NULL,"
-            "extracted_hash TEXT NOT NULL DEFAULT '',"
-            "extracted_at TEXT NOT NULL DEFAULT '',"
-            "extractor_version INTEGER NOT NULL DEFAULT 0,"
-            "last_error TEXT NOT NULL DEFAULT '',"
-            "last_attempt_at TEXT NOT NULL DEFAULT '',"
-            "FOREIGN KEY(note_id) REFERENCES notes(id) ON DELETE CASCADE"
-            ")"),
-        QStringLiteral(
-            "CREATE TABLE IF NOT EXISTS memories ("
-            "id TEXT PRIMARY KEY NOT NULL,"
-            "note_id TEXT NOT NULL,"
-            "kind TEXT NOT NULL,"
-            "title TEXT NOT NULL,"
-            "content TEXT NOT NULL,"
-            "event_time TEXT NOT NULL DEFAULT '',"
-            "keywords_json TEXT NOT NULL DEFAULT '[]',"
-            "source_hash TEXT NOT NULL,"
-            "created_at TEXT NOT NULL,"
-            "FOREIGN KEY(note_id) REFERENCES notes(id) ON DELETE CASCADE"
-            ")"),
-        QStringLiteral(
-            "CREATE INDEX IF NOT EXISTS idx_memories_note_id ON memories(note_id)"),
-    };
-}
-
 constexpr auto kLegacyBackupPendingKey = "legacy_backup_pending";
 
 const QString kNoteColumns = QStringLiteral(
@@ -147,25 +115,6 @@ bool execute(QSqlDatabase &db, const QString &sql, const QString &context, QStri
     if (!query.exec(sql)) {
         setError(error, QStringLiteral("%1: %2").arg(context, query.lastError().text()));
         return false;
-    }
-    return true;
-}
-
-bool ensureMemorySchema(QSqlDatabase &db, QString *error)
-{
-    for (const QString &sql : memorySchemaStatements()) {
-        if (!execute(db, sql, QStringLiteral("无法创建记忆表"), error))
-            return false;
-    }
-    return true;
-}
-
-bool tryEnsureMemoryFts(QSqlDatabase &db)
-{
-    for (const QString &sql : memoryFtsSchemaStatements()) {
-        QSqlQuery query(db);
-        if (!query.exec(sql))
-            return false;
     }
     return true;
 }
@@ -194,8 +143,7 @@ bool upsertNote(QSqlDatabase &db, const Note &note, QString *error)
 {
     const QJsonObject object = note.toJson();
     QSqlQuery query(db);
-    // Upsert in place so references from note_processing/memories keep their
-    // foreign key target; INSERT OR REPLACE deletes the row and cascades.
+    // Update in place to preserve foreign key references in existing databases.
     query.prepare(QStringLiteral(
         "INSERT INTO notes ("
         "id, color, custom_color, font_family, font_point_size, layout_version, "
@@ -454,9 +402,6 @@ bool ensureSchema(const NoteStore &store, QSqlDatabase &db, QString *error)
             if (!execute(db, metaSchemaSql(), QStringLiteral("无法创建元数据表"), error))
                 return false;
         }
-        if (!ensureMemorySchema(db, error))
-            return false;
-        tryEnsureMemoryFts(db);
         return true;
     }
     if (version >= 1 && version <= 3) {
@@ -482,11 +427,6 @@ bool ensureSchema(const NoteStore &store, QSqlDatabase &db, QString *error)
                                .arg(db.lastError().text()));
             return false;
         }
-        if (!ensureMemorySchema(db, error)) {
-            db.rollback();
-            return false;
-        }
-        tryEnsureMemoryFts(db);
         if (!migrateNotesToLibrarySchema(db, error)) {
             db.rollback();
             return false;
@@ -517,12 +457,10 @@ bool ensureSchema(const NoteStore &store, QSqlDatabase &db, QString *error)
         return false;
     }
     if (!execute(db, schemaSql(), QStringLiteral("无法创建 notes 表"), error)
-        || !execute(db, metaSchemaSql(), QStringLiteral("无法创建元数据表"), error)
-        || !ensureMemorySchema(db, error)) {
+        || !execute(db, metaSchemaSql(), QStringLiteral("无法创建元数据表"), error)) {
         db.rollback();
         return false;
     }
-    tryEnsureMemoryFts(db);
     for (const Note &note : legacyNotes) {
         if (!upsertNote(db, note, error)) {
             db.rollback();

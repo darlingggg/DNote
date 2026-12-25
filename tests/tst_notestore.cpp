@@ -1,6 +1,7 @@
 #include <QtTest>
 
 #include "NoteStore.h"
+#include "SqliteConnection.h"
 
 #include <QFile>
 #include <QDir>
@@ -31,6 +32,22 @@ class TestNoteStore : public QObject
 {
     Q_OBJECT
 private slots:
+    void newDatabaseContainsOnlyNoteTables()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        NoteStore store(directory.path());
+        QString error;
+        QVERIFY(store.loadAll(&error).isEmpty());
+        QVERIFY2(error.isEmpty(), qPrintable(error));
+
+        SqliteConnection connection(store.databasePath(), &error);
+        QVERIFY2(connection.isOpen(), qPrintable(error));
+        QStringList tables = connection.db().tables();
+        tables.sort();
+        QCOMPARE(tables, QStringList({QStringLiteral("notes"), QStringLiteral("store_meta")}));
+    }
+
     void roundTrip()
     {
         QTemporaryDir directory;
@@ -161,6 +178,10 @@ private slots:
                 QVERIFY2(insert.exec(), qPrintable(insert.lastError().text()));
             }
             QVERIFY(query.exec(QStringLiteral("PRAGMA user_version = 3")));
+            // Extra tables from an older installation must survive migration.
+            QVERIFY(query.exec(QStringLiteral(
+                "CREATE TABLE legacy_data (note_id TEXT REFERENCES notes(id) ON DELETE CASCADE)")));
+            QVERIFY(query.exec(QStringLiteral("INSERT INTO legacy_data SELECT id FROM notes")));
             db.close();
         }
         QSqlDatabase::removeDatabase(connectionName);
@@ -190,6 +211,10 @@ private slots:
             QVERIFY(query.exec(QStringLiteral("PRAGMA user_version")));
             QVERIFY(query.next());
             QCOMPARE(query.value(0).toInt(), 4);
+            query.finish();
+            QVERIFY(query.exec(QStringLiteral("SELECT COUNT(*) FROM legacy_data JOIN notes ON note_id = id")));
+            QVERIFY(query.next());
+            QCOMPARE(query.value(0).toInt(), 2);
             query.finish();
             QVERIFY(query.exec(QStringLiteral("PRAGMA table_info(notes)")));
             QStringList columns;

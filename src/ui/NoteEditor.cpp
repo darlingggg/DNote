@@ -5016,6 +5016,10 @@ void NoteEditor::keyPressEvent(QKeyEvent *event)
             toggleBold();
             event->accept();
             return;
+        case Qt::Key_I:
+            toggleItalic();
+            event->accept();
+            return;
         case Qt::Key_U:
             toggleUnderline();
             event->accept();

@@ -6,13 +6,12 @@
 #include <QApplication>
 #include <QButtonGroup>
 #include <QCheckBox>
-#include <QComboBox>
-#include <QDebug>
 #include <QFrame>
 #include <QFontDialog>
 #include <QHBoxLayout>
 #include <QKeySequenceEdit>
 #include <QLabel>
+#include <QList>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPushButton>
@@ -90,6 +89,7 @@ const QList<QKeySequence> &reservedLocalShortcuts()
         QKeySequence(QStringLiteral("Ctrl+Y")),
         QKeySequence(QStringLiteral("Ctrl+A")),
         QKeySequence(QStringLiteral("Ctrl+B")),
+        QKeySequence(QStringLiteral("Ctrl+I")),
         QKeySequence(QStringLiteral("Ctrl+U")),
         QKeySequence(QStringLiteral("Ctrl+K")),
         QKeySequence(QStringLiteral("Ctrl+F")),
@@ -204,10 +204,9 @@ PreferencesWindow::PreferencesWindow(QWidget *parent)
     m_shortcutTab = new QPushButton(QStringLiteral("快捷键"), tabs);
     m_generalTab = new QPushButton(QStringLiteral("通用"), tabs);
     m_dataTab = new QPushButton(QStringLiteral("数据"), tabs);
-    m_aiTab = new QPushButton(QStringLiteral("AI"), tabs);
     auto *group = new QButtonGroup(this);
     group->setExclusive(true);
-    for (auto *button : {m_shortcutTab, m_generalTab, m_dataTab, m_aiTab}) {
+    for (auto *button : {m_shortcutTab, m_generalTab, m_dataTab}) {
         button->setCheckable(true);
         button->setCursor(Qt::PointingHandCursor);
         button->setStyleSheet(QStringLiteral(
@@ -226,21 +225,15 @@ PreferencesWindow::PreferencesWindow(QWidget *parent)
     m_stack->addWidget(buildShortcutsPage());
     m_stack->addWidget(buildGeneralPage());
     m_stack->addWidget(buildDataPage());
-    m_stack->addWidget(buildAiPage());
     cardLayout->addSpacing(16);
     cardLayout->addWidget(m_stack, 1);
 
     connect(m_shortcutTab, &QPushButton::clicked, this, [this] { m_stack->setCurrentIndex(0); });
     connect(m_generalTab, &QPushButton::clicked, this, [this] { m_stack->setCurrentIndex(1); });
     connect(m_dataTab, &QPushButton::clicked, this, [this] { m_stack->setCurrentIndex(2); });
-    connect(m_aiTab, &QPushButton::clicked, this, [this] { m_stack->setCurrentIndex(3); });
 
     outer->addWidget(card);
     setDefaultFontFamily(QString());
-    setRecallShortcut(QKeySequence(QStringLiteral("Ctrl+I")));
-    setAiShortcuts(QKeySequence(QStringLiteral("Alt+4")),
-                   QKeySequence(QStringLiteral("Alt+5")));
-    setMemoryEnabled(true);
 }
 
 QWidget *PreferencesWindow::buildShortcutsPage()
@@ -303,14 +296,10 @@ QWidget *PreferencesWindow::buildShortcutsPage()
     m_showAllEdit->setObjectName(QStringLiteral("showAllShortcutEdit"));
     addRow(QStringLiteral("隐藏所有便签"), &m_hideAllEdit);
     m_hideAllEdit->setObjectName(QStringLiteral("hideAllShortcutEdit"));
-    addRow(QStringLiteral("回忆便签"), &m_recallEdit);
-    m_recallEdit->setObjectName(QStringLiteral("recallShortcutEdit"));
 
     connect(m_newEdit, &QKeySequenceEdit::keySequenceChanged, this, &PreferencesWindow::emitShortcuts);
     connect(m_showAllEdit, &QKeySequenceEdit::keySequenceChanged, this, &PreferencesWindow::emitShortcuts);
     connect(m_hideAllEdit, &QKeySequenceEdit::keySequenceChanged, this, &PreferencesWindow::emitShortcuts);
-    connect(m_recallEdit, &QKeySequenceEdit::keySequenceChanged, this,
-            &PreferencesWindow::emitRecallShortcut);
 
     layout->addWidget(table);
 
@@ -325,7 +314,6 @@ QWidget *PreferencesWindow::buildShortcutsPage()
         setShortcuts(QKeySequence(QStringLiteral("Alt+1")),
                      QKeySequence(QStringLiteral("Alt+2")),
                      QKeySequence(QStringLiteral("Alt+3")));
-        setRecallShortcut(QKeySequence(QStringLiteral("Ctrl+I")));
         emit restoreDefaultsRequested();
     });
     bottom->addWidget(restore);
@@ -438,7 +426,7 @@ QWidget *PreferencesWindow::buildDataPage()
     auto *title = new QLabel(QStringLiteral("数据保存在这台电脑"), card);
     title->setStyleSheet(QStringLiteral("color: #2B2B2B; font-size: 15px; font-weight: 600;"));
     auto *desc = new QLabel(
-        QStringLiteral("便签数据库保存在这台电脑；启用 AI 功能或便签记忆时，所选文本或便签正文会发送到 OpenCode 配置的 AI 提供方。"),
+        QStringLiteral("打开数据目录可查看便签数据库和附件。"),
         card);
     desc->setWordWrap(true);
     desc->setStyleSheet(QStringLiteral("color: #7A7A7A; font-size: 11px;"));
@@ -474,160 +462,6 @@ QWidget *PreferencesWindow::buildDataPage()
     return page;
 }
 
-QWidget *PreferencesWindow::buildAiPage()
-{
-    auto *page = new QWidget;
-    page->setStyleSheet(QStringLiteral("background: transparent;"));
-    auto *layout = new QVBoxLayout(page);
-    layout->setContentsMargins(0, 0, 0, 0);
-    layout->setSpacing(12);
-
-    auto *card = new QFrame(page);
-    card->setStyleSheet(QStringLiteral(
-        "QFrame { background: #FDFDFC; border: 1px solid rgba(0,0,0,0.09); border-radius: 10px; }"));
-    auto *cardLayout = new QVBoxLayout(card);
-    cardLayout->setContentsMargins(20, 18, 20, 16);
-    cardLayout->setSpacing(10);
-
-    const QString comboStyle = QStringLiteral(
-        "QComboBox { border: 1px solid rgba(0,0,0,0.10); background: #FDFDFC; border-radius: 7px; "
-        "padding: 5px 10px; color: #2B2B2B; min-width: 220px; }"
-        "QComboBox:disabled { color: #9A9A9A; }");
-
-    auto addComboRow = [card, cardLayout, &comboStyle](const QString &name,
-                                                       const QString &objectName) {
-        auto *row = new QHBoxLayout;
-        auto *label = new QLabel(name, card);
-        label->setStyleSheet(QStringLiteral("color: #2B2B2B; font-size: 14px;"));
-        row->addWidget(label, 1);
-        auto *combo = new QComboBox(card);
-        combo->setObjectName(objectName);
-        combo->setCursor(Qt::PointingHandCursor);
-        combo->setStyleSheet(comboStyle);
-        row->addWidget(combo);
-        cardLayout->addLayout(row);
-        return combo;
-    };
-    m_aiProviderCombo = addComboRow(QStringLiteral("OpenCode 提供方"),
-                                    QStringLiteral("aiProviderCombo"));
-    m_aiModelCombo = addComboRow(QStringLiteral("模型"), QStringLiteral("aiModelCombo"));
-
-    m_aiStatusLabel = new QLabel(QStringLiteral("只读读取 OpenCode 配置，API Key 不由 DNote 保存。"), card);
-    m_aiStatusLabel->setObjectName(QStringLiteral("aiStatusLabel"));
-    m_aiStatusLabel->setWordWrap(true);
-    m_aiStatusLabel->setStyleSheet(QStringLiteral("color: #7A7A7A; font-size: 11px;"));
-    cardLayout->addWidget(m_aiStatusLabel);
-
-    auto *line = new QFrame(card);
-    line->setFrameShape(QFrame::HLine);
-    line->setStyleSheet(QStringLiteral("QFrame { color: rgba(0,0,0,0.07); }"));
-    cardLayout->addWidget(line);
-
-    auto *shortcutTitle = new QLabel(QStringLiteral("划词快捷键（仅当前激活便签）"), card);
-    shortcutTitle->setStyleSheet(QStringLiteral("color: #2B2B2B; font-size: 12px; font-weight: 600;"));
-    cardLayout->addWidget(shortcutTitle);
-
-    auto addShortcutRow = [card, cardLayout](const QString &name, const QString &objectName,
-                                             QKeySequenceEdit **editOut) {
-        auto *row = new QWidget(card);
-        row->setFixedHeight(44);
-        auto *rowLayout = new QHBoxLayout(row);
-        rowLayout->setContentsMargins(0, 0, 0, 0);
-        auto *label = new QLabel(name, row);
-        label->setStyleSheet(QStringLiteral("color: #2B2B2B; font-size: 14px;"));
-        rowLayout->addWidget(label, 1);
-        auto *edit = new QKeySequenceEdit(row);
-        edit->setObjectName(objectName);
-        edit->setMaximumSequenceLength(1);
-        edit->setFixedWidth(210);
-        edit->setMinimumHeight(32);
-        edit->setStyleSheet(QStringLiteral(
-            "QKeySequenceEdit { border: none; background: rgba(0,0,0,0.055); border-radius: 8px; padding: 6px 12px; color: #2B2B2B; }"
-            "QKeySequenceEdit QLineEdit { border: none; background: transparent; color: #2B2B2B; }"));
-        QPalette editPalette = edit->palette();
-        editPalette.setColor(QPalette::Base, QColor(0, 0, 0, 14));
-        editPalette.setColor(QPalette::Text, QColor(QStringLiteral("#2B2B2B")));
-        editPalette.setColor(QPalette::Highlight, QColor(0, 0, 0, 35));
-        editPalette.setColor(QPalette::HighlightedText, QColor(QStringLiteral("#2B2B2B")));
-        edit->setPalette(editPalette);
-        rowLayout->addWidget(edit);
-        cardLayout->addWidget(row);
-        *editOut = edit;
-    };
-    addShortcutRow(QStringLiteral("翻译选中文本"), QStringLiteral("aiTranslateShortcutEdit"),
-                   &m_aiTranslateEdit);
-    addShortcutRow(QStringLiteral("翻译讲解选中文本"), QStringLiteral("aiExplainShortcutEdit"),
-                   &m_aiExplainEdit);
-
-    auto *hint = new QLabel(
-        QStringLiteral("选中文本后按快捷键触发；快捷键只在当前激活的便签窗口生效。"
-                       "API Key 实时从 OpenCode 配置读取，不写入 DNote 配置。"),
-        card);
-    hint->setWordWrap(true);
-    hint->setStyleSheet(QStringLiteral("color: #7A7A7A; font-size: 11px;"));
-    cardLayout->addWidget(hint);
-
-    auto *memoryLine = new QFrame(card);
-    memoryLine->setFrameShape(QFrame::HLine);
-    memoryLine->setStyleSheet(QStringLiteral("QFrame { color: rgba(0,0,0,0.07); }"));
-    cardLayout->addWidget(memoryLine);
-
-    m_memoryCheckbox = new QCheckBox(
-        QStringLiteral("自动整理便签记忆（Ctrl+S/启动静默抽取，正文发送给所选 AI 模型）"), card);
-    m_memoryCheckbox->setObjectName(QStringLiteral("memoryEnabledCheckbox"));
-    m_memoryCheckbox->setCursor(Qt::PointingHandCursor);
-    m_memoryCheckbox->setStyleSheet(QStringLiteral("color: #2B2B2B; font-size: 13px;"));
-    cardLayout->addWidget(m_memoryCheckbox);
-
-    auto *memoryRow = new QHBoxLayout;
-    m_memoryStatusLabel = new QLabel(QStringLiteral("已整理 0 篇 · 待整理 0 篇"), card);
-    m_memoryStatusLabel->setObjectName(QStringLiteral("memoryStatusLabel"));
-    m_memoryStatusLabel->setWordWrap(true);
-    m_memoryStatusLabel->setStyleSheet(QStringLiteral("color: #7A7A7A; font-size: 11px;"));
-    memoryRow->addWidget(m_memoryStatusLabel, 1);
-    m_organizeMemoryButton = new QPushButton(QStringLiteral("立即整理"), card);
-    m_organizeMemoryButton->setObjectName(QStringLiteral("organizeMemoryButton"));
-    m_organizeMemoryButton->setCursor(Qt::PointingHandCursor);
-    m_organizeMemoryButton->setStyleSheet(QStringLiteral(
-        "QPushButton { border: 1px solid rgba(0,0,0,0.10); background: #FDFDFC; border-radius: 7px; "
-        "padding: 6px 12px; color: #2B2B2B; }"
-        "QPushButton:hover { background: rgba(0,0,0,0.04); }"
-        "QPushButton:disabled { color: #B0B0B0; }"));
-    memoryRow->addWidget(m_organizeMemoryButton);
-    cardLayout->addLayout(memoryRow);
-
-    layout->addWidget(card);
-    layout->addStretch(1);
-
-    connect(m_aiProviderCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
-            [this](int) {
-                if (m_updating)
-                    return;
-                const QString providerId = m_aiProviderCombo->currentData().toString();
-                m_updating = true;
-                populateAiModels(providerId, QString());
-                m_updating = false;
-                emitAiSelection();
-            });
-    connect(m_aiModelCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
-            [this](int) {
-                if (!m_updating)
-                    emitAiSelection();
-            });
-    connect(m_aiTranslateEdit, &QKeySequenceEdit::keySequenceChanged, this,
-            &PreferencesWindow::emitAiShortcuts);
-    connect(m_aiExplainEdit, &QKeySequenceEdit::keySequenceChanged, this,
-            &PreferencesWindow::emitAiShortcuts);
-    connect(m_memoryCheckbox, &QCheckBox::toggled, this, [this](bool enabled) {
-        if (m_organizeMemoryButton)
-            m_organizeMemoryButton->setEnabled(enabled);
-        emit memoryEnabledChanged(enabled);
-    });
-    connect(m_organizeMemoryButton, &QPushButton::clicked, this,
-            &PreferencesWindow::organizeMemoryRequested);
-    return page;
-}
-
 void PreferencesWindow::setShortcuts(const QKeySequence &newShortcut,
                                      const QKeySequence &showAllShortcut,
                                      const QKeySequence &hideAllShortcut)
@@ -639,15 +473,6 @@ void PreferencesWindow::setShortcuts(const QKeySequence &newShortcut,
     m_acceptedNew = newShortcut;
     m_acceptedShowAll = showAllShortcut;
     m_acceptedHideAll = hideAllShortcut;
-    m_updating = false;
-}
-
-void PreferencesWindow::setRecallShortcut(const QKeySequence &shortcut)
-{
-    m_updating = true;
-    if (m_recallEdit)
-        m_recallEdit->setKeySequence(shortcut);
-    m_acceptedRecall = shortcut;
     m_updating = false;
 }
 
@@ -687,21 +512,18 @@ void PreferencesWindow::emitShortcuts()
     // One combination can drive only one action: a second XGrabKey on the same
     // key fails silently, so reject the change instead of losing an action.
     QKeySequenceEdit *conflict = nullptr;
-    const QList<QKeySequence> aiShortcuts{m_acceptedAiTranslate, m_acceptedAiExplain};
-    const QList<QKeySequence> localShortcuts = reservedLocalShortcuts();
+    const auto &localShortcuts = reservedLocalShortcuts();
     if (!newShortcut.isEmpty()
         && (!hasRequiredShortcutModifier(newShortcut) || newShortcut == showAll
-            || newShortcut == hideAll || newShortcut == m_acceptedRecall
-            || aiShortcuts.contains(newShortcut) || localShortcuts.contains(newShortcut)))
+            || newShortcut == hideAll || localShortcuts.contains(newShortcut)))
         conflict = m_newEdit;
     else if (!showAll.isEmpty()
              && (!hasRequiredShortcutModifier(showAll) || showAll == hideAll
-                 || showAll == m_acceptedRecall || aiShortcuts.contains(showAll)
                  || localShortcuts.contains(showAll)))
         conflict = m_showAllEdit;
     else if (!hideAll.isEmpty()
-             && (!hasRequiredShortcutModifier(hideAll) || hideAll == m_acceptedRecall
-                 || aiShortcuts.contains(hideAll) || localShortcuts.contains(hideAll)))
+             && (!hasRequiredShortcutModifier(hideAll)
+                 || localShortcuts.contains(hideAll)))
         conflict = m_hideAllEdit;
     if (conflict) {
         const QKeySequence rejected = conflict == m_newEdit ? newShortcut
@@ -716,177 +538,6 @@ void PreferencesWindow::emitShortcuts()
     m_acceptedShowAll = showAll;
     m_acceptedHideAll = hideAll;
     emit shortcutsChanged(newShortcut, showAll, hideAll);
-}
-
-void PreferencesWindow::setAiShortcuts(const QKeySequence &translateShortcut,
-                                       const QKeySequence &explainShortcut)
-{
-    m_updating = true;
-    if (m_aiTranslateEdit)
-        m_aiTranslateEdit->setKeySequence(translateShortcut);
-    if (m_aiExplainEdit)
-        m_aiExplainEdit->setKeySequence(explainShortcut);
-    m_acceptedAiTranslate = translateShortcut;
-    m_acceptedAiExplain = explainShortcut;
-    m_updating = false;
-}
-
-void PreferencesWindow::setAiProviders(const QList<OpenCodeProvider> &providers,
-                                       const QString &providerId, const QString &modelId,
-                                       const QString &errorMessage)
-{
-    if (!m_aiProviderCombo || !m_aiModelCombo || !m_aiStatusLabel)
-        return;
-    m_updating = true;
-    m_aiProviders = providers;
-    // The UI only needs non-sensitive identifiers; never retain API keys there.
-    for (OpenCodeProvider &provider : m_aiProviders)
-        provider.apiKey.clear();
-    m_aiProviderCombo->clear();
-    for (const OpenCodeProvider &provider : providers) {
-        const QString label = provider.displayName == provider.id
-            ? provider.id
-            : QStringLiteral("%1 (%2)").arg(provider.displayName, provider.id);
-        m_aiProviderCombo->addItem(label, provider.id);
-    }
-    int providerIndex = m_aiProviderCombo->findData(providerId);
-    if (providerIndex < 0 && m_aiProviderCombo->count() > 0)
-        providerIndex = 0;
-    if (providerIndex >= 0)
-        m_aiProviderCombo->setCurrentIndex(providerIndex);
-    const QString effectiveProvider = m_aiProviderCombo->currentData().toString();
-    populateAiModels(effectiveProvider, modelId);
-    m_aiProviderCombo->setEnabled(!providers.isEmpty());
-    m_aiModelCombo->setEnabled(!providers.isEmpty() && m_aiModelCombo->count() > 0);
-    if (!errorMessage.isEmpty()) {
-        m_aiStatusLabel->setText(errorMessage);
-    } else if (providers.isEmpty()) {
-        m_aiStatusLabel->setText(
-            QStringLiteral("未在 OpenCode 配置中找到可用的 OpenAI 兼容 provider。"));
-    } else {
-        m_aiStatusLabel->setText(
-            QStringLiteral("只读读取 OpenCode 配置；切换后立即保存所选 provider/model，Key 不由 DNote 保存。"));
-    }
-    m_updating = false;
-}
-
-void PreferencesWindow::setAiStatusMessage(const QString &message)
-{
-    if (m_aiStatusLabel)
-        m_aiStatusLabel->setText(message);
-}
-
-void PreferencesWindow::setMemoryEnabled(bool enabled)
-{
-    if (m_memoryCheckbox) {
-        const QSignalBlocker blocker(m_memoryCheckbox);
-        m_memoryCheckbox->setChecked(enabled);
-    }
-    if (m_organizeMemoryButton)
-        m_organizeMemoryButton->setEnabled(enabled);
-}
-
-void PreferencesWindow::setMemoryStatus(int extractedNotes, int pendingNotes,
-                                        const QString &lastError, bool organizing)
-{
-    if (!m_memoryStatusLabel)
-        return;
-    if (organizing) {
-        m_memoryStatusLabel->setText(QStringLiteral("正在整理..."));
-        return;
-    }
-    QString text = QStringLiteral("已整理 %1 篇 · 待整理 %2 篇")
-                       .arg(extractedNotes)
-                       .arg(pendingNotes);
-    if (!lastError.trimmed().isEmpty()) {
-        QString error = lastError.simplified();
-        if (error.size() > 120)
-            error = error.left(120) + QStringLiteral("…");
-        text += QStringLiteral("\n上次错误：%1").arg(error);
-    }
-    m_memoryStatusLabel->setText(text);
-}
-
-void PreferencesWindow::populateAiModels(const QString &providerId,
-                                         const QString &preferredModel)
-{
-    if (!m_aiModelCombo)
-        return;
-    m_aiModelCombo->clear();
-    for (const OpenCodeProvider &provider : m_aiProviders) {
-        if (provider.id != providerId)
-            continue;
-        for (const QString &model : provider.models)
-            m_aiModelCombo->addItem(model, model);
-        break;
-    }
-    int modelIndex = m_aiModelCombo->findData(preferredModel);
-    if (modelIndex < 0 && m_aiModelCombo->count() > 0)
-        modelIndex = 0;
-    if (modelIndex >= 0)
-        m_aiModelCombo->setCurrentIndex(modelIndex);
-}
-
-void PreferencesWindow::emitAiSelection()
-{
-    if (m_updating)
-        return;
-    const QString provider = m_aiProviderCombo ? m_aiProviderCombo->currentData().toString() : QString();
-    const QString model = m_aiModelCombo ? m_aiModelCombo->currentData().toString() : QString();
-    if (!provider.isEmpty() && !model.isEmpty())
-        emit aiSelectionChanged(provider, model);
-}
-
-void PreferencesWindow::emitAiShortcuts()
-{
-    if (m_updating || !m_aiTranslateEdit || !m_aiExplainEdit)
-        return;
-    const QKeySequence translate = m_aiTranslateEdit->keySequence();
-    const QKeySequence explain = m_aiExplainEdit->keySequence();
-    const QList<QKeySequence> globalShortcuts{m_acceptedNew, m_acceptedShowAll,
-                                              m_acceptedHideAll, m_acceptedRecall};
-    const QList<QKeySequence> localShortcuts = reservedLocalShortcuts();
-    const bool translateConflict = !translate.isEmpty()
-        && (!hasRequiredShortcutModifier(translate) || translate == explain
-            || globalShortcuts.contains(translate) || localShortcuts.contains(translate));
-    const bool explainConflict = !explain.isEmpty()
-        && (!hasRequiredShortcutModifier(explain) || explain == translate
-            || globalShortcuts.contains(explain) || localShortcuts.contains(explain));
-    if (translateConflict || explainConflict) {
-        QKeySequenceEdit *focus = translateConflict ? m_aiTranslateEdit : m_aiExplainEdit;
-        m_updating = true;
-        m_aiTranslateEdit->setKeySequence(m_acceptedAiTranslate);
-        m_aiExplainEdit->setKeySequence(m_acceptedAiExplain);
-        m_updating = false;
-        QToolTip::showText(focus->mapToGlobal(QPoint(0, focus->height())),
-                           shortcutRejectMessage(focus == m_aiTranslateEdit ? translate : explain),
-                           focus);
-        return;
-    }
-    m_acceptedAiTranslate = translate;
-    m_acceptedAiExplain = explain;
-    emit aiShortcutsChanged(translate, explain);
-}
-
-void PreferencesWindow::emitRecallShortcut()
-{
-    if (m_updating || !m_recallEdit)
-        return;
-    const QKeySequence recall = m_recallEdit->keySequence();
-    const QList<QKeySequence> reserved{m_acceptedNew, m_acceptedShowAll,
-                                       m_acceptedHideAll, m_acceptedAiTranslate,
-                                       m_acceptedAiExplain};
-    const QList<QKeySequence> localShortcuts = reservedLocalShortcuts();
-    if (!recall.isEmpty()
-        && (!hasRequiredShortcutModifier(recall) || reserved.contains(recall)
-            || localShortcuts.contains(recall))) {
-        setRecallShortcut(m_acceptedRecall);
-        QToolTip::showText(m_recallEdit->mapToGlobal(QPoint(0, m_recallEdit->height())),
-                           shortcutRejectMessage(recall), m_recallEdit);
-        return;
-    }
-    m_acceptedRecall = recall;
-    emit recallShortcutChanged(recall);
 }
 
 void PreferencesWindow::paintEvent(QPaintEvent *)

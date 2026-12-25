@@ -22,16 +22,6 @@ QString dataRoot();
 QString configFile();
 
 /**
- * @brief Returns the OpenCode configuration path for the current platform.
- *
- * Both platforms honour XDG_CONFIG_HOME and OPENCODE_CONFIG /
- * OPENCODE_CONFIG_DIR (OpenCode's own overrides). The default global config
- * is ~/.config/opencode/opencode.json, including on Windows where OpenCode
- * uses the XDG layout under the user profile rather than %APPDATA%.
- */
-QString openCodeConfigPath();
-
-/**
  * @brief Creates a directory recursively, restricting permissions on POSIX.
  * @return true when the directory exists after the call.
  */

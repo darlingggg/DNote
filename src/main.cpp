@@ -40,11 +40,10 @@ int main(int argc, char *argv[])
                                            QStringLiteral("Import a Markdown folder into the note library"),
                                            QStringLiteral("directory"));
     QCommandLineOption preferencesOption(QStringLiteral("preferences"), QStringLiteral("Open preferences"));
-    QCommandLineOption recallOption(QStringLiteral("recall"), QStringLiteral("Open memory recall"));
     QCommandLineOption quitOption(QStringLiteral("quit"), QStringLiteral("Quit the running instance"));
     parser.addOptions({smokeOption, newOption, showAllOption, hideAllOption, toggleOption,
                        libraryOption, archiveOption, importLibraryOption,
-                       preferencesOption, recallOption, quitOption});
+                       preferencesOption, quitOption});
     parser.process(app);
 
     QString command;
@@ -66,8 +65,6 @@ int main(int argc, char *argv[])
     }
     else if (parser.isSet(preferencesOption))
         command = QStringLiteral("preferences");
-    else if (parser.isSet(recallOption))
-        command = QStringLiteral("recall");
     else if (parser.isSet(quitOption))
         command = QStringLiteral("quit");
 

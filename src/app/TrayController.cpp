@@ -27,7 +27,6 @@ bool TrayController::start()
         "QMenu::separator { height: 1px; background: rgba(0,0,0,0.08); margin: 5px 8px; }"));
 
     QAction *preferences = m_menu->addAction(QStringLiteral("偏好设置"));
-    QAction *recall = m_menu->addAction(QStringLiteral("回忆便签…"));
     m_menu->addSeparator();
     QAction *newNote = m_menu->addAction(QStringLiteral("新建便签"));
     QAction *showAll = m_menu->addAction(QStringLiteral("显示所有便签"));
@@ -42,7 +41,6 @@ bool TrayController::start()
     QAction *quit = m_menu->addAction(QStringLiteral("退出"));
 
     connect(preferences, &QAction::triggered, this, &TrayController::preferencesRequested);
-    connect(recall, &QAction::triggered, this, &TrayController::recallRequested);
     connect(newNote, &QAction::triggered, this, &TrayController::newNoteRequested);
     connect(showAll, &QAction::triggered, this, &TrayController::showAllRequested);
     connect(hideAll, &QAction::triggered, this, &TrayController::hideAllRequested);

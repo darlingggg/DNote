@@ -3,8 +3,6 @@
 #include "Paths.h"
 
 #include <QDir>
-#include <QFile>
-#include <QFileInfo>
 #include <QTemporaryDir>
 
 namespace {
@@ -76,46 +74,6 @@ private slots:
         QVERIFY(Paths::ensureDir(nested));
         QVERIFY(QDir(nested).exists());
         QVERIFY(!Paths::ensureDir(QString()));
-    }
-
-    void openCodeConfigPathUsesPlatformRules()
-    {
-        QTemporaryDir directory;
-        QVERIFY(directory.isValid());
-        const QString configBase = QDir(directory.path()).filePath(QStringLiteral("xdg"));
-        const QString explicitDir = QDir(directory.path()).filePath(QStringLiteral("opencode-dir"));
-
-        ScopedEnv explicitPath("OPENCODE_CONFIG");
-        ScopedEnv explicitConfigDir("OPENCODE_CONFIG_DIR");
-        ScopedEnv configHome("XDG_CONFIG_HOME");
-        qunsetenv("OPENCODE_CONFIG");
-        qunsetenv("OPENCODE_CONFIG_DIR");
-        qputenv("XDG_CONFIG_HOME", configBase.toUtf8());
-
-        // OpenCode uses ~/.config/opencode (or XDG_CONFIG_HOME/opencode) on
-        // Linux and Windows alike, so the default path follows the same rule.
-        const QString configFile =
-            QDir(configBase).filePath(QStringLiteral("opencode/opencode.json"));
-        QVERIFY(Paths::ensureDir(QFileInfo(configFile).absolutePath()));
-        QFile file(configFile);
-        QVERIFY(file.open(QIODevice::WriteOnly));
-        file.write("{}");
-        file.close();
-        QCOMPARE(Paths::openCodeConfigPath(), configFile);
-
-        const QString overridePath = QDir(directory.path()).filePath(QStringLiteral("custom.json"));
-        qputenv("OPENCODE_CONFIG", overridePath.toUtf8());
-        QCOMPARE(Paths::openCodeConfigPath(), QDir::cleanPath(overridePath));
-        qunsetenv("OPENCODE_CONFIG");
-
-        const QString dirConfig = QDir(explicitDir).filePath(QStringLiteral("opencode.json"));
-        QVERIFY(Paths::ensureDir(explicitDir));
-        QFile dirFile(dirConfig);
-        QVERIFY(dirFile.open(QIODevice::WriteOnly));
-        dirFile.write("{}");
-        dirFile.close();
-        qputenv("OPENCODE_CONFIG_DIR", explicitDir.toUtf8());
-        QCOMPARE(Paths::openCodeConfigPath(), dirConfig);
     }
 };
 

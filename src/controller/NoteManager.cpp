@@ -1,14 +1,9 @@
 #include "NoteManager.h"
 
-#include "AiController.h"
 #include "LibraryWindow.h"
 #include "DockRail.h"
 #include "ExportSelectionDialog.h"
 #include "MarkdownTransfer.h"
-#include "RecallWindow.h"
-#include "memory/MemoryExtractor.h"
-#include "memory/MemoryRecall.h"
-#include "memory/MemoryStore.h"
 #include "platform/Notification.h"
 #include "NewNoteLocationDialog.h"
 #include "NoteStore.h"
@@ -86,45 +81,11 @@ NoteManager::NoteManager(NoteStore *store, Settings *settings, QObject *parent)
     : QObject(parent)
     , m_store(store)
     , m_settings(settings)
-    , m_aiController(new AiController(this))
-    , m_memoryStore(new MemoryStore(m_store->databasePath()))
-    , m_memoryExtractor(new MemoryExtractor(m_memoryStore, this))
-    , m_memoryRecall(new MemoryRecall(m_memoryStore, this))
 {
-    connect(m_memoryExtractor, &MemoryExtractor::changed, this,
-            [this] { updateMemoryStatus(); });
-    connect(m_memoryExtractor, &MemoryExtractor::finished, this,
-            [this] { updateMemoryStatus(); });
-    connect(m_memoryRecall, &MemoryRecall::finished, this,
-            [this](quint64, const QString &answer) {
-                if (m_recallWindow && m_memoryRecall)
-                    m_recallWindow->showAnswer(answer, m_memoryRecall->sources());
-            });
-    connect(m_memoryRecall, &MemoryRecall::failed, this,
-            [this](quint64, AiError, const QString &message) {
-                if (m_recallWindow)
-                    m_recallWindow->showError(message);
-            });
 }
 
 NoteManager::~NoteManager()
 {
-    if (m_aiController)
-        m_aiController->cancelAll();
-    if (m_memoryExtractor) {
-        // Stop and join the extraction worker before releasing its store.
-        disconnect(m_memoryExtractor, nullptr, this, nullptr);
-        delete m_memoryExtractor;
-        m_memoryExtractor = nullptr;
-    }
-    if (m_memoryRecall) {
-        disconnect(m_memoryRecall, nullptr, this, nullptr);
-        m_memoryRecall->cancel();
-    }
-    delete m_recallWindow;
-    m_recallWindow = nullptr;
-    delete m_memoryStore;
-    m_memoryStore = nullptr;
     if (m_transferTimer)
         m_transferTimer->stop();
     if (m_transferDialog) {
@@ -154,12 +115,12 @@ void NoteManager::load()
                 "<ul>"
                 "<li>顶栏：拖动、换色、新建、置顶、提醒、隐藏、入库</li>"
                 "<li>托盘菜单：显示/隐藏全部、便签库、偏好设置、退出</li>"
-                "<li>全局快捷键：Alt+1 新建，Alt+2 显示全部，Alt+3 隐藏全部，Ctrl+I 回忆便签</li>"
+                "<li>全局快捷键：Alt+1 新建，Alt+2 显示全部，Alt+3 隐藏全部</li>"
                 "</ul>"
                 "<h2>编辑</h2>"
                 "<ul>"
                 "<li>直接输入，内容会自动保存</li>"
-                "<li>Ctrl+B / Ctrl+U 加粗、下划线</li>"
+                "<li>Ctrl+B / Ctrl+I / Ctrl+U 加粗、斜体、下划线</li>"
                 "<li>底部工具栏可切换标题、列表、待办、链接和图片</li>"
                 "</ul>"
                 "<p>完成后点顶栏 ✓ 入库，4 秒内可以撤销。</p>");
@@ -168,8 +129,8 @@ void NoteManager::load()
                 "让重要的事，始终留在眼前。\n"
                 "常用操作：顶栏拖动、换色、新建、置顶、提醒、隐藏、入库。\n"
                 "托盘菜单：显示/隐藏全部、便签库、偏好设置、退出。\n"
-                "全局快捷键：Alt+1 新建，Alt+2 显示全部，Alt+3 隐藏全部，Ctrl+I 回忆便签。\n"
-                "编辑：直接输入自动保存；Ctrl+B/U 加粗、下划线；底部工具栏可切换标题、列表、待办、链接和图片。\n"
+                "全局快捷键：Alt+1 新建，Alt+2 显示全部，Alt+3 隐藏全部。\n"
+                "编辑：直接输入自动保存；Ctrl+B/I/U 加粗、斜体、下划线；底部工具栏可切换标题、列表、待办、链接和图片。\n"
                 "完成后点顶栏 ✓ 入库，4 秒内可以撤销。");
         }
         note.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
@@ -364,9 +325,6 @@ NoteWindow *NoteManager::createWindow(Note &note)
     }
     auto *window = new NoteWindow(note);
     window->setDefaultFontFamily(m_settings->defaultFontFamily());
-    window->setAiController(m_aiController);
-    window->setAiShortcuts(m_settings->aiTranslateShortcut(),
-                           m_settings->aiExplainShortcut());
     const QString noteId = note.id;
     window->setAttachmentFileSaver([this, noteId](const QString &path) {
         QString error;
@@ -391,8 +349,6 @@ NoteWindow *NoteManager::createWindow(Note &note)
         return saved;
     });
     connect(window, &NoteWindow::saveRequested, this, &NoteManager::onSaveRequested);
-    connect(window, &NoteWindow::manualSaveRequested, this,
-            &NoteManager::onManualSaveRequested);
     connect(window, &NoteWindow::hideRequested, this, &NoteManager::onHideRequested);
     connect(window, &NoteWindow::storeRequested, this, &NoteManager::onStoreRequested);
     connect(window, &NoteWindow::collapseRequested, this, &NoteManager::collapseNote);
@@ -435,20 +391,6 @@ void NoteManager::onSaveRequested(const Note &note)
         m_libraryWindow->updateNote(*stored);
     updateCounts();
     updateReminders();
-}
-
-void NoteManager::onManualSaveRequested(const QString &id)
-{
-    NoteWindow *window = m_windows.value(id);
-    if (!window)
-        return;
-    window->flushSave();
-    if (!m_settings->memoryEnabled() || !m_memoryExtractor)
-        return;
-    const Note *note = findNote(id);
-    if (!note)
-        return;
-    m_memoryExtractor->extractNotes({*note});
 }
 
 void NoteManager::onHideRequested(const QString &id)
@@ -595,31 +537,6 @@ bool NoteManager::openNoteById(const QString &id)
     return m_windows.contains(id);
 }
 
-void NoteManager::showRecall()
-{
-    if (!m_recallWindow) {
-        m_recallWindow = new RecallWindow;
-        connect(m_recallWindow, &RecallWindow::questionSubmitted, this,
-                &NoteManager::onRecallQuestion);
-        connect(m_recallWindow, &RecallWindow::cancelRequested, this, [this] {
-            if (m_memoryRecall)
-                m_memoryRecall->cancel();
-        });
-        connect(m_recallWindow, &RecallWindow::openNoteRequested, this,
-                [this](const QString &id) { openNoteById(id); });
-    }
-    m_recallWindow->showWithFocus();
-}
-
-void NoteManager::onRecallQuestion(const QString &question)
-{
-    if (!m_memoryRecall)
-        return;
-    if (m_recallWindow)
-        m_recallWindow->showLoading();
-    m_memoryRecall->ask(question);
-}
-
 void NoteManager::collapseNote(const QString &id)
 {
     Note *note = findNote(id);
@@ -661,8 +578,6 @@ bool NoteManager::deleteNotePermanently(const QString &id)
         qWarning() << "DNote: delete failed:" << error;
         return false;
     }
-    if (m_memoryExtractor)
-        m_memoryExtractor->forgetNote(id);
     closeWindow(id, false);
     for (int i = 0; i < m_notes.size(); ++i) {
         if (m_notes.at(i).id == id) {
@@ -829,40 +744,8 @@ void NoteManager::showPreferences()
             const QKeySequence newShortcut(QStringLiteral("Alt+1"));
             const QKeySequence showAll(QStringLiteral("Alt+2"));
             const QKeySequence hideAll(QStringLiteral("Alt+3"));
-            const QKeySequence recall(QStringLiteral("Ctrl+I"));
-            const QKeySequence aiTranslate(QStringLiteral("Alt+4"));
-            const QKeySequence aiExplain(QStringLiteral("Alt+5"));
-            m_preferencesWindow->setAiShortcuts(aiTranslate, aiExplain);
-            m_preferencesWindow->setRecallShortcut(recall);
-            for (NoteWindow *window : m_windows)
-                window->setAiShortcuts(aiTranslate, aiExplain);
             emit shortcutsChanged(newShortcut, showAll, hideAll);
-            emit recallShortcutChanged(recall);
         });
-        connect(m_preferencesWindow, &PreferencesWindow::recallShortcutChanged, this,
-                [this](const QKeySequence &shortcut) {
-                    m_settings->setRecallShortcut(shortcut);
-                    emit recallShortcutChanged(shortcut);
-                });
-        connect(m_preferencesWindow, &PreferencesWindow::aiSelectionChanged, this,
-                [this](const QString &provider, const QString &model) {
-                    QString error;
-                    if (!m_aiController->saveSelection(provider, model, &error)) {
-                        qWarning() << "DNote: AI selection save failed:" << error;
-                        m_preferencesWindow->setAiStatusMessage(error);
-                        return;
-                    }
-                    m_preferencesWindow->setAiStatusMessage(
-                        QStringLiteral("只读读取 OpenCode 配置；切换后立即保存所选 "
-                                       "provider/model，Key 不由 DNote 保存。"));
-                });
-        connect(m_preferencesWindow, &PreferencesWindow::aiShortcutsChanged, this,
-                [this](const QKeySequence &translate, const QKeySequence &explain) {
-                    m_settings->setAiTranslateShortcut(translate);
-                    m_settings->setAiExplainShortcut(explain);
-                    for (NoteWindow *window : m_windows)
-                        window->setAiShortcuts(translate, explain);
-                });
         connect(m_preferencesWindow, &PreferencesWindow::openDataDirRequested, this, [] {
             QDesktopServices::openUrl(QUrl::fromLocalFile(Paths::dataRoot()));
         });
@@ -877,15 +760,6 @@ void NoteManager::showPreferences()
                 });
         connect(m_preferencesWindow, &PreferencesWindow::visibilityChanged, this,
                 &NoteManager::preferencesVisibilityChanged);
-        connect(m_preferencesWindow, &PreferencesWindow::memoryEnabledChanged, this,
-                [this](bool enabled) {
-                    m_settings->setMemoryEnabled(enabled);
-                    if (!enabled && m_memoryExtractor)
-                        m_memoryExtractor->cancelAll();
-                    updateMemoryStatus();
-                });
-        connect(m_preferencesWindow, &PreferencesWindow::organizeMemoryRequested, this,
-                &NoteManager::organizeMemories);
     }
     m_preferencesWindow->setShortcuts(m_settings->newShortcut(),
                                       m_settings->showAllShortcut(),
@@ -893,53 +767,9 @@ void NoteManager::showPreferences()
     m_preferencesWindow->setDockAtEdges(m_settings->dockAtEdges());
     m_preferencesWindow->setDefaultFontFamily(m_settings->defaultFontFamily());
     m_preferencesWindow->setDataCounts(activeCount(), libraryCount());
-    m_preferencesWindow->setAiShortcuts(m_settings->aiTranslateShortcut(),
-                                        m_settings->aiExplainShortcut());
-    m_preferencesWindow->setRecallShortcut(m_settings->recallShortcut());
-    m_preferencesWindow->setMemoryEnabled(m_settings->memoryEnabled());
-    updateMemoryStatus();
-
-    QString aiError;
-    const QList<OpenCodeProvider> providers = m_aiController->availableProviders(&aiError);
-    AiSelection aiSelection;
-    QString selectionError;
-    if (!m_aiController->selection(&aiSelection, &selectionError) && aiError.isEmpty())
-        aiError = selectionError;
-    if (!providers.isEmpty()) {
-        bool selectionChanged = false;
-        const OpenCodeProvider *matchingProvider = nullptr;
-        for (const OpenCodeProvider &provider : providers) {
-            if (provider.id == aiSelection.provider) {
-                matchingProvider = &provider;
-                break;
-            }
-        }
-        if (!matchingProvider) {
-            aiSelection.provider = providers.first().id;
-            aiSelection.model = providers.first().models.value(0);
-            selectionChanged = true;
-        } else if (!matchingProvider->models.contains(aiSelection.model)) {
-            aiSelection.provider = matchingProvider->id;
-            aiSelection.model = matchingProvider->models.value(0);
-            selectionChanged = true;
-        }
-        if (selectionChanged) {
-            QString saveError;
-            if (!m_aiController->saveSelection(aiSelection.provider, aiSelection.model,
-                                               &saveError)) {
-                aiError = saveError;
-            }
-        }
-    }
-    QList<OpenCodeProvider> uiProviders = providers;
-    for (OpenCodeProvider &provider : uiProviders)
-        provider.apiKey.clear();
-    m_preferencesWindow->setAiProviders(uiProviders, aiSelection.provider,
-                                        aiSelection.model, aiError);
     m_preferencesWindow->show();
     m_preferencesWindow->raise();
     m_preferencesWindow->activateWindow();
-    updateMemoryStatus();
 }
 
 void NoteManager::showImportMarkdownDialog()
@@ -1528,11 +1358,8 @@ void NoteManager::updateCounts()
 {
     const int active = activeCount();
     const int library = libraryCount();
-    if (m_preferencesWindow) {
+    if (m_preferencesWindow)
         m_preferencesWindow->setDataCounts(active, library);
-        if (m_preferencesWindow->isVisible())
-            updateMemoryStatus();
-    }
     emit dataCountsChanged(active, library);
 }
 
@@ -1584,41 +1411,7 @@ void NoteManager::quit()
     // Every window is closed, so no undo stack can restore a deleted image.
     for (Note &note : m_notes)
         reconcileAttachments(note);
-    if (m_memoryExtractor)
-        m_memoryExtractor->cancelAll();
     qApp->quit();
-}
-
-void NoteManager::startMemoryExtractionOnStartup()
-{
-    if (!m_settings->memoryEnabled() || !m_memoryExtractor || !m_memoryStore)
-        return;
-    if (m_memoryStore->pendingNotes(m_notes).isEmpty())
-        return;
-    m_memoryExtractor->extractNotes(m_notes);
-    updateMemoryStatus();
-}
-
-void NoteManager::organizeMemories()
-{
-    if (!m_settings->memoryEnabled() || !m_memoryExtractor)
-        return;
-    for (NoteWindow *window : m_windows)
-        window->flushSave();
-    m_memoryExtractor->extractNotes(m_notes);
-    updateMemoryStatus();
-}
-
-void NoteManager::updateMemoryStatus()
-{
-    if (!m_preferencesWindow || !m_memoryStore)
-        return;
-    if (!m_preferencesWindow->isVisible())
-        return;
-    const MemoryStats stats = m_memoryStore->stats(m_notes);
-    const bool organizing = m_memoryExtractor && m_memoryExtractor->isActive();
-    m_preferencesWindow->setMemoryStatus(stats.extractedNotes, stats.pendingNotes,
-                                         stats.lastError, organizing);
 }
 
 void NoteManager::handleCommand(const QString &command)
@@ -1637,8 +1430,6 @@ void NoteManager::handleCommand(const QString &command)
         importMarkdownFolderToLibrary(command.mid(QStringLiteral("import-library:").size()));
     else if (command == QLatin1String("preferences"))
         showPreferences();
-    else if (command == QLatin1String("recall"))
-        showRecall();
     else if (command == QLatin1String("quit"))
         quit();
 }

@@ -484,8 +484,7 @@ private slots:
         QCOMPARE(editor.document()->blockCount(), 3);
     }
 
-    // Ctrl+I is reserved for the global memory recall window, not italic.
-    void ctrlIIsNotItalicShortcut()
+    void ctrlITogglesItalic()
     {
         NoteEditor editor;
         editor.loadHtml(QStringLiteral("<p>hello</p>"));
@@ -494,6 +493,8 @@ private slots:
         editor.setFocus();
         QTest::keyClick(&editor, Qt::Key_I, Qt::ControlModifier);
         QApplication::processEvents();
+        QVERIFY(editor.italic());
+        QTest::keyClick(&editor, Qt::Key_I, Qt::ControlModifier);
         QVERIFY(!editor.italic());
         QCOMPARE(editor.toPlainText(), QStringLiteral("hello"));
         QTest::keyClick(&editor, Qt::Key_B, Qt::ControlModifier);

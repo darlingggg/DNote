@@ -2,7 +2,6 @@
 
 #include <QDir>
 #include <QFile>
-#include <QFileInfo>
 #include <QStandardPaths>
 
 namespace {
@@ -49,56 +48,6 @@ QString configFile()
 #else
     return xdgDir("XDG_CONFIG_HOME", QStringLiteral("/.config")) + QStringLiteral("/DNote/DNote.conf");
 #endif
-}
-
-QString openCodeConfigPath()
-{
-    const QString explicitFile = qEnvironmentVariable("OPENCODE_CONFIG");
-    if (!explicitFile.isEmpty())
-        return QDir::cleanPath(explicitFile);
-
-    const QString explicitDir = qEnvironmentVariable("OPENCODE_CONFIG_DIR");
-    if (!explicitDir.isEmpty()) {
-        const QDir directory(QDir::cleanPath(explicitDir));
-        const QString json = directory.filePath(QStringLiteral("opencode.json"));
-        if (QFileInfo::exists(json))
-            return json;
-        const QString jsonc = directory.filePath(QStringLiteral("opencode.jsonc"));
-        if (QFileInfo::exists(jsonc))
-            return jsonc;
-        return json;
-    }
-
-    QString configRoot = qEnvironmentVariable("XDG_CONFIG_HOME");
-    if (configRoot.isEmpty())
-        configRoot = QDir::homePath() + QStringLiteral("/.config");
-    const QDir primary(QDir(configRoot).filePath(QStringLiteral("opencode")));
-    const QString primaryJson = primary.filePath(QStringLiteral("opencode.json"));
-    if (QFileInfo::exists(primaryJson))
-        return primaryJson;
-    const QString primaryJsonc = primary.filePath(QStringLiteral("opencode.jsonc"));
-    if (QFileInfo::exists(primaryJsonc))
-        return primaryJsonc;
-
-#ifdef Q_OS_WIN
-    // Some OpenCode builds and wrappers also probe APPDATA/LOCALAPPDATA.
-    const QString appData = windowsAppDataDir("APPDATA", QStringLiteral("/AppData/Roaming"));
-    const QString localAppData = windowsAppDataDir("LOCALAPPDATA", QStringLiteral("/AppData/Local"));
-    const QStringList legacyDirs = {
-        QDir(appData).filePath(QStringLiteral("opencode")),
-        QDir(localAppData).filePath(QStringLiteral("opencode")),
-    };
-    for (const QString &root : legacyDirs) {
-        const QDir directory(root);
-        const QString json = directory.filePath(QStringLiteral("opencode.json"));
-        if (QFileInfo::exists(json))
-            return json;
-        const QString jsonc = directory.filePath(QStringLiteral("opencode.jsonc"));
-        if (QFileInfo::exists(jsonc))
-            return jsonc;
-    }
-#endif
-    return primaryJson;
 }
 
 bool ensureDir(const QString &path)

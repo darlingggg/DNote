@@ -7,7 +7,7 @@
   - 8 项架构决策已确认，详见架构文档「11.2 已确认决策」。
   - Phase 1.1–1.3：X11/DBus 实现归位 `src/platform/linux/`，新增 `Platform::Window`、`GlobalHotkey`、`TrayBackend`、`Notification`、`currentUserToken()` 接口与工厂；CMake 按平台拆分 `dnote_platform`、依赖、测试和 Linux 安装/CPack 规则，Windows 后端可编译。
   - Phase 2.1–2.4：Windows 窗口样式/置顶/当前桌面降级、`RegisterHotKey` 快捷键、`QSystemTrayIcon` 托盘与共享图标、`QSystemTrayIcon` 通知、基于用户 SID 的单实例与命名管道收发修复。
-  - Phase 3.1–3.3：`Paths` 平台化（Linux XDG / Windows `%LOCALAPPDATA%` + `%APPDATA%`）、OpenCode 配置路径统一与缺失提示、Windows 中文字体回退、平台中性文案、测试 `/tmp` 与 POSIX 权限假设清理，新增 `tst_paths`。
+  - Phase 3.1–3.3：`Paths` 平台化（Linux XDG / Windows `%LOCALAPPDATA%` + `%APPDATA%`）、Windows 中文字体回退、平台中性文案、测试 `/tmp` 与 POSIX 权限假设清理，新增 `tst_paths`。
   - Phase 4.1：新增 `scripts/package-windows.ps1`，Release 构建/ctest/smoke/`windeployqt`/MSVC 运行库复制/便携 zip 已跑通；README、docs/README 与架构文档实施状态已更新。
   - Windows 验证结果：MSVC 2022 + Qt 6.7.3 Debug 与 Release 构建通过；12 个通用测试全部通过（`tst_tray` 仅 Linux）；Debug/Release smoke 输出 `SMOKE OK`；便携包在无 Qt PATH 环境下通过 smoke。
 - 未完成：
@@ -26,10 +26,9 @@
 2. Windows 工具链：MSVC 2022 64-bit + Qt 6.5+；Ninja / Visual Studio 生成器均可。
 3. 托盘：Linux 保留 SNI/DDE 后端，Windows 使用 `QSystemTrayIcon` 后端。
 4. Windows 目录：数据 `%LOCALAPPDATA%\DNote`，配置 `%APPDATA%\DNote`。
-5. OpenCode 配置：按 Windows 实际配置路径读取，找不到时提供可配置/提示路径。
-6. Windows 平台差异：接受当前桌面置顶/任务栏隐藏优先，跨虚拟桌面/全屏之上后续完善。
-7. 打包：首期交付便携包（`windeployqt` 复制依赖），安装包后续增强。
-8. 源码迁移：`X11Window`、`X11Hotkey`、`DBusMenu`、`StatusNotifierItem` 迁入 `src/platform/linux/`，只改 include 和 CMake，不改 Linux 行为。
+5. Windows 平台差异：接受当前桌面置顶/任务栏隐藏优先，跨虚拟桌面/全屏之上后续完善。
+6. 打包：首期交付便携包（`windeployqt` 复制依赖），安装包后续增强。
+7. 源码迁移：`X11Window`、`X11Hotkey`、`DBusMenu`、`StatusNotifierItem` 迁入 `src/platform/linux/`，只改 include 和 CMake，不改 Linux 行为。
 
 ## 执行约定
 
@@ -64,7 +63,7 @@
     - `cmake --build build -j"$(nproc)"`
     - `ctest --test-dir build --output-on-failure`
     - `QT_QPA_PLATFORM=offscreen ./build/DNote --smoke-test`
-    - 手工验证：新建便签、置顶切换、全局快捷键 `Alt+1/2/3`、`Ctrl+I`（Linux X11 环境）。
+    - 手工验证：新建便签、置顶切换、全局快捷键 `Alt+1/2/3`（Linux X11 环境）。
   - Commit message：
     ```text
     refactor(platform): 迁移 X11 窗口与快捷键实现到 platform/linux
@@ -274,7 +273,7 @@
   - 修改文件：
     - 修改 `src/platform/windows/Win32GlobalHotkey.h/.cpp`
     - 修改 `CMakeLists.txt`（如需链接 Win32 库/添加原生事件过滤器依赖）
-  - 验收标准：默认 `Alt+1/2/3`、`Ctrl+I` 在 Windows 可触发对应动作；`stop()` 后不再触发；注册冲突时 `start()` 返回失败并给出错误信息，不崩溃、不阻塞启动。
+  - 验收标准：默认 `Alt+1/2/3` 在 Windows 可触发对应动作；`stop()` 后不再触发；注册冲突时 `start()` 返回失败并给出错误信息，不崩溃、不阻塞启动。
   - 测试流程：
     - Windows：启动后验证四条默认快捷键；修改系统/其他应用占用同一组合键后验证失败降级；退出应用后重新登录验证快捷键释放。
     - Linux：完整 `ctest` 和快捷键手工回归。
@@ -353,7 +352,7 @@
     - 修改 `src/platform/windows/WindowsUserIdentity.cpp`
     - 必要时修改 `src/main.cpp`、`src/app/SingleInstance.cpp`
     - 必要时更新 `tests/tst_singleinstance.cpp`
-  - 验收标准：重复启动 `DNote.exe` 不产生第二个进程；后启动实例能把 `--new`、`--show-all`、`--hide-all`、`--toggle`、`--library`、`--preferences`、`--recall`、`--quit` 传给已运行实例；异常退出后的旧 socket 可自动清理。
+  - 验收标准：重复启动 `DNote.exe` 不产生第二个进程；后启动实例能把 `--new`、`--show-all`、`--hide-all`、`--toggle`、`--library`、`--preferences`、`--quit` 传给已运行实例；异常退出后的旧 socket 可自动清理。
   - 测试流程：
     - Windows：启动主实例后逐条执行带参数的 `DNote.exe`；强杀进程后再次启动验证能恢复；不同 Windows 用户账户下验证实例互不干扰。
     - Linux：`tst_singleinstance`、完整 `ctest` 和 CLI 回归。
@@ -370,7 +369,7 @@
 
 ## Phase 3：路径、配置、字体与平台体验统一
 
-### Phase 3.1：路径与 OpenCode 配置
+### Phase 3.1：数据与设置路径
 
 - [x] **Phase 3.1.1：`Paths` 实现平台化路径规则**
   - 目标：Linux 保持 `$XDG_DATA_HOME/DNote`、`$XDG_CONFIG_HOME/DNote/DNote.conf` 及默认 `~/.local/share`/`~/.config` 行为；Windows 使用 `%LOCALAPPDATA%\DNote` 和 `%APPDATA%\DNote`；目录权限逻辑区分平台。
@@ -389,25 +388,6 @@
     - Linux 保持 XDG 默认路径和兼容行为
     - Windows 使用 LOCALAPPDATA/APPDATA 下的 DNote 目录
     - 增加路径解析单元测试与平台权限处理
-    ```
-
-- [x] **Phase 3.1.2：统一 OpenCode 配置路径与缺失提示**
-  - 目标：`OpenCodeConfig::defaultPath()` 通过统一路径入口解析；Linux 保持 `~/.config/opencode/opencode.json`；Windows 按实际 OpenCode 配置位置读取，缺失时给出明确并便于配置的错误提示。
-  - 修改文件：
-    - 修改 `src/util/Paths.h/.cpp`
-    - 修改 `src/ai/OpenCodeConfig.cpp/.h`
-    - 修改 `tests/tst_ai.cpp`（补充默认路径/缺失配置测试）
-  - 验收标准：Linux OpenCode provider/model 列表行为不变；Windows 能找到 OpenCode 配置并展示 provider/model；配置不存在时偏好设置给出明确提示而不是静默空白；支持的环境变量/覆盖路径在实现前确认并记录。
-  - 测试流程：
-    - Linux：`tst_ai`、完整 `ctest`；验证已有 `~/.config/opencode/opencode.json` 可读取。
-    - Windows：配置真实/模拟 OpenCode JSON 验证 provider/model 显示；删除配置验证错误提示；测试环境变量或显式路径覆盖。
-  - Commit message：
-    ```text
-    feat(config): 统一 OpenCode 配置的跨平台路径解析
-
-    - Linux 保持 XDG OpenCode 配置路径
-    - Windows 按实际 OpenCode 配置位置读取并支持缺失提示
-    - 补充 OpenCode 路径解析测试
     ```
 
 ### Phase 3.2：字体与平台文案
@@ -498,7 +478,7 @@
     ```
 
 - [x] **Phase 4.1.2：更新跨平台构建、运行与限制文档**
-  - 目标：更新根 README 和用户文档，补充 Windows 依赖、构建命令、便携包使用方式、数据目录、OpenCode 配置和平台差异说明。
+  - 目标：更新根 README 和用户文档，补充 Windows 依赖、构建命令、便携包使用方式、数据目录和平台差异说明。
   - 修改文件：
     - 修改 `README.md`
     - 修改 `docs/README.md`
@@ -525,7 +505,7 @@
     - 更新本 TODO 状态与遗留风险
   - 验收标准：
     - Linux：Debug 构建、完整 `ctest`、offscreen smoke、`./scripts/package.sh` 全部通过；托盘、窗口、字体、数据路径无回归。
-    - Windows：Debug/Release 构建、通用 `ctest`、应用启动和便携包启动通过；新建/编辑/自动保存/置顶/收纳条/便签库/导入导出/提醒通知/托盘/快捷键/单实例/AI 配置/回忆便签核心流程通过。
+    - Windows：Debug/Release 构建、通用 `ctest`、应用启动和便携包启动通过；新建/编辑/自动保存/置顶/收纳条/便签库/导入导出/提醒通知/托盘/快捷键/单实例核心流程通过。
     - 已知 Windows 平台差异写入文档，不阻塞交付。
   - 测试流程：
     - Linux：
@@ -553,7 +533,6 @@
 ## 风险与沟通点
 
 - 实施 Phase 1.3 前需确认 Windows 构建环境已具备 MSVC 2022 + Qt 6.5+；如果 Qt 版本低于 6.5 或缺少 `qsqlite` 插件，应先补环境再继续。
-- Phase 3.1.2 开始前需确认目标 Windows 机器上 OpenCode 的实际配置位置；如果实际路径与架构假设不同，只调整 `Paths`/`OpenCodeConfig` 的路径解析并在本 TODO 记录，不扩散到业务代码。
 - Phase 2.4.1 若 `QSystemTrayIcon` 通知在目标 Windows 版本上不可用或体验不可接受，先向用户说明方案对比（托盘气泡 vs 原生 Toast），确认后再实现。
 - Windows 虚拟桌面常驻、全屏应用之上可见不在本轮强制交付范围；若后续需要，应单独建 TODO，不混入本次跨平台基础改造。
 - 当前执行环境若没有可用 Windows Qt/MSVC 或 Linux X11 环境，相关步骤只能完成静态检查，动态验收需在对应平台补做并记录结果。
