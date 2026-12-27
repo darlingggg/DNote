@@ -46,6 +46,13 @@ enum class IconType {
     Archive,        ///< Archive.
     Markdown,       ///< Copy note content as Markdown.
     Check,          ///< Confirmation mark.
+    Keyboard,       ///< Keyboard shortcuts.
+    Sparkles,       ///< AI and memory.
+    Cloud,          ///< Cloud sync.
+    Power,          ///< Quit/exit.
+    Database,       ///< Local data.
+    FileDown,       ///< Import file.
+    FileUp,         ///< Export file.
 };
 
 /**

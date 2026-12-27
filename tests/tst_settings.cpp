@@ -116,6 +116,23 @@ private slots:
         QCOMPARE(Settings(path).recallShortcut(), QKeySequence(QStringLiteral("Ctrl+I")));
     }
 
+    void featureCenterShortcutSettings()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const QString path = directory.path() + QStringLiteral("/DNote.conf");
+        Settings settings(path);
+        QCOMPARE(settings.featureCenterShortcut(), QKeySequence(QStringLiteral("Alt+6")));
+        settings.setFeatureCenterShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+F")));
+        QCOMPARE(Settings(path).featureCenterShortcut(),
+                 QKeySequence(QStringLiteral("Ctrl+Shift+F")));
+        settings.restoreShortcutDefaults();
+        QCOMPARE(Settings(path).featureCenterShortcut(), QKeySequence(QStringLiteral("Alt+6")));
+
+        settings.setFeatureCenterShortcut(QKeySequence());
+        QVERIFY(Settings(path).featureCenterShortcut().isEmpty());
+    }
+
     void aiShortcutSettings()
     {
         QTemporaryDir directory;

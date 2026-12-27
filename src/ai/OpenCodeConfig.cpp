@@ -208,7 +208,7 @@ bool OpenCodeConfig::resolveSelectedProvider(const QString &configPath,
     if (!AiSelectionStore(selectedPath).load(&selection, error))
         return false;
     if (!selection.isValid()) {
-        setError(error, QStringLiteral("请先在偏好设置 → AI 中选择 OpenCode provider 和模型"));
+        setError(error, QStringLiteral("请先在功能中心 → AI 与记忆中选择 OpenCode provider 和模型"));
         return false;
     }
     const QString path = configPath.isEmpty() ? defaultPath() : configPath;

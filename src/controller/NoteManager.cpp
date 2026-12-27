@@ -182,8 +182,8 @@ void NoteManager::load()
                 "<h2>常用操作</h2>"
                 "<ul>"
                 "<li>顶栏：拖动、换色、新建、置顶、提醒、隐藏、入库</li>"
-                "<li>托盘菜单：显示/隐藏全部、便签库、偏好设置、退出</li>"
-                "<li>全局快捷键：Alt+1 新建，Alt+2 显示全部，Alt+3 隐藏全部，Ctrl+I 回忆便签</li>"
+                "<li>托盘菜单：功能中心、关于 DNote；常用操作集中在功能中心</li>"
+                "<li>全局快捷键：Alt+1 新建，Alt+2 显示全部，Alt+3 隐藏全部，Ctrl+I 回忆便签，Alt+6 功能中心</li>"
                 "</ul>"
                 "<h2>编辑</h2>"
                 "<ul>"
@@ -196,8 +196,8 @@ void NoteManager::load()
                 "欢迎使用 DNote\n"
                 "让重要的事，始终留在眼前。\n"
                 "常用操作：顶栏拖动、换色、新建、置顶、提醒、隐藏、入库。\n"
-                "托盘菜单：显示/隐藏全部、便签库、偏好设置、退出。\n"
-                "全局快捷键：Alt+1 新建，Alt+2 显示全部，Alt+3 隐藏全部，Ctrl+I 回忆便签。\n"
+                "托盘菜单：功能中心、关于 DNote；常用操作集中在功能中心。\n"
+                "全局快捷键：Alt+1 新建，Alt+2 显示全部，Alt+3 隐藏全部，Ctrl+I 回忆便签，Alt+6 功能中心。\n"
                 "编辑：直接输入自动保存；Ctrl+B/U 加粗、下划线；底部工具栏可切换标题、列表、待办、链接和图片。\n"
                 "完成后点顶栏 ✓ 入库，4 秒内可以撤销。");
         }
@@ -897,19 +897,27 @@ void NoteManager::showPreferences()
             const QKeySequence showAll(QStringLiteral("Alt+2"));
             const QKeySequence hideAll(QStringLiteral("Alt+3"));
             const QKeySequence recall(QStringLiteral("Ctrl+I"));
+            const QKeySequence featureCenter(QStringLiteral("Alt+6"));
             const QKeySequence aiTranslate(QStringLiteral("Alt+4"));
             const QKeySequence aiExplain(QStringLiteral("Alt+5"));
             m_preferencesWindow->setAiShortcuts(aiTranslate, aiExplain);
             m_preferencesWindow->setRecallShortcut(recall);
+            m_preferencesWindow->setFeatureCenterShortcut(featureCenter);
             for (NoteWindow *window : m_windows)
                 window->setAiShortcuts(aiTranslate, aiExplain);
             emit shortcutsChanged(newShortcut, showAll, hideAll);
             emit recallShortcutChanged(recall);
+            emit featureCenterShortcutChanged(featureCenter);
         });
         connect(m_preferencesWindow, &PreferencesWindow::recallShortcutChanged, this,
                 [this](const QKeySequence &shortcut) {
                     m_settings->setRecallShortcut(shortcut);
                     emit recallShortcutChanged(shortcut);
+                });
+        connect(m_preferencesWindow, &PreferencesWindow::featureCenterShortcutChanged, this,
+                [this](const QKeySequence &shortcut) {
+                    m_settings->setFeatureCenterShortcut(shortcut);
+                    emit featureCenterShortcutChanged(shortcut);
                 });
         connect(m_preferencesWindow, &PreferencesWindow::aiSelectionChanged, this,
                 [this](const QString &provider, const QString &model) {
@@ -974,6 +982,51 @@ void NoteManager::showPreferences()
                 m_cloudSync->cancel();
             setCloudStatus(QStringLiteral("正在取消云端操作…"));
         });
+        connect(m_preferencesWindow, &PreferencesWindow::newNoteRequested, this, [this] {
+            if (m_preferencesWindow)
+                m_preferencesWindow->hide();
+            showNewNoteDialog();
+        });
+        connect(m_preferencesWindow, &PreferencesWindow::showAllRequested, this, [this] {
+            if (m_preferencesWindow)
+                m_preferencesWindow->hide();
+            showAll();
+        });
+        connect(m_preferencesWindow, &PreferencesWindow::hideAllRequested, this, [this] {
+            if (m_preferencesWindow)
+                m_preferencesWindow->hide();
+            hideAll();
+        });
+        connect(m_preferencesWindow, &PreferencesWindow::libraryRequested, this, [this] {
+            if (m_preferencesWindow)
+                m_preferencesWindow->hide();
+            showLibrary();
+        });
+        connect(m_preferencesWindow, &PreferencesWindow::recallRequested, this, [this] {
+            if (m_preferencesWindow)
+                m_preferencesWindow->hide();
+            showRecall();
+        });
+        connect(m_preferencesWindow, &PreferencesWindow::importMarkdownRequested, this, [this] {
+            if (m_preferencesWindow)
+                m_preferencesWindow->hide();
+            showImportMarkdownDialog();
+        });
+        connect(m_preferencesWindow, &PreferencesWindow::importLibraryFolderRequested, this, [this] {
+            if (m_preferencesWindow)
+                m_preferencesWindow->hide();
+            showImportLibraryFolderDialog();
+        });
+        connect(m_preferencesWindow, &PreferencesWindow::exportMarkdownRequested, this, [this] {
+            if (m_preferencesWindow)
+                m_preferencesWindow->hide();
+            showExportMarkdownDialog();
+        });
+        connect(m_preferencesWindow, &PreferencesWindow::quitRequested, this, [this] {
+            if (m_preferencesWindow)
+                m_preferencesWindow->hide();
+            quit();
+        });
     }
     m_preferencesWindow->setShortcuts(m_settings->newShortcut(),
                                       m_settings->showAllShortcut(),
@@ -984,6 +1037,7 @@ void NoteManager::showPreferences()
     m_preferencesWindow->setAiShortcuts(m_settings->aiTranslateShortcut(),
                                         m_settings->aiExplainShortcut());
     m_preferencesWindow->setRecallShortcut(m_settings->recallShortcut());
+    m_preferencesWindow->setFeatureCenterShortcut(m_settings->featureCenterShortcut());
     m_preferencesWindow->setMemoryEnabled(m_settings->memoryEnabled());
     updateMemoryStatus();
 

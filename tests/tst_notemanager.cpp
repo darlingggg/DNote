@@ -49,6 +49,8 @@
 #include <QPointer>
 #include <QPushButton>
 #include <QScreen>
+#include <QScrollArea>
+#include <QStackedWidget>
 #include <QSet>
 #include <QSignalSpy>
 #include <QTemporaryDir>
@@ -2912,12 +2914,18 @@ private slots:
             QStringLiteral("aiTranslateShortcutEdit"));
         auto *newEdit = preferences.findChild<QKeySequenceEdit *>(
             QStringLiteral("newShortcutEdit"));
+        auto *featureCenterEdit = preferences.findChild<QKeySequenceEdit *>(
+            QStringLiteral("featureCenterShortcutEdit"));
         QVERIFY(recallEdit);
         QVERIFY(translateEdit);
         QVERIFY(newEdit);
+        QVERIFY(featureCenterEdit);
         QCOMPARE(recallEdit->keySequence(), QKeySequence(QStringLiteral("Ctrl+I")));
+        QCOMPARE(featureCenterEdit->keySequence(), QKeySequence(QStringLiteral("Alt+6")));
 
         QSignalSpy recallSpy(&preferences, &PreferencesWindow::recallShortcutChanged);
+        QSignalSpy featureCenterSpy(&preferences,
+                                    &PreferencesWindow::featureCenterShortcutChanged);
         QSignalSpy aiSpy(&preferences, &PreferencesWindow::aiShortcutsChanged);
 
         recallEdit->setKeySequence(QKeySequence(QStringLiteral("Alt+1")));
@@ -2943,6 +2951,27 @@ private slots:
         QCOMPARE(newEdit->keySequence(), QKeySequence(QStringLiteral("Alt+1")));
         newEdit->setKeySequence(QKeySequence(QStringLiteral("Space")));
         QCOMPARE(newEdit->keySequence(), QKeySequence(QStringLiteral("Alt+1")));
+        featureCenterEdit->setKeySequence(QKeySequence(QStringLiteral("Alt+1")));
+        QCOMPARE(featureCenterEdit->keySequence(), QKeySequence(QStringLiteral("Alt+6")));
+        QCOMPARE(featureCenterSpy.count(), 0);
+        featureCenterEdit->setKeySequence(QKeySequence(QStringLiteral("Ctrl+I")));
+        QCOMPARE(featureCenterEdit->keySequence(), QKeySequence(QStringLiteral("Alt+6")));
+        featureCenterEdit->setKeySequence(QKeySequence(QStringLiteral("Alt+4")));
+        QCOMPARE(featureCenterEdit->keySequence(), QKeySequence(QStringLiteral("Alt+6")));
+        featureCenterEdit->setKeySequence(QKeySequence(QStringLiteral("A")));
+        QCOMPARE(featureCenterEdit->keySequence(), QKeySequence(QStringLiteral("Alt+6")));
+        recallEdit->setKeySequence(QKeySequence(QStringLiteral("Alt+6")));
+        QCOMPARE(recallEdit->keySequence(), QKeySequence(QStringLiteral("Ctrl+I")));
+        QCOMPARE(recallSpy.count(), 0);
+        newEdit->setKeySequence(QKeySequence(QStringLiteral("Alt+6")));
+        QCOMPARE(newEdit->keySequence(), QKeySequence(QStringLiteral("Alt+1")));
+        featureCenterEdit->setKeySequence(QKeySequence(QStringLiteral("Ctrl+Shift+F")));
+        QCOMPARE(featureCenterSpy.count(), 1);
+        QCOMPARE(featureCenterSpy.takeFirst().at(0).value<QKeySequence>(),
+                 QKeySequence(QStringLiteral("Ctrl+Shift+F")));
+        recallEdit->setKeySequence(QKeySequence(QStringLiteral("Ctrl+Shift+F")));
+        QCOMPARE(recallEdit->keySequence(), QKeySequence(QStringLiteral("Ctrl+I")));
+        QCOMPARE(recallSpy.count(), 0);
 
         recallEdit->setKeySequence(QKeySequence(QStringLiteral("Ctrl+J")));
         QCOMPARE(recallSpy.count(), 1);
@@ -2975,6 +3004,7 @@ private slots:
         QVERIFY(restore);
         restore->click();
         QCOMPARE(recallEdit->keySequence(), QKeySequence(QStringLiteral("Ctrl+I")));
+        QCOMPARE(featureCenterEdit->keySequence(), QKeySequence(QStringLiteral("Alt+6")));
     }
 
     void recallWindowAnswersAndRestoresLibraryNote()
@@ -3744,6 +3774,7 @@ private slots:
         QVERIFY(serverEdit && userEdit && passwordEdit && statusLabel);
         QVERIFY(login && registerButton && logout && upload && restore && cancel);
         QCOMPARE(passwordEdit->echoMode(), QLineEdit::Password);
+        QCOMPARE(serverEdit->text(), QStringLiteral("https://8.141.113.19"));
 
         preferences.setCloudSessionState(QStringLiteral("https://8.141.113.19"),
                                          QStringLiteral("alice"), false,
@@ -3803,6 +3834,106 @@ private slots:
         QCOMPARE(logoutSpy.count(), 1);
         QCOMPARE(uploadSpy.count(), 1);
         QCOMPARE(restoreSpy.count(), 1);
+    }
+
+    void featureCenterActionsAndNavigation()
+    {
+        PreferencesWindow preferences;
+        QCOMPARE(preferences.windowTitle(), QStringLiteral("功能中心"));
+        auto *stack = preferences.findChild<QStackedWidget *>(QStringLiteral("featurePages"));
+        QVERIFY(stack);
+        QCOMPARE(stack->count(), 7);
+        for (int i = 0; i < stack->count(); ++i) {
+            auto *nav = preferences.findChild<QPushButton *>(
+                QStringLiteral("featureNavButton%1").arg(i));
+            QVERIFY(nav);
+            QVERIFY(nav->isCheckable());
+            nav->click();
+            QCOMPARE(stack->currentIndex(), i);
+        }
+
+        auto checkAction = [&preferences](const QString &objectName, auto signal) {
+            auto *button = preferences.findChild<QPushButton *>(objectName);
+            QVERIFY2(button, qPrintable(objectName));
+            QSignalSpy spy(&preferences, signal);
+            button->click();
+            QCOMPARE(spy.count(), 1);
+        };
+        checkAction(QStringLiteral("actionNewNoteButton"), &PreferencesWindow::newNoteRequested);
+        checkAction(QStringLiteral("actionShowAllButton"), &PreferencesWindow::showAllRequested);
+        checkAction(QStringLiteral("actionHideAllButton"), &PreferencesWindow::hideAllRequested);
+        checkAction(QStringLiteral("actionLibraryButton"), &PreferencesWindow::libraryRequested);
+        checkAction(QStringLiteral("actionRecallButton"), &PreferencesWindow::recallRequested);
+        checkAction(QStringLiteral("actionImportMarkdownButton"),
+                    &PreferencesWindow::importMarkdownRequested);
+        checkAction(QStringLiteral("actionImportFolderButton"),
+                    &PreferencesWindow::importLibraryFolderRequested);
+        checkAction(QStringLiteral("actionExportMarkdownButton"),
+                    &PreferencesWindow::exportMarkdownRequested);
+        checkAction(QStringLiteral("quitButton"), &PreferencesWindow::quitRequested);
+    }
+
+    void escapeClosesFeatureCenter()
+    {
+        PreferencesWindow preferences;
+        QSignalSpy visibilitySpy(&preferences, &PreferencesWindow::visibilityChanged);
+        preferences.show();
+        QApplication::processEvents();
+        QVERIFY(preferences.isVisible());
+        QTest::keyClick(&preferences, Qt::Key_Escape);
+        QApplication::processEvents();
+        QVERIFY(!preferences.isVisible());
+        QCOMPARE(visibilitySpy.count(), 2);
+
+        // Escape from a child input must also close the feature center.
+        preferences.show();
+        QApplication::processEvents();
+        auto *edit = preferences.findChild<QLineEdit *>(QStringLiteral("cloudServerEdit"));
+        QVERIFY(edit);
+        edit->setFocus();
+        QTest::keyClick(edit, Qt::Key_Escape);
+        QApplication::processEvents();
+        QVERIFY(!preferences.isVisible());
+    }
+
+    void managerFeatureCenterShortcutAndCommand()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        NoteStore store(directory.path() + QStringLiteral("/data"));
+        Settings settings(directory.path() + QStringLiteral("/DNote.conf"));
+        settings.setFirstRun(false);
+        NoteManager manager(&store, &settings);
+        manager.load();
+        QSignalSpy shortcutSpy(&manager, &NoteManager::featureCenterShortcutChanged);
+        manager.handleCommand(QStringLiteral("preferences"));
+        QApplication::processEvents();
+
+        PreferencesWindow *preferences = nullptr;
+        for (QWidget *widget : QApplication::topLevelWidgets()) {
+            if (auto *candidate = qobject_cast<PreferencesWindow *>(widget);
+                candidate && candidate->isVisible()) {
+                preferences = candidate;
+                break;
+            }
+        }
+        QVERIFY(preferences);
+        auto *edit = preferences->findChild<QKeySequenceEdit *>(
+            QStringLiteral("featureCenterShortcutEdit"));
+        QVERIFY(edit);
+        QCOMPARE(edit->keySequence(), QKeySequence(QStringLiteral("Alt+6")));
+        edit->setKeySequence(QKeySequence(QStringLiteral("Ctrl+Shift+F")));
+        QCOMPARE(shortcutSpy.count(), 1);
+        QCOMPARE(shortcutSpy.takeFirst().at(0).value<QKeySequence>(),
+                 QKeySequence(QStringLiteral("Ctrl+Shift+F")));
+        QCOMPARE(settings.featureCenterShortcut(),
+                 QKeySequence(QStringLiteral("Ctrl+Shift+F")));
+
+        preferences->hide();
+        QApplication::processEvents();
+        manager.handleCommand(QStringLiteral("preferences"));
+        QApplication::processEvents();
+        QVERIFY(preferences->isVisible());
     }
 
     void managerCloudSyncUiFlow()

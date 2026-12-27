@@ -82,6 +82,16 @@ public:
     void setRecallShortcut(const QKeySequence &sequence);
 
     /**
+     * @brief Returns the global shortcut that wakes the feature center window.
+     */
+    QKeySequence featureCenterShortcut() const;
+
+    /**
+     * @brief Stores the global shortcut that wakes the feature center window.
+     */
+    void setFeatureCenterShortcut(const QKeySequence &sequence);
+
+    /**
      * @brief Restores all shortcuts to their factory defaults.
      */
     void restoreShortcutDefaults();

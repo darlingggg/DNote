@@ -40,6 +40,11 @@ public:
     void setRecallShortcut(const QKeySequence &shortcut);
 
     /**
+     * @brief Populates the global feature center shortcut editor.
+     */
+    void setFeatureCenterShortcut(const QKeySequence &shortcut);
+
+    /**
      * @brief Updates the active/library counts on the data page.
      */
     void setDataCounts(int active, int library);
@@ -133,6 +138,11 @@ signals:
     void recallShortcutChanged(const QKeySequence &shortcut);
 
     /**
+     * @brief Emitted when the global feature center shortcut changes.
+     */
+    void featureCenterShortcutChanged(const QKeySequence &shortcut);
+
+    /**
      * @brief Emitted when the user asks to open the data directory.
      */
     void openDataDirRequested();
@@ -201,6 +211,51 @@ signals:
     void cloudCancelRequested();
 
     /**
+     * @brief Emitted when the user asks to create a new note.
+     */
+    void newNoteRequested();
+
+    /**
+     * @brief Emitted when the user asks to show all notes.
+     */
+    void showAllRequested();
+
+    /**
+     * @brief Emitted when the user asks to hide all notes.
+     */
+    void hideAllRequested();
+
+    /**
+     * @brief Emitted when the user asks to open the note library.
+     */
+    void libraryRequested();
+
+    /**
+     * @brief Emitted when the user asks to open memory recall.
+     */
+    void recallRequested();
+
+    /**
+     * @brief Emitted when the user asks to import Markdown files.
+     */
+    void importMarkdownRequested();
+
+    /**
+     * @brief Emitted when the user asks to import a folder into the library.
+     */
+    void importLibraryFolderRequested();
+
+    /**
+     * @brief Emitted when the user asks to export notes as Markdown.
+     */
+    void exportMarkdownRequested();
+
+    /**
+     * @brief Emitted when the user asks to quit the application.
+     */
+    void quitRequested();
+
+    /**
      * @brief Emitted when the preferences window is shown or hidden.
      */
     void visibilityChanged(bool visible);
@@ -221,7 +276,22 @@ protected:
      */
     void hideEvent(QHideEvent *event) override;
 
+    /**
+     * @brief Closes the feature center when Escape is pressed.
+     */
+    void keyPressEvent(QKeyEvent *event) override;
+
 private:
+    /**
+     * @brief Builds the note actions and quick navigation page.
+     */
+    QWidget *buildActionsPage();
+
+    /**
+     * @brief Builds the import/export page.
+     */
+    QWidget *buildTransferPage();
+
     /**
      * @brief Builds the shortcuts page.
      */
@@ -268,6 +338,11 @@ private:
     void emitRecallShortcut();
 
     /**
+     * @brief Emits the current global feature center shortcut.
+     */
+    void emitFeatureCenterShortcut();
+
+    /**
      * @brief Fills model choices for the selected provider.
      */
     void populateAiModels(const QString &providerId, const QString &preferredModel);
@@ -287,6 +362,7 @@ private:
     QKeySequenceEdit *m_showAllEdit = nullptr;
     QKeySequenceEdit *m_hideAllEdit = nullptr;
     QKeySequenceEdit *m_recallEdit = nullptr;
+    QKeySequenceEdit *m_featureCenterEdit = nullptr;
     QKeySequenceEdit *m_aiTranslateEdit = nullptr;
     QKeySequenceEdit *m_aiExplainEdit = nullptr;
     QComboBox *m_aiProviderCombo = nullptr;
@@ -318,6 +394,7 @@ private:
     QKeySequence m_acceptedShowAll;
     QKeySequence m_acceptedHideAll;
     QKeySequence m_acceptedRecall;
+    QKeySequence m_acceptedFeatureCenter;
     QKeySequence m_acceptedAiTranslate;
     QKeySequence m_acceptedAiExplain;
     bool m_updating = false;

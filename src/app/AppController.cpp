@@ -41,6 +41,11 @@ void AppController::start()
                 if (!m_preferencesVisible)
                     restartHotkeys();
             });
+    connect(m_manager, &NoteManager::featureCenterShortcutChanged, this,
+            [this](const QKeySequence &) {
+                if (!m_preferencesVisible)
+                    restartHotkeys();
+            });
     connect(m_manager, &NoteManager::preferencesVisibilityChanged, this, [this](bool visible) {
         m_preferencesVisible = visible;
         if (!m_hotkey)
@@ -54,20 +59,11 @@ void AppController::start()
     m_manager->load();
 
     m_tray = new TrayController(this);
-    connect(m_tray, &TrayController::preferencesRequested, m_manager, &NoteManager::showPreferences);
-    connect(m_tray, &TrayController::recallRequested, m_manager, &NoteManager::showRecall);
-    connect(m_tray, &TrayController::newNoteRequested, m_manager, [this] { m_manager->showNewNoteDialog(); });
-    connect(m_tray, &TrayController::showAllRequested, m_manager, &NoteManager::showAll);
-    connect(m_tray, &TrayController::hideAllRequested, m_manager, &NoteManager::hideAll);
-    connect(m_tray, &TrayController::libraryRequested, m_manager, &NoteManager::showLibrary);
-    connect(m_tray, &TrayController::importMarkdownRequested, m_manager,
-            &NoteManager::showImportMarkdownDialog);
-    connect(m_tray, &TrayController::importLibraryFolderRequested, m_manager,
-            &NoteManager::showImportLibraryFolderDialog);
-    connect(m_tray, &TrayController::exportMarkdownRequested, m_manager,
-            &NoteManager::showExportMarkdownDialog);
+    connect(m_tray, &TrayController::featureCenterRequested, m_manager,
+            &NoteManager::showPreferences);
+    connect(m_tray, &TrayController::newNoteRequested, m_manager,
+            [this] { m_manager->showNewNoteDialog(); });
     connect(m_tray, &TrayController::aboutRequested, this, &AppController::showAbout);
-    connect(m_tray, &TrayController::quitRequested, m_manager, &NoteManager::quit);
     if (!m_tray->start())
         qWarning() << "DNote: tray unavailable; app still running";
 
@@ -87,6 +83,7 @@ void AppController::restartHotkeys()
     bindings.insert(QStringLiteral("show-all"), m_settings->showAllShortcut());
     bindings.insert(QStringLiteral("hide-all"), m_settings->hideAllShortcut());
     bindings.insert(QStringLiteral("recall"), m_settings->recallShortcut());
+    bindings.insert(QStringLiteral("preferences"), m_settings->featureCenterShortcut());
     if (!m_hotkey->start(bindings))
         qWarning() << "DNote: global shortcuts unavailable" << m_hotkey->lastError();
 }

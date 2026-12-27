@@ -94,6 +94,17 @@ void Settings::setRecallShortcut(const QKeySequence &sequence)
     writeShortcut(QStringLiteral("shortcuts/recall"), sequence);
 }
 
+QKeySequence Settings::featureCenterShortcut() const
+{
+    return readShortcut(QStringLiteral("shortcuts/featureCenter"),
+                        QKeySequence(QStringLiteral("Alt+6")));
+}
+
+void Settings::setFeatureCenterShortcut(const QKeySequence &sequence)
+{
+    writeShortcut(QStringLiteral("shortcuts/featureCenter"), sequence);
+}
+
 void Settings::restoreShortcutDefaults()
 {
     m_settings.remove(QStringLiteral("shortcuts"));

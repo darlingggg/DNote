@@ -54,6 +54,13 @@ const char *iconSlug(IconType type)
     case IconType::Archive: return "archive";
     case IconType::Markdown: return "markdown";
     case IconType::Check: return "check";
+    case IconType::Keyboard: return "keyboard";
+    case IconType::Sparkles: return "sparkles";
+    case IconType::Cloud: return "cloud";
+    case IconType::Power: return "power";
+    case IconType::Database: return "database";
+    case IconType::FileDown: return "file-down";
+    case IconType::FileUp: return "file-up";
     }
     return "";
 }

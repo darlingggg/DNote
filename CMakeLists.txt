@@ -295,7 +295,10 @@ target_link_libraries(tst_notemanager PRIVATE
     Qt6::Svg
     Qt6::Test
 )
-target_include_directories(tst_notemanager PRIVATE ${DNOTE_INCLUDE_DIRS})
+target_include_directories(tst_notemanager PRIVATE
+    ${DNOTE_INCLUDE_DIRS}
+    ${CMAKE_CURRENT_BINARY_DIR}/generated
+)
 add_test(NAME tst_notemanager COMMAND tst_notemanager)
 set_tests_properties(tst_notemanager PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 

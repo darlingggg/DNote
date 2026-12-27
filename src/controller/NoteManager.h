@@ -237,6 +237,11 @@ signals:
     void recallShortcutChanged(const QKeySequence &shortcut);
 
     /**
+     * @brief Emitted when the global feature center shortcut changes.
+     */
+    void featureCenterShortcutChanged(const QKeySequence &shortcut);
+
+    /**
      * @brief Emitted when active/library counts change.
      */
     void dataCountsChanged(int active, int library);
