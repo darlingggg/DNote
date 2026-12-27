@@ -1081,9 +1081,11 @@ void NoteWindow::showMoreMenu()
         });
     }
 
-    menu.addSeparator();
-    QAction *editAction = menu.addAction(m_editing ? QStringLiteral("退出编辑") : QStringLiteral("进入编辑"));
-    connect(editAction, &QAction::triggered, this, [this] { setEditing(!m_editing); });
+    if (!m_editing) {
+        menu.addSeparator();
+        QAction *editAction = menu.addAction(QStringLiteral("进入编辑"));
+        connect(editAction, &QAction::triggered, this, [this] { setEditing(true); });
+    }
 
     menu.exec(m_topBar->mapToGlobal(QPoint(m_topBar->width() - 28, m_topBar->height())));
 }
