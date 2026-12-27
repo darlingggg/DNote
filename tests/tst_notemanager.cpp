@@ -2023,6 +2023,8 @@ private slots:
         popup.placeNear(QPoint(600, 400), QRect(0, 0, 1200, 800));
         popup.show();
         QApplication::processEvents();
+        QCOMPARE(popup.width(), 720);
+        QCOMPARE(popup.height(), 405);
 
         auto sendMouse = [](QWidget *widget, QEvent::Type type, const QPoint &local,
                             const QPoint &global, Qt::MouseButton button,
@@ -2085,7 +2087,7 @@ private slots:
         const QRect beforeTopLeft = popup.geometry();
         const QPoint topLeftLocal(2, 2);
         const QPoint topLeftGlobal = popup.mapToGlobal(topLeftLocal);
-        const QPoint topLeftDelta(-30, -20);
+        const QPoint topLeftDelta(-4, -6);
         sendMouse(&popup, QEvent::MouseButtonPress, topLeftLocal, topLeftGlobal,
                   Qt::LeftButton, Qt::LeftButton);
         sendMouse(&popup, QEvent::MouseMove, topLeftLocal + topLeftDelta,

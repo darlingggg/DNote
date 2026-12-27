@@ -17,9 +17,10 @@
 
 namespace {
 
-constexpr int kDefaultPopupWidth = 360;
-constexpr int kMinBodyHeight = 56;
-constexpr int kMaxBodyHeight = 220;
+constexpr int kDefaultPopupWidth = 720;
+constexpr int kDefaultPopupHeight = 405;
+constexpr int kMinPopupWidth = 480;
+constexpr int kMinPopupHeight = 270;
 constexpr int kResizeBorder = 8;
 
 } // namespace
@@ -34,7 +35,8 @@ AiResultPopup::AiResultPopup(QWidget *parent)
     setAttribute(Qt::WA_ShowWithoutActivating);
     setFocusPolicy(Qt::NoFocus);
     setMouseTracking(true);
-    setMinimumSize(280, 140);
+    setMinimumSize(kMinPopupWidth, kMinPopupHeight);
+    m_palette = Theme::notePalette(NoteColor::Yellow);
 
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(14, 11, 14, 11);
@@ -43,7 +45,7 @@ AiResultPopup::AiResultPopup(QWidget *parent)
     m_title = new QLabel(this);
     m_title->setObjectName(QStringLiteral("aiPopupTitle"));
     m_title->setAttribute(Qt::WA_TransparentForMouseEvents);
-    m_title->setStyleSheet(QStringLiteral("color: #2B2B2B; font-size: 13px; font-weight: 600;"));
+    m_title->setStyleSheet(QStringLiteral("color: #2B2B2B; font-size: 15px; font-weight: 600;"));
     layout->addWidget(m_title);
 
     m_body = new QTextBrowser(this);
@@ -57,7 +59,7 @@ AiResultPopup::AiResultPopup(QWidget *parent)
     m_body->setMinimumHeight(56);
     m_body->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     m_body->setStyleSheet(QStringLiteral(
-        "QTextBrowser { background: transparent; border: none; color: #2B2B2B; font-size: 14px; }"));
+        "QTextBrowser { background: transparent; border: none; color: #2B2B2B; font-size: 15px; }"));
     m_body->document()->setDocumentMargin(2);
     layout->addWidget(m_body, 1);
 
@@ -88,6 +90,7 @@ AiResultPopup::AiResultPopup(QWidget *parent)
     connect(m_replace, &QPushButton::clicked, this, &AiResultPopup::replaceRequested);
     connect(m_cancel, &QPushButton::clicked, this, &AiResultPopup::cancelRequested);
     setButtons(false, false, QStringLiteral("取消"));
+    applyPaletteToWidgets();
     adjustPopupSize();
     hide();
 }
@@ -151,21 +154,60 @@ void AiResultPopup::adjustPopupSize()
     if (!layout() || !m_body || !m_title || !m_cancel)
         return;
     if (!m_userResized) {
-        const QMargins margins = layout()->contentsMargins();
-        const int spacing = layout()->spacing();
-        const int chromeHeight = margins.top() + margins.bottom()
-            + m_title->sizeHint().height() + m_cancel->sizeHint().height()
-            + spacing * 2;
-        const int bodyWidth = kDefaultPopupWidth - margins.left() - margins.right() - 4;
-        m_body->document()->setTextWidth(qMax(80, bodyWidth));
-        const int bodyHeight = qBound(kMinBodyHeight,
-                                      qCeil(m_body->document()->size().height()) + 12,
-                                      kMaxBodyHeight);
-        resize(kDefaultPopupWidth, qMax(minimumHeight(), chromeHeight + bodyHeight));
+        QSize target(kDefaultPopupWidth, kDefaultPopupHeight);
+        if (m_bounds.isValid()) {
+            const QSize available(qMax(1, m_bounds.width() - 24),
+                                  qMax(1, m_bounds.height() - 24));
+            if (target.width() > available.width() || target.height() > available.height())
+                target = target.scaled(available, Qt::KeepAspectRatio);
+        }
+        resize(qMax(kMinPopupWidth, target.width()),
+               qMax(kMinPopupHeight, target.height()));
     } else {
         resize(qMax(minimumWidth(), width()), qMax(minimumHeight(), height()));
     }
     clampToBounds();
+}
+
+void AiResultPopup::setNoteColor(NoteColor color, const QString &customColor)
+{
+    m_palette = Theme::notePalette(color, customColor);
+    applyPaletteToWidgets();
+    update();
+}
+
+void AiResultPopup::applyPaletteToWidgets()
+{
+    const QColor ink = m_palette.ink;
+    if (m_title) {
+        m_title->setStyleSheet(QStringLiteral("color: %1; font-size: 15px; font-weight: 600;")
+                                   .arg(ink.name(QColor::HexRgb)));
+    }
+    if (m_body) {
+        m_body->setStyleSheet(
+            QStringLiteral("QTextBrowser { background: transparent; border: none; color: %1; "
+                           "font-size: 15px; selection-background-color: %2; "
+                           "selection-color: %3; }")
+                .arg(ink.name(QColor::HexRgb),
+                     m_palette.selection.name(QColor::HexRgb),
+                     m_palette.selectionText.name(QColor::HexRgb)));
+    }
+    const QString buttonStyle =
+        QStringLiteral("QPushButton { border: 1px solid %1; background: %2; border-radius: 8px; "
+                       "padding: 7px 16px; color: %3; font-size: 13px; }"
+                       "QPushButton:hover { background: %4; }"
+                       "QPushButton:pressed { background: %5; }"
+                       "QPushButton:disabled { color: %6; }")
+            .arg(m_palette.separator.name(QColor::HexRgb),
+                 m_palette.topBar.name(QColor::HexRgb),
+                 ink.name(QColor::HexRgb),
+                 m_palette.selection.name(QColor::HexRgb),
+                 m_palette.selection.name(QColor::HexRgb),
+                 m_palette.muted.name(QColor::HexRgb));
+    for (QPushButton *button : {m_copy, m_replace, m_cancel}) {
+        if (button)
+            button->setStyleSheet(buttonStyle);
+    }
 }
 
 void AiResultPopup::showLoading(AiAction action)
@@ -242,12 +284,18 @@ void AiResultPopup::paintEvent(QPaintEvent *)
 {
     QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing);
-    painter.setPen(QPen(QColor(0, 0, 0, 40), 1));
-    painter.setBrush(QColor(253, 253, 252, 250));
+    QColor border = m_palette.ink;
+    border.setAlpha(48);
+    painter.setPen(QPen(border, 1));
+    QColor paper = m_palette.paper;
+    paper.setAlpha(250);
+    painter.setBrush(paper);
     const QRect card = rect().adjusted(0, 0, -1, -1);
-    painter.drawRoundedRect(card, 12, 12);
+    painter.drawRoundedRect(card, 14, 14);
 
-    painter.setPen(QPen(QColor(0, 0, 0, 70), 1));
+    QColor grip = m_palette.ink;
+    grip.setAlpha(85);
+    painter.setPen(QPen(grip, 1));
     for (int index = 0; index < 3; ++index) {
         const int offset = 2 + index * 2;
         painter.drawLine(width() - 2 - offset, height() - 2,
