@@ -1516,13 +1516,18 @@ private slots:
         end = editor.textCursor();
         end.movePosition(QTextCursor::End);
         editor.setTextCursor(end);
-        QInputMethodEvent preedit(QStringLiteral("zhongwen"), {});
+        QInputMethodEvent preedit(QStringLiteral("zhong"), {});
         QApplication::sendEvent(&editor, &preedit);
+        QCOMPARE(editor.toPlainText(), QStringLiteral("abc"));
+        QInputMethodEvent longerPreedit(QStringLiteral("zhongwen"), {});
+        QApplication::sendEvent(&editor, &longerPreedit);
         QCOMPARE(editor.toPlainText(), QStringLiteral("abc"));
         commitImeText(&editor, QStringLiteral("中文"));
         QCOMPARE(editor.toPlainText(), QStringLiteral("abc 中文"));
         editor.undo();
         QCOMPARE(editor.toPlainText(), QStringLiteral("abc"));
+        editor.redo();
+        QCOMPARE(editor.toPlainText(), QStringLiteral("abc 中文"));
 
         // Supplementary-plane Han characters are surrogate pairs in UTF-16.
         editor.setPlainText(QStringLiteral("abc"));

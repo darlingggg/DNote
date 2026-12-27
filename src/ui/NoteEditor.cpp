@@ -5427,8 +5427,21 @@ void NoteEditor::inputMethodEvent(QInputMethodEvent *event)
         event->ignore();
         return;
     }
+    const bool hasPreedit = !event->preeditString().isEmpty();
+    const bool hasCommit = !event->commitString().isEmpty();
+    const QTextCursor cursor = textCursor();
+    // Pure preedit updates (for example Chinese pinyin before committing)
+    // only update the composition text in place. Let QTextEdit handle them
+    // directly so each keystroke does not open edit blocks and trigger extra
+    // normalization/repaints, which makes the editor flicker on Windows IME.
+    if (hasPreedit && !hasCommit && !cursor.hasSelection()
+        && m_anchorEditHref.isEmpty()
+        && !currentCharFormat().hasProperty(InlineCodeSeparatorProperty)) {
+        QTextEdit::inputMethodEvent(event);
+        return;
+    }
     clearInlineCodeSeparatorFormat();
-    const QTextBlock beforeBlock = textCursor().block();
+    const QTextBlock beforeBlock = cursor.block();
     const bool wasTodo = isTodoBlock(beforeBlock);
     const bool beforeRule = beforeBlock.text() == horizontalRuleText();
     const bool hadSelection = textCursor().hasSelection();
