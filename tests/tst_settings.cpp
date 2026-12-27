@@ -133,6 +133,45 @@ private slots:
         QVERIFY(Settings(path).featureCenterShortcut().isEmpty());
     }
 
+    void updateSettings()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const QString path = directory.path() + QStringLiteral("/DNote.conf");
+        Settings settings(path);
+        QCOMPARE(settings.autoCheckUpdates(), true);
+        QCOMPARE(settings.updateChannel(), QStringLiteral("stable"));
+        QCOMPARE(settings.updateServerUrl(), QStringLiteral("https://8.141.113.19"));
+        QVERIFY(settings.skippedUpdateVersion().isEmpty());
+        QVERIFY(!settings.lastUpdateCheck().isValid());
+
+        settings.setAutoCheckUpdates(false);
+        settings.setUpdateChannel(QStringLiteral("beta"));
+        settings.setUpdateServerUrl(QStringLiteral("http://127.0.0.1:9000"));
+        settings.setSkippedUpdateVersion(QStringLiteral("0.7.0"));
+        const QDateTime checkedAt =
+            QDateTime::fromString(QStringLiteral("2026-12-27T10:00:00Z"), Qt::ISODate);
+        settings.setLastUpdateCheck(checkedAt);
+
+        Settings reloaded(path);
+        QCOMPARE(reloaded.autoCheckUpdates(), false);
+        QCOMPARE(reloaded.updateChannel(), QStringLiteral("beta"));
+        QCOMPARE(reloaded.updateServerUrl(), QStringLiteral("http://127.0.0.1:9000"));
+        QCOMPARE(reloaded.skippedUpdateVersion(), QStringLiteral("0.7.0"));
+        QCOMPARE(reloaded.lastUpdateCheck().toUTC(), checkedAt.toUTC());
+
+        // Clearing optional keys restores defaults.
+        reloaded.setUpdateChannel(QString());
+        reloaded.setUpdateServerUrl(QString());
+        reloaded.setSkippedUpdateVersion(QString());
+        reloaded.setLastUpdateCheck(QDateTime());
+        Settings cleared(path);
+        QCOMPARE(cleared.updateChannel(), QStringLiteral("stable"));
+        QCOMPARE(cleared.updateServerUrl(), QStringLiteral("https://8.141.113.19"));
+        QVERIFY(cleared.skippedUpdateVersion().isEmpty());
+        QVERIFY(!cleared.lastUpdateCheck().isValid());
+    }
+
     void aiShortcutSettings()
     {
         QTemporaryDir directory;

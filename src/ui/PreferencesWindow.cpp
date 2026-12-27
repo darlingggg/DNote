@@ -19,6 +19,7 @@
 #include <QLineEdit>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QProgressBar>
 #include <QPushButton>
 #include <QScreen>
 #include <QScrollArea>
@@ -329,6 +330,7 @@ PreferencesWindow::PreferencesWindow(QWidget *parent)
     m_stack->addWidget(buildDataPage());
     m_stack->addWidget(buildAiPage());
     m_stack->addWidget(buildCloudPage());
+    m_stack->addWidget(buildUpdatePage());
 
     auto *sidebar = new QWidget(card);
     sidebar->setObjectName(QStringLiteral("featureSidebar"));
@@ -378,6 +380,7 @@ PreferencesWindow::PreferencesWindow(QWidget *parent)
         {"数据", IconType::Database},
         {"AI 与记忆", IconType::Sparkles},
         {"云同步", IconType::Cloud},
+        {"软件更新", IconType::Refresh},
     };
     auto *group = new QButtonGroup(this);
     group->setExclusive(true);
@@ -471,6 +474,13 @@ PreferencesWindow::PreferencesWindow(QWidget *parent)
     setMemoryEnabled(true);
     setCloudSessionState(QString(), QString(), false,
                          QStringLiteral("登录后可将便签、记忆和图片保存到云端；密码不会保存。"));
+    setUpdateCurrentVersion(QStringLiteral(DNOTE_VERSION));
+    setUpdateAutoCheck(true);
+    setUpdateStatusMessage(QStringLiteral("尚未检查更新。"));
+    setUpdateReleaseNotes(QString());
+    setUpdateAvailable(false, true);
+    setUpdateInstallReady(false);
+    setUpdateBusy(false, false, false);
 }
 
 QWidget *PreferencesWindow::buildActionsPage()
@@ -1016,6 +1026,206 @@ QWidget *PreferencesWindow::buildCloudPage()
     return page;
 }
 
+QWidget *PreferencesWindow::buildUpdatePage()
+{
+    QVBoxLayout *layout = nullptr;
+    QWidget *page = makePage(nullptr, QStringLiteral("软件更新"), &layout);
+    layout->addWidget(sectionTitle(QStringLiteral("版本与更新"), page));
+
+    auto *card = makeSettingsCard(page);
+    auto *cardLayout = new QVBoxLayout(card);
+    cardLayout->setContentsMargins(0, 4, 0, 4);
+    cardLayout->setSpacing(0);
+
+    auto *versionRow = new QWidget(card);
+    versionRow->setStyleSheet(QStringLiteral("background: transparent;"));
+    auto *versionLayout = new QHBoxLayout(versionRow);
+    versionLayout->setContentsMargins(20, 14, 20, 14);
+    versionLayout->setSpacing(16);
+    auto *versionText = new QWidget(versionRow);
+    versionText->setStyleSheet(QStringLiteral("background: transparent;"));
+    auto *versionTextLayout = new QVBoxLayout(versionText);
+    versionTextLayout->setContentsMargins(0, 0, 0, 0);
+    versionTextLayout->setSpacing(3);
+    m_updateCurrentLabel = new QLabel(
+        QStringLiteral("当前版本 %1").arg(QStringLiteral(DNOTE_VERSION)), versionText);
+    m_updateCurrentLabel->setObjectName(QStringLiteral("updateCurrentVersionLabel"));
+    m_updateCurrentLabel->setStyleSheet(kRowTitleStyle);
+    versionTextLayout->addWidget(m_updateCurrentLabel);
+    auto *versionDesc = new QLabel(
+        QStringLiteral("从 NoteServer 检查新版本；下载后校验 SHA-256，确认后再安装并重启。"),
+        versionText);
+    versionDesc->setWordWrap(true);
+    versionDesc->setStyleSheet(kRowDescStyle);
+    versionTextLayout->addWidget(versionDesc);
+    versionLayout->addWidget(versionText, 1);
+    m_updateCheckButton = actionButton(QStringLiteral("检查更新"),
+                                       QStringLiteral("updateCheckButton"));
+    versionLayout->addWidget(m_updateCheckButton, 0, Qt::AlignVCenter);
+    cardLayout->addWidget(versionRow);
+    cardLayout->addWidget(makeSeparator(card));
+
+    m_updateAutoCheck = new QCheckBox(card);
+    m_updateAutoCheck->setObjectName(QStringLiteral("updateAutoCheckCheckbox"));
+    m_updateAutoCheck->setCursor(Qt::PointingHandCursor);
+    m_updateAutoCheck->setStyleSheet(kCheckStyle);
+    appendSettingRow(cardLayout, card, QStringLiteral("自动检查更新"),
+                     QStringLiteral("启动后后台静默检查；发现新版本只在功能中心提示，"
+                                    "不会自动下载或安装。"),
+                     m_updateAutoCheck, true);
+    cardLayout->addWidget(makeSeparator(card));
+
+    auto *statusRow = new QWidget(card);
+    statusRow->setStyleSheet(QStringLiteral("background: transparent;"));
+    auto *statusLayout = new QHBoxLayout(statusRow);
+    statusLayout->setContentsMargins(20, 12, 20, 10);
+    m_updateStatusLabel = new QLabel(statusRow);
+    m_updateStatusLabel->setObjectName(QStringLiteral("updateStatusLabel"));
+    m_updateStatusLabel->setWordWrap(true);
+    m_updateStatusLabel->setStyleSheet(kRowDescStyle);
+    statusLayout->addWidget(m_updateStatusLabel, 1);
+    cardLayout->addWidget(statusRow);
+
+    auto *progressRow = new QWidget(card);
+    progressRow->setStyleSheet(QStringLiteral("background: transparent;"));
+    auto *progressLayout = new QHBoxLayout(progressRow);
+    progressLayout->setContentsMargins(20, 0, 20, 10);
+    m_updateProgress = new QProgressBar(progressRow);
+    m_updateProgress->setObjectName(QStringLiteral("updateProgressBar"));
+    m_updateProgress->setRange(0, 100);
+    m_updateProgress->setValue(0);
+    m_updateProgress->setFixedHeight(16);
+    m_updateProgress->setStyleSheet(QStringLiteral(
+        "QProgressBar { border: none; background: #2A2A2A; border-radius: 4px; "
+        "color: #DDDDDD; font-size: 10px; text-align: center; }"
+        "QProgressBar::chunk { background: #8FBF9F; border-radius: 4px; }"));
+    progressLayout->addWidget(m_updateProgress, 1);
+    m_updateProgress->setVisible(false);
+    cardLayout->addWidget(progressRow);
+
+    auto *notesRow = new QWidget(card);
+    notesRow->setStyleSheet(QStringLiteral("background: transparent;"));
+    auto *notesLayout = new QHBoxLayout(notesRow);
+    notesLayout->setContentsMargins(20, 0, 20, 10);
+    m_updateNotesLabel = new QLabel(notesRow);
+    m_updateNotesLabel->setObjectName(QStringLiteral("updateNotesLabel"));
+    m_updateNotesLabel->setWordWrap(true);
+    m_updateNotesLabel->setTextFormat(Qt::PlainText);
+    m_updateNotesLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    m_updateNotesLabel->setStyleSheet(QStringLiteral("color: #B8B8B8; font-size: 12px;"));
+    notesLayout->addWidget(m_updateNotesLabel, 1);
+    m_updateNotesLabel->setVisible(false);
+    cardLayout->addWidget(notesRow);
+
+    auto *hintRow = new QWidget(card);
+    hintRow->setStyleSheet(QStringLiteral("background: transparent;"));
+    auto *hintLayout = new QHBoxLayout(hintRow);
+    hintLayout->setContentsMargins(20, 0, 20, 10);
+    m_updateInstallHintLabel = new QLabel(hintRow);
+    m_updateInstallHintLabel->setObjectName(QStringLiteral("updateInstallHintLabel"));
+    m_updateInstallHintLabel->setWordWrap(true);
+    m_updateInstallHintLabel->setStyleSheet(QStringLiteral("color: #D9A45B; font-size: 11px;"));
+    hintLayout->addWidget(m_updateInstallHintLabel, 1);
+    m_updateInstallHintLabel->setVisible(false);
+    cardLayout->addWidget(hintRow);
+
+    auto *actionRow = new QWidget(card);
+    actionRow->setStyleSheet(QStringLiteral("background: transparent;"));
+    auto *actionLayout = new QHBoxLayout(actionRow);
+    actionLayout->setContentsMargins(20, 2, 20, 8);
+    actionLayout->setSpacing(8);
+    m_updateDownloadButton = actionButton(QStringLiteral("下载并安装"),
+                                          QStringLiteral("updateDownloadButton"));
+    m_updateCancelButton = actionButton(QStringLiteral("取消下载"),
+                                        QStringLiteral("updateCancelButton"));
+    m_updateInstallButton = actionButton(QStringLiteral("安装并重启"),
+                                         QStringLiteral("updateInstallButton"));
+    m_updateSkipButton = actionButton(QStringLiteral("跳过此版本"),
+                                      QStringLiteral("updateSkipButton"));
+    actionLayout->addWidget(m_updateDownloadButton);
+    actionLayout->addWidget(m_updateCancelButton);
+    actionLayout->addWidget(m_updateInstallButton);
+    actionLayout->addWidget(m_updateSkipButton);
+    actionLayout->addStretch(1);
+    cardLayout->addWidget(actionRow);
+    cardLayout->addWidget(makeSeparator(card));
+
+    auto *footerRow = new QWidget(card);
+    footerRow->setStyleSheet(QStringLiteral("background: transparent;"));
+    auto *footerLayout = new QHBoxLayout(footerRow);
+    footerLayout->setContentsMargins(20, 10, 20, 14);
+    auto *footerHint = new QLabel(
+        QStringLiteral("更新包下载到系统临时目录并校验完整性与 SHA-256；"
+                       "安装时会退出当前 DNote 并在完成后重启。"),
+        footerRow);
+    footerHint->setWordWrap(true);
+    footerHint->setStyleSheet(kRowDescStyle);
+    footerLayout->addWidget(footerHint, 1);
+    cardLayout->addWidget(footerRow);
+
+    layout->addWidget(card);
+    layout->addStretch(1);
+
+    connect(m_updateCheckButton, &QPushButton::clicked, this,
+            &PreferencesWindow::checkUpdateRequested);
+    connect(m_updateDownloadButton, &QPushButton::clicked, this,
+            &PreferencesWindow::downloadUpdateRequested);
+    connect(m_updateCancelButton, &QPushButton::clicked, this,
+            &PreferencesWindow::cancelUpdateDownloadRequested);
+    connect(m_updateInstallButton, &QPushButton::clicked, this,
+            &PreferencesWindow::installUpdateRequested);
+    connect(m_updateSkipButton, &QPushButton::clicked, this,
+            &PreferencesWindow::skipUpdateVersionRequested);
+    connect(m_updateAutoCheck, &QCheckBox::toggled, this, [this](bool enabled) {
+        if (!m_updating)
+            emit updateAutoCheckChanged(enabled);
+    });
+
+    updateUpdateActionState();
+    return page;
+}
+
+void PreferencesWindow::updateUpdateActionState()
+{
+    if (!m_updateCheckButton)
+        return;
+    const bool idle = !m_updateChecking && !m_updateDownloading && !m_updateInstalling;
+    m_updateCheckButton->setEnabled(idle);
+    if (m_updateAutoCheck)
+        m_updateAutoCheck->setEnabled(!m_updateInstalling);
+    if (m_updateProgress)
+        m_updateProgress->setVisible(m_updateDownloading);
+
+    const bool showAvailable = m_updateAvailable && !m_updateInstalling;
+    if (m_updateDownloadButton) {
+        const bool show = showAvailable && !m_updateDownloading && !m_updateInstallReady;
+        m_updateDownloadButton->setVisible(show);
+        m_updateDownloadButton->setEnabled(show);
+    }
+    if (m_updateCancelButton) {
+        m_updateCancelButton->setVisible(m_updateDownloading);
+        m_updateCancelButton->setEnabled(m_updateDownloading);
+    }
+    if (m_updateInstallButton) {
+        const bool show = showAvailable && m_updateInstallReady && !m_updateDownloading;
+        m_updateInstallButton->setVisible(show);
+        m_updateInstallButton->setEnabled(show && m_updateCanInstall);
+        m_updateInstallButton->setToolTip(m_updateCanInstall ? QString()
+                                                             : m_updateInstallReason);
+    }
+    if (m_updateSkipButton) {
+        const bool show = showAvailable && !m_updateDownloading && !m_updateInstallReady;
+        m_updateSkipButton->setVisible(show);
+        m_updateSkipButton->setEnabled(show);
+    }
+    if (m_updateInstallHintLabel) {
+        const bool show = showAvailable && !m_updateCanInstall
+            && !m_updateInstallReason.isEmpty();
+        m_updateInstallHintLabel->setText(m_updateInstallReason);
+        m_updateInstallHintLabel->setVisible(show);
+    }
+}
+
 void PreferencesWindow::updateCloudActionState()
 {
     if (!m_cloudLoginButton)
@@ -1072,6 +1282,75 @@ void PreferencesWindow::clearCloudPassword()
 {
     if (m_cloudPasswordEdit)
         m_cloudPasswordEdit->clear();
+}
+
+void PreferencesWindow::setUpdateAutoCheck(bool enabled)
+{
+    if (!m_updateAutoCheck)
+        return;
+    const QSignalBlocker blocker(m_updateAutoCheck);
+    m_updateAutoCheck->setChecked(enabled);
+}
+
+void PreferencesWindow::setUpdateCurrentVersion(const QString &version)
+{
+    if (m_updateCurrentLabel)
+        m_updateCurrentLabel->setText(QStringLiteral("当前版本 %1").arg(version));
+}
+
+void PreferencesWindow::setUpdateStatusMessage(const QString &message)
+{
+    if (m_updateStatusLabel)
+        m_updateStatusLabel->setText(message);
+}
+
+void PreferencesWindow::setUpdateReleaseNotes(const QString &notes)
+{
+    if (!m_updateNotesLabel)
+        return;
+    const QString trimmed = notes.trimmed();
+    m_updateNotesLabel->setText(trimmed);
+    m_updateNotesLabel->setVisible(!trimmed.isEmpty());
+}
+
+void PreferencesWindow::setUpdateAvailable(bool available, bool canInstall,
+                                           const QString &installBlockReason)
+{
+    m_updateAvailable = available;
+    m_updateCanInstall = canInstall;
+    m_updateInstallReason = installBlockReason;
+    if (!available)
+        m_updateInstallReady = false;
+    updateUpdateActionState();
+}
+
+void PreferencesWindow::setUpdateInstallReady(bool ready)
+{
+    m_updateInstallReady = ready;
+    updateUpdateActionState();
+}
+
+void PreferencesWindow::setUpdateBusy(bool checking, bool downloading, bool installing)
+{
+    m_updateChecking = checking;
+    m_updateDownloading = downloading;
+    m_updateInstalling = installing;
+    updateUpdateActionState();
+}
+
+void PreferencesWindow::setUpdateDownloadProgress(qint64 received, qint64 total)
+{
+    if (!m_updateProgress)
+        return;
+    if (total > 0) {
+        m_updateProgress->setRange(0, 100);
+        const qint64 clamped = qBound<qint64>(0, received, total);
+        m_updateProgress->setValue(static_cast<int>(clamped * 100 / total));
+        m_updateProgress->setFormat(QStringLiteral("%p%"));
+    } else {
+        m_updateProgress->setRange(0, 0);
+        m_updateProgress->setFormat(QString());
+    }
 }
 
 void PreferencesWindow::setShortcuts(const QKeySequence &newShortcut,

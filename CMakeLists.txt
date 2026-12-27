@@ -37,6 +37,7 @@ set(DNOTE_INCLUDE_DIRS
     ${CMAKE_CURRENT_SOURCE_DIR}/src/platform
     ${CMAKE_CURRENT_SOURCE_DIR}/src/sync
     ${CMAKE_CURRENT_SOURCE_DIR}/src/ui
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/update
     ${CMAKE_CURRENT_SOURCE_DIR}/src/util
 )
 
@@ -51,6 +52,7 @@ if(UNIX AND NOT APPLE)
         src/platform/linux/FreedesktopNotification.cpp
         src/platform/linux/LinuxUserIdentity.cpp
         src/platform/linux/LinuxConsole.cpp
+        src/platform/linux/LinuxUpdateInstaller.cpp
     )
 elseif(WIN32)
     set(DNOTE_PLATFORM_SOURCES
@@ -60,6 +62,7 @@ elseif(WIN32)
         src/platform/windows/WindowsNotification.cpp
         src/platform/windows/WindowsUserIdentity.cpp
         src/platform/windows/WindowsConsole.cpp
+        src/platform/windows/WindowsUpdateInstaller.cpp
     )
 endif()
 
@@ -71,6 +74,7 @@ add_library(dnote_platform STATIC
     src/platform/TrayBackend.h
     src/platform/UserIdentity.h
     src/platform/WindowIntegration.h
+    src/platform/update/UpdateInstaller.h
 )
 target_include_directories(dnote_platform PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(dnote_platform PUBLIC Qt6::Widgets Qt6::Gui Qt6::Core)
@@ -127,6 +131,15 @@ target_include_directories(dnote_sync PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_include_directories(dnote_sync PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/generated)
 target_link_libraries(dnote_sync PUBLIC dnote_model dnote_memory Qt6::Core Qt6::Network Qt6::Sql)
 
+add_library(dnote_update STATIC
+    src/update/UpdateManifestParser.cpp
+    src/update/UpdatePackageVerifier.cpp
+    src/update/UpdateService.cpp
+    src/update/VersionComparator.cpp
+)
+target_include_directories(dnote_update PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(dnote_update PUBLIC Qt6::Core Qt6::Network)
+
 add_executable(DNote
     resources/dnote.qrc
     src/main.cpp
@@ -164,6 +177,7 @@ target_link_libraries(DNote PRIVATE
     dnote_ai
     dnote_memory
     dnote_sync
+    dnote_update
     Qt6::Widgets
     Qt6::Gui
     Qt6::Core
@@ -224,6 +238,11 @@ add_executable(tst_cloud tests/tst_cloud.cpp)
 target_link_libraries(tst_cloud PRIVATE dnote_sync dnote_memory dnote_model dnote_ai Qt6::Test)
 target_include_directories(tst_cloud PRIVATE ${DNOTE_INCLUDE_DIRS})
 add_test(NAME tst_cloud COMMAND tst_cloud)
+
+add_executable(tst_update tests/tst_update.cpp)
+target_link_libraries(tst_update PRIVATE dnote_update Qt6::Test)
+target_include_directories(tst_update PRIVATE ${DNOTE_INCLUDE_DIRS})
+add_test(NAME tst_update COMMAND tst_update)
 
 add_executable(tst_transfer tests/tst_transfer.cpp
     resources/dnote.qrc
@@ -291,6 +310,7 @@ target_link_libraries(tst_notemanager PRIVATE
     dnote_ai
     dnote_memory
     dnote_sync
+    dnote_update
     Qt6::Widgets
     Qt6::Svg
     Qt6::Test

@@ -1,6 +1,7 @@
 #include <QtTest>
 
 #include "EditorToolBar.h"
+#include "DNoteVersion.h"
 #include "DockRail.h"
 #include "AiResultPopup.h"
 #include "IconButton.h"
@@ -23,14 +24,17 @@
 #include "memory/MemoryStore.h"
 #include "fakecloud.h"
 #include "mockhttpserver.h"
+#include "update/UpdateService.h"
 
 #include <QApplication>
 #include <QCheckBox>
 #include <QClipboard>
 #include <QComboBox>
+#include <QCryptographicHash>
 #include <QDateTime>
 #include <QDir>
 #include <QDirIterator>
+#include <QElapsedTimer>
 #include <QEvent>
 #include <QFile>
 #include <QFileInfo>
@@ -3821,7 +3825,7 @@ private slots:
         QCOMPARE(preferences.windowTitle(), QStringLiteral("功能中心"));
         auto *stack = preferences.findChild<QStackedWidget *>(QStringLiteral("featurePages"));
         QVERIFY(stack);
-        QCOMPARE(stack->count(), 8);
+        QCOMPARE(stack->count(), 9);
         for (int i = 0; i < stack->count(); ++i) {
             auto *nav = preferences.findChild<QPushButton *>(
                 QStringLiteral("featureNavButton%1").arg(i));
@@ -4063,6 +4067,153 @@ private slots:
             statusLabel->text().contains(QStringLiteral("已退出登录")), 5000);
         QVERIFY(!upload->isEnabled());
         QVERIFY(cloud.tokens.isEmpty());
+        preferences->hide();
+    }
+
+    void managerUpdateUiFlow()
+    {
+        MockHttpServer server;
+        QVERIFY(server.listen());
+        const QString serverUrl = QStringLiteral("http://127.0.0.1:%1").arg(server.port());
+        const QByteArray packageBytes("DNote update package bytes");
+        const QString packageUrl =
+            serverUrl + QStringLiteral("/downloads/DNote-9.9.9-update.bin");
+        const QString sha256 = QString::fromLatin1(
+            QCryptographicHash::hash(packageBytes, QCryptographicHash::Sha256).toHex());
+        QJsonObject package;
+        package.insert(QStringLiteral("url"), packageUrl);
+        package.insert(QStringLiteral("size"), static_cast<double>(packageBytes.size()));
+        package.insert(QStringLiteral("sha256"), sha256);
+        QJsonObject manifest;
+        manifest.insert(QStringLiteral("version"), QStringLiteral("9.9.9"));
+        manifest.insert(QStringLiteral("channel"), QStringLiteral("stable"));
+        manifest.insert(QStringLiteral("platform"), UpdateService::currentPlatform());
+        manifest.insert(QStringLiteral("arch"), UpdateService::currentArch());
+        manifest.insert(QStringLiteral("releaseNotes"), QStringLiteral("修复若干问题"));
+        const QString deltaFileName = QStringLiteral("DNote-9.9.9-from-delta.bin");
+        QJsonObject delta;
+        delta.insert(QStringLiteral("fromVersion"), QStringLiteral(DNOTE_VERSION));
+        delta.insert(QStringLiteral("url"), serverUrl + QStringLiteral("/downloads/")
+                                                + deltaFileName);
+        delta.insert(QStringLiteral("size"), static_cast<double>(packageBytes.size()));
+        delta.insert(QStringLiteral("sha256"), sha256);
+        manifest.insert(QStringLiteral("delta"), delta);
+        manifest.insert(QStringLiteral("package"), package);
+        const QByteArray manifestBytes =
+            QJsonDocument(manifest).toJson(QJsonDocument::Compact);
+        server.responder = [&](const QByteArray &) {
+            MockResponse response;
+            if (server.lastRequestLine.contains("/api/v1/update/latest"))
+                response.body = manifestBytes;
+            else if (server.lastRequestLine.contains("/downloads/"))
+                response.body = packageBytes;
+            else
+                response.status = 404;
+            return response;
+        };
+
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        NoteStore store(directory.path() + QStringLiteral("/data"));
+        Settings settings(directory.path() + QStringLiteral("/DNote.conf"));
+        settings.setFirstRun(false);
+        settings.setUpdateServerUrl(serverUrl);
+        NoteManager manager(&store, &settings);
+        manager.load();
+        manager.showPreferences();
+        QApplication::processEvents();
+
+        PreferencesWindow *preferences = nullptr;
+        for (QWidget *widget : QApplication::topLevelWidgets()) {
+            if (!widget->isVisible())
+                continue;
+            if (auto *candidate = qobject_cast<PreferencesWindow *>(widget)) {
+                preferences = candidate;
+                break;
+            }
+        }
+        QVERIFY(preferences);
+        auto *statusLabel = preferences->findChild<QLabel *>(
+            QStringLiteral("updateStatusLabel"));
+        auto *notesLabel = preferences->findChild<QLabel *>(
+            QStringLiteral("updateNotesLabel"));
+        auto *currentLabel = preferences->findChild<QLabel *>(
+            QStringLiteral("updateCurrentVersionLabel"));
+        auto *checkButton = preferences->findChild<QPushButton *>(
+            QStringLiteral("updateCheckButton"));
+        auto *downloadButton = preferences->findChild<QPushButton *>(
+            QStringLiteral("updateDownloadButton"));
+        auto *installButton = preferences->findChild<QPushButton *>(
+            QStringLiteral("updateInstallButton"));
+        auto *skipButton = preferences->findChild<QPushButton *>(
+            QStringLiteral("updateSkipButton"));
+        auto *autoCheck = preferences->findChild<QCheckBox *>(
+            QStringLiteral("updateAutoCheckCheckbox"));
+        QVERIFY(statusLabel && notesLabel && currentLabel);
+        QVERIFY(checkButton && downloadButton && installButton && skipButton && autoCheck);
+        auto *updateNav = preferences->findChild<QPushButton *>(
+            QStringLiteral("featureNavButton8"));
+        QVERIFY(updateNav);
+        updateNav->click();
+        QVERIFY(currentLabel->text().contains(QStringLiteral("当前版本")));
+        QVERIFY(autoCheck->isChecked());
+        QVERIFY(!downloadButton->isVisible());
+        QVERIFY(!installButton->isVisible());
+
+        auto waitForStatus = [&](const QString &needle, int timeout) {
+            QElapsedTimer timer;
+            timer.start();
+            while (!statusLabel->text().contains(needle) && timer.elapsed() < timeout)
+                QTest::qWait(20);
+            if (!statusLabel->text().contains(needle)) {
+                qWarning().noquote()
+                    << "update status(hex):" << statusLabel->text().toUtf8().toHex()
+                    << "requests:" << server.requests.size()
+                    << "last:" << server.lastRequestLine;
+            }
+            return statusLabel->text().contains(needle);
+        };
+
+        checkButton->click();
+        QVERIFY2(waitForStatus(QStringLiteral("发现新版本 9.9.9"), 5000),
+                 "update check did not report the new version");
+        QVERIFY(notesLabel->isVisible());
+        QVERIFY(notesLabel->text().contains(QStringLiteral("修复若干问题")));
+        QVERIFY(downloadButton->isVisible());
+
+        downloadButton->click();
+        QVERIFY2(waitForStatus(QStringLiteral("已下载并校验"), 5000),
+                 "update download did not finish");
+        QVERIFY(installButton->isVisible());
+        QVERIFY(!downloadButton->isVisible());
+        // Do not click install in tests: it would spawn the platform installer.
+        QVERIFY(server.lastRequestLine.contains(deltaFileName.toUtf8()));
+        QVERIFY(QFileInfo::exists(QDir(QDir::tempPath())
+                                      .filePath(QStringLiteral("DNote-updates/")
+                                                + deltaFileName)));
+
+        // Skip is available while an update is offered; re-check and skip it.
+        checkButton->click();
+        QVERIFY2(waitForStatus(QStringLiteral("发现新版本 9.9.9"), 5000),
+                 "second update check did not report the new version");
+        QVERIFY(skipButton->isEnabled());
+        skipButton->click();
+        QVERIFY2(waitForStatus(QStringLiteral("已跳过版本 9.9.9"), 2000),
+                 "skip action did not update the status");
+        QCOMPARE(settings.skippedUpdateVersion(), QStringLiteral("9.9.9"));
+        QVERIFY(!installButton->isVisible());
+
+        autoCheck->setChecked(false);
+        QCOMPARE(settings.autoCheckUpdates(), false);
+
+        // Startup checks are throttled for 24 hours after a successful check.
+        const int requestsBefore = server.requests.size();
+        manager.checkForUpdatesOnStartup();
+        QTest::qWait(100);
+        QCOMPARE(server.requests.size(), requestsBefore);
+
+        QFile::remove(QDir(QDir::tempPath())
+                          .filePath(QStringLiteral("DNote-updates/") + deltaFileName));
         preferences->hide();
     }
 };

@@ -3,6 +3,7 @@
 #include "model/Note.h"
 #include "sync/CloudSyncState.h"
 #include "sync/CloudTypes.h"
+#include "update/UpdateTypes.h"
 
 #include <QHash>
 #include <QKeySequence>
@@ -24,6 +25,8 @@ class ReminderScheduler;
 class Settings;
 class Toast;
 class TransferProgressDialog;
+class UpdateInstaller;
+class UpdateService;
 class QTimer;
 
 /**
@@ -93,6 +96,27 @@ public:
      * @brief Opens or raises preferences.
      */
     void showPreferences();
+
+    /**
+     * @brief Checks the update server for a newer release.
+     * @param manual True for user-initiated checks; errors are shown on the page.
+     */
+    void checkForUpdates(bool manual = true);
+
+    /**
+     * @brief Runs the startup update check when enabled and not throttled.
+     */
+    void checkForUpdatesOnStartup();
+
+    /**
+     * @brief Downloads and verifies the available update package.
+     */
+    void downloadUpdate();
+
+    /**
+     * @brief Installs the verified package and restarts the application.
+     */
+    void installUpdate();
 
     /**
      * @brief Opens or raises the memory recall window and focuses its input.
@@ -342,6 +366,12 @@ private:
     void updateCloudUi(const QString &message = QString());
     void reloadAfterCloudRestore();
 
+    void onUpdateCheckFinished(UpdateCheckResult result, const UpdateInfo &info,
+                               const UpdateError &error);
+    void onUpdateDownloadFinished(const QString &filePath, const UpdateError &error);
+    void updateUpdateUi();
+    void setUpdateStatus(const QString &message);
+
     enum class TransferDirection {
         Import,
         ImportLibrary,
@@ -376,6 +406,17 @@ private:
     bool m_cloudBusy = false;
     bool m_cloudLastUploadOverwrite = false;
     bool m_cloudRestoreInProgress = false;
+    UpdateService *m_updateService = nullptr;
+    UpdateInstaller *m_updateInstaller = nullptr;
+    UpdateInfo m_availableUpdate;
+    QString m_updateStatusMessage;
+    QString m_updatePackagePath;
+    QString m_updatePackageSha256;
+    bool m_updateChecking = false;
+    bool m_updateDownloading = false;
+    bool m_updateInstalling = false;
+    bool m_updateAvailable = false;
+    bool m_updateFromAutoCheck = false;
     RecallWindow *m_recallWindow = nullptr;
     QList<Note> m_notes;
     QHash<QString, NoteWindow *> m_windows;

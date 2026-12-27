@@ -61,6 +61,7 @@ const char *iconSlug(IconType type)
     case IconType::Database: return "database";
     case IconType::FileDown: return "file-down";
     case IconType::FileUp: return "file-up";
+    case IconType::Refresh: return "rotate-ccw";
     }
     return "";
 }

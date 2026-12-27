@@ -10,6 +10,7 @@
 #include <QApplication>
 #include <QDebug>
 #include <QMessageBox>
+#include <QTimer>
 
 AppController::AppController(QObject *parent)
     : QObject(parent)
@@ -71,6 +72,8 @@ void AppController::start()
     connect(m_hotkey, &GlobalHotkey::triggered, this, &AppController::handleCommand);
     restartHotkeys();
     m_manager->startMemoryExtractionOnStartup();
+    QTimer::singleShot(5000, m_manager,
+                       [this] { m_manager->checkForUpdatesOnStartup(); });
 }
 
 void AppController::restartHotkeys()

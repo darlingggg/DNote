@@ -1,5 +1,6 @@
 #include "NoteManager.h"
 
+#include "DNoteVersion.h"
 #include "AiController.h"
 #include "LibraryWindow.h"
 #include "DockRail.h"
@@ -10,6 +11,7 @@
 #include "memory/MemoryRecall.h"
 #include "memory/MemoryStore.h"
 #include "platform/Notification.h"
+#include "platform/update/UpdateInstaller.h"
 #include "NewNoteLocationDialog.h"
 #include "NoteStore.h"
 #include "NoteWindow.h"
@@ -20,6 +22,9 @@
 #include "Toast.h"
 #include "TransferProgressDialog.h"
 #include "sync/CloudSyncService.h"
+#include "update/UpdatePackageVerifier.h"
+#include "update/UpdateService.h"
+#include "update/VersionComparator.h"
 #include "util/Paths.h"
 
 #include <QApplication>
@@ -94,6 +99,8 @@ NoteManager::NoteManager(NoteStore *store, Settings *settings, QObject *parent,
     , m_memoryRecall(new MemoryRecall(m_memoryStore, this))
     , m_cloudSync(new CloudSyncService(this))
     , m_cloudState(new CloudSyncState(cloudStatePath))
+    , m_updateService(new UpdateService(this))
+    , m_updateInstaller(createUpdateInstaller(this))
 {
     QString cloudLoadError;
     if (!m_cloudState->load(&m_cloudSettings, &cloudLoadError))
@@ -127,6 +134,15 @@ NoteManager::NoteManager(NoteStore *store, Settings *settings, QObject *parent,
                 if (m_recallWindow)
                     m_recallWindow->showError(message);
             });
+    connect(m_updateService, &UpdateService::checkFinished, this,
+            &NoteManager::onUpdateCheckFinished);
+    connect(m_updateService, &UpdateService::downloadProgress, this,
+            [this](qint64 received, qint64 total) {
+                if (m_preferencesWindow)
+                    m_preferencesWindow->setUpdateDownloadProgress(received, total);
+            });
+    connect(m_updateService, &UpdateService::downloadFinished, this,
+            &NoteManager::onUpdateDownloadFinished);
 }
 
 NoteManager::~NoteManager()
@@ -147,6 +163,15 @@ NoteManager::~NoteManager()
         disconnect(m_cloudSync, nullptr, this, nullptr);
         delete m_cloudSync;
         m_cloudSync = nullptr;
+    }
+    if (m_updateService) {
+        disconnect(m_updateService, nullptr, this, nullptr);
+        delete m_updateService;
+        m_updateService = nullptr;
+    }
+    if (m_updateInstaller) {
+        delete m_updateInstaller;
+        m_updateInstaller = nullptr;
     }
     delete m_cloudState;
     m_cloudState = nullptr;
@@ -1032,6 +1057,36 @@ void NoteManager::showPreferences()
                 m_preferencesWindow->hide();
             quit();
         });
+        connect(m_preferencesWindow, &PreferencesWindow::checkUpdateRequested, this,
+                [this] { checkForUpdates(true); });
+        connect(m_preferencesWindow, &PreferencesWindow::downloadUpdateRequested, this,
+                &NoteManager::downloadUpdate);
+        connect(m_preferencesWindow, &PreferencesWindow::cancelUpdateDownloadRequested, this,
+                [this] {
+                    if (m_updateService)
+                        m_updateService->cancel();
+                    setUpdateStatus(QStringLiteral("正在取消下载更新…"));
+                });
+        connect(m_preferencesWindow, &PreferencesWindow::installUpdateRequested, this,
+                &NoteManager::installUpdate);
+        connect(m_preferencesWindow, &PreferencesWindow::skipUpdateVersionRequested, this,
+                [this] {
+                    if (m_availableUpdate.version.isEmpty())
+                        return;
+                    const QString skipped = m_availableUpdate.version;
+                    m_settings->setSkippedUpdateVersion(skipped);
+                    m_updateAvailable = false;
+                    m_availableUpdate = UpdateInfo();
+                    m_updatePackagePath.clear();
+                    m_updatePackageSha256.clear();
+                    setUpdateStatus(QStringLiteral("已跳过版本 %1；有新版本时会再次提示。")
+                                        .arg(skipped));
+                    updateUpdateUi();
+                });
+        connect(m_preferencesWindow, &PreferencesWindow::updateAutoCheckChanged, this,
+                [this](bool enabled) {
+                    m_settings->setAutoCheckUpdates(enabled);
+                });
     }
     m_preferencesWindow->setShortcuts(m_settings->newShortcut(),
                                       m_settings->showAllShortcut(),
@@ -1099,10 +1154,209 @@ void NoteManager::showPreferences()
                                               m_cloudSettings.username,
                                               m_cloudSettings.hasToken(), cloudStatus);
     m_preferencesWindow->setCloudBusy(m_cloudBusy);
+    m_preferencesWindow->setUpdateAutoCheck(m_settings->autoCheckUpdates());
+    m_preferencesWindow->setUpdateCurrentVersion(QStringLiteral(DNOTE_VERSION));
+    if (m_updateStatusMessage.isEmpty())
+        m_updateStatusMessage = QStringLiteral("尚未检查更新。");
+    updateUpdateUi();
     m_preferencesWindow->show();
     m_preferencesWindow->raise();
     m_preferencesWindow->activateWindow();
     updateMemoryStatus();
+}
+
+void NoteManager::setUpdateStatus(const QString &message)
+{
+    m_updateStatusMessage = message;
+    if (m_preferencesWindow)
+        m_preferencesWindow->setUpdateStatusMessage(message);
+}
+
+void NoteManager::updateUpdateUi()
+{
+    if (!m_preferencesWindow)
+        return;
+    bool canInstall = false;
+    QString installReason;
+    if (m_updateInstaller)
+        canInstall = m_updateInstaller->canSelfInstall(&installReason);
+    else
+        installReason = QStringLiteral("当前平台不支持自动安装更新。");
+    m_preferencesWindow->setUpdateStatusMessage(m_updateStatusMessage);
+    m_preferencesWindow->setUpdateAvailable(m_updateAvailable, canInstall, installReason);
+    m_preferencesWindow->setUpdateInstallReady(
+        m_updateAvailable && !m_updatePackagePath.isEmpty()
+        && !m_updateDownloading);
+    m_preferencesWindow->setUpdateBusy(m_updateChecking, m_updateDownloading,
+                                       m_updateInstalling);
+    if (!m_updateAvailable) {
+        m_preferencesWindow->setUpdateReleaseNotes(QString());
+    } else {
+        m_preferencesWindow->setUpdateReleaseNotes(m_availableUpdate.releaseNotes);
+    }
+}
+
+void NoteManager::checkForUpdates(bool manual)
+{
+    if (!m_updateService || !m_settings)
+        return;
+    if (m_updateChecking || m_updateDownloading || m_updateInstalling) {
+        if (manual)
+            setUpdateStatus(QStringLiteral("更新操作正在进行，请稍候。"));
+        return;
+    }
+    m_updateFromAutoCheck = !manual;
+    m_updateChecking = true;
+    m_updateAvailable = false;
+    m_availableUpdate = UpdateInfo();
+    m_updatePackagePath.clear();
+    m_updatePackageSha256.clear();
+    setUpdateStatus(manual ? QStringLiteral("正在检查更新…")
+                           : QStringLiteral("正在后台检查更新…"));
+    updateUpdateUi();
+    m_updateService->checkForUpdates(m_settings->updateServerUrl(),
+                                     QStringLiteral(DNOTE_VERSION),
+                                     UpdateService::currentPlatform(),
+                                     UpdateService::currentArch(),
+                                     m_settings->updateChannel());
+}
+
+void NoteManager::checkForUpdatesOnStartup()
+{
+    if (!m_settings || !m_settings->autoCheckUpdates())
+        return;
+    const QDateTime last = m_settings->lastUpdateCheck();
+    if (last.isValid()
+        && last.secsTo(QDateTime::currentDateTimeUtc()) < 24 * 60 * 60)
+        return;
+    checkForUpdates(false);
+}
+
+void NoteManager::onUpdateCheckFinished(UpdateCheckResult result, const UpdateInfo &info,
+                                        const UpdateError &error)
+{
+    m_updateChecking = false;
+    if (result == UpdateCheckResult::Error) {
+        if (m_updateFromAutoCheck) {
+            qWarning() << "DNote: automatic update check failed:" << error.code
+                       << error.message;
+            setUpdateStatus(QStringLiteral("尚未检查更新。"));
+        } else {
+            setUpdateStatus(QStringLiteral("检查更新失败：%1").arg(error.message));
+        }
+        updateUpdateUi();
+        return;
+    }
+    m_settings->setLastUpdateCheck(QDateTime::currentDateTimeUtc());
+    if (result == UpdateCheckResult::UpdateAvailable) {
+        const bool skipped = m_updateFromAutoCheck
+            && m_settings->skippedUpdateVersion() == info.version;
+        if (skipped) {
+            setUpdateStatus(QStringLiteral("已跳过版本 %1；有新版本时会再次提示。")
+                                .arg(info.version));
+            updateUpdateUi();
+            return;
+        }
+        m_availableUpdate = info;
+        m_updateAvailable = true;
+        m_updatePackagePath.clear();
+        m_updatePackageSha256.clear();
+        setUpdateStatus(QStringLiteral("发现新版本 %1").arg(info.version));
+        updateUpdateUi();
+        return;
+    }
+    m_availableUpdate = UpdateInfo();
+    m_updateAvailable = false;
+    m_updatePackagePath.clear();
+    m_updatePackageSha256.clear();
+    setUpdateStatus(QStringLiteral("当前已是最新版本 %1").arg(QStringLiteral(DNOTE_VERSION)));
+    updateUpdateUi();
+}
+
+void NoteManager::downloadUpdate()
+{
+    if (!m_updateService || !m_updateAvailable || m_updateChecking
+        || m_updateDownloading || m_updateInstalling) {
+        return;
+    }
+    m_updateDownloading = true;
+    m_updatePackagePath.clear();
+    m_updatePackageSha256.clear();
+    UpdateInfo package = m_availableUpdate;
+    bool usesDelta = false;
+    if (m_availableUpdate.hasDelta()
+        && m_availableUpdate.platform == QLatin1String("windows")
+        && VersionComparator::compare(QStringLiteral(DNOTE_VERSION),
+                                      m_availableUpdate.deltaFromVersion) == 0) {
+        package.downloadUrl = m_availableUpdate.deltaUrl;
+        package.packageSize = m_availableUpdate.deltaSize;
+        package.sha256 = m_availableUpdate.deltaSha256;
+        usesDelta = true;
+    }
+    m_updatePackageSha256 = package.sha256;
+    setUpdateStatus(usesDelta
+                        ? QStringLiteral("正在下载增量更新 %1…").arg(m_availableUpdate.version)
+                        : QStringLiteral("正在下载更新 %1…").arg(m_availableUpdate.version));
+    if (m_preferencesWindow) {
+        m_preferencesWindow->setUpdateDownloadProgress(0, package.packageSize);
+    }
+    updateUpdateUi();
+    m_updateService->downloadPackage(package);
+}
+
+void NoteManager::onUpdateDownloadFinished(const QString &filePath, const UpdateError &error)
+{
+    m_updateDownloading = false;
+    if (error.isError()) {
+        m_updatePackagePath.clear();
+        m_updatePackageSha256.clear();
+        if (error.code == QLatin1String("cancelled")) {
+            setUpdateStatus(QStringLiteral("已取消下载更新。"));
+        } else {
+            setUpdateStatus(QStringLiteral("下载更新失败：%1").arg(error.message));
+        }
+        updateUpdateUi();
+        return;
+    }
+    m_updatePackagePath = filePath;
+    setUpdateStatus(QStringLiteral("更新包 %1 已下载并校验，可以安装。")
+                        .arg(m_availableUpdate.version));
+    updateUpdateUi();
+}
+
+void NoteManager::installUpdate()
+{
+    if (!m_updateInstaller || !m_updateAvailable || m_updatePackagePath.isEmpty()
+        || m_updateChecking || m_updateDownloading || m_updateInstalling) {
+        return;
+    }
+    QString reason;
+    if (!m_updateInstaller->canSelfInstall(&reason)) {
+        setUpdateStatus(reason.isEmpty() ? QStringLiteral("当前无法自动安装更新，请手动安装。")
+                                         : reason);
+        updateUpdateUi();
+        return;
+    }
+    const QString expectedSha = m_updatePackageSha256.isEmpty() ? m_availableUpdate.sha256
+                                                                 : m_updatePackageSha256;
+    const QString actualSha = UpdatePackageVerifier::sha256OfFile(m_updatePackagePath);
+    if (actualSha.compare(expectedSha, Qt::CaseInsensitive) != 0) {
+        m_updatePackagePath.clear();
+        m_updatePackageSha256.clear();
+        setUpdateStatus(QStringLiteral("更新包校验失败，请重新下载。"));
+        updateUpdateUi();
+        return;
+    }
+    QString error;
+    if (!m_updateInstaller->installOnExit(m_updatePackagePath, m_availableUpdate, &error)) {
+        setUpdateStatus(QStringLiteral("启动更新失败：%1").arg(error));
+        updateUpdateUi();
+        return;
+    }
+    m_updateInstalling = true;
+    setUpdateStatus(QStringLiteral("正在退出并安装更新 %1…").arg(m_availableUpdate.version));
+    updateUpdateUi();
+    QTimer::singleShot(300, this, [this] { quit(); });
 }
 
 void NoteManager::showImportMarkdownDialog()

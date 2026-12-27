@@ -22,6 +22,8 @@ struct MockResponse
     QByteArray location;
     int delayMs = 0;
     QList<QPair<QByteArray, QByteArray>> headers;
+    int chunkSize = 0;
+    int chunkDelayMs = 0;
 };
 
 class MockHttpServer : public QObject
@@ -85,7 +87,7 @@ private:
     void sendResponse(QTcpSocket *socket, const MockResponse &spec, bool isHead)
     {
         QPointer<QTcpSocket> target(socket);
-        const auto write = [target, spec, isHead] {
+        const auto write = [this, target, spec, isHead] {
             if (!target || target->state() != QAbstractSocket::ConnectedState)
                 return;
             QByteArray reason;
@@ -113,11 +115,42 @@ private:
                 response += header.first + ": " + header.second + "\r\n";
             response += "Content-Length: " + QByteArray::number(spec.body.size()) + "\r\n";
             response += "Connection: close\r\n\r\n";
-            if (!isHead)
-                response += spec.body;
             target->write(response);
+            const bool chunked = !isHead && spec.chunkSize > 0 && spec.chunkDelayMs > 0
+                && !spec.body.isEmpty();
+            if (!chunked) {
+                if (!isHead)
+                    target->write(spec.body);
+                target->flush();
+                target->disconnectFromHost();
+                return;
+            }
+            // Trickle the body so tests can exercise download idle timeouts
+            // and timeout resets on progress.
+            struct ChunkState {
+                int offset = 0;
+            };
+            auto state = QSharedPointer<ChunkState>::create();
+            QTimer *timer = new QTimer(target.data());
+            timer->setInterval(spec.chunkDelayMs);
+            connect(timer, &QTimer::timeout, this, [target, spec, state, timer] {
+                if (!target || target->state() != QAbstractSocket::ConnectedState) {
+                    timer->stop();
+                    return;
+                }
+                if (state->offset >= spec.body.size()) {
+                    timer->stop();
+                    target->flush();
+                    target->disconnectFromHost();
+                    return;
+                }
+                const QByteArray chunk = spec.body.mid(state->offset, spec.chunkSize);
+                target->write(chunk);
+                target->flush();
+                state->offset += chunk.size();
+            });
+            timer->start();
             target->flush();
-            target->disconnectFromHost();
         };
         if (spec.delayMs > 0)
             QTimer::singleShot(spec.delayMs, this, write);

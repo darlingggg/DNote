@@ -53,6 +53,7 @@ enum class IconType {
     Database,       ///< Local data.
     FileDown,       ///< Import file.
     FileUp,         ///< Export file.
+    Refresh,        ///< Software update.
 };
 
 /**

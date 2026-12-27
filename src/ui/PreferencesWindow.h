@@ -15,6 +15,7 @@ class QLabel;
 class QLineEdit;
 class LibraryWindow;
 class QPushButton;
+class QProgressBar;
 class QStackedWidget;
 
 /**
@@ -136,6 +137,47 @@ public:
      */
     void clearCloudPassword();
 
+    /**
+     * @brief Updates the automatic update check checkbox without emitting.
+     */
+    void setUpdateAutoCheck(bool enabled);
+
+    /**
+     * @brief Updates the current application version label on the update page.
+     */
+    void setUpdateCurrentVersion(const QString &version);
+
+    /**
+     * @brief Updates the software update status/error text.
+     */
+    void setUpdateStatusMessage(const QString &message);
+
+    /**
+     * @brief Shows release notes as plain text; empty hides the notes block.
+     */
+    void setUpdateReleaseNotes(const QString &notes);
+
+    /**
+     * @brief Updates whether a newer version is available and install capability.
+     */
+    void setUpdateAvailable(bool available, bool canInstall,
+                            const QString &installBlockReason = QString());
+
+    /**
+     * @brief Marks the downloaded package as verified and ready to install.
+     */
+    void setUpdateInstallReady(bool ready);
+
+    /**
+     * @brief Updates busy action states for checking/downloading/installing.
+     */
+    void setUpdateBusy(bool checking, bool downloading, bool installing);
+
+    /**
+     * @brief Updates download progress on the update page.
+     */
+    void setUpdateDownloadProgress(qint64 received, qint64 total);
+
 signals:
     /**
      * @brief Emitted when any shortcut editor changes.
@@ -226,6 +268,36 @@ signals:
      * @brief Emitted when the user asks to cancel the running cloud operation.
      */
     void cloudCancelRequested();
+
+    /**
+     * @brief Emitted when the user asks to check for software updates.
+     */
+    void checkUpdateRequested();
+
+    /**
+     * @brief Emitted when the user asks to download the available update.
+     */
+    void downloadUpdateRequested();
+
+    /**
+     * @brief Emitted when the user asks to cancel the running update download.
+     */
+    void cancelUpdateDownloadRequested();
+
+    /**
+     * @brief Emitted when the user asks to install the downloaded update and restart.
+     */
+    void installUpdateRequested();
+
+    /**
+     * @brief Emitted when the user asks to skip the available version.
+     */
+    void skipUpdateVersionRequested();
+
+    /**
+     * @brief Emitted when the automatic update check checkbox changes.
+     */
+    void updateAutoCheckChanged(bool enabled);
 
     /**
      * @brief Emitted when the user asks to create a new note.
@@ -350,9 +422,19 @@ private:
     QWidget *buildCloudPage();
 
     /**
+     * @brief Builds the software update page.
+     */
+    QWidget *buildUpdatePage();
+
+    /**
      * @brief Enables cloud buttons and fields according to busy/logged-in state.
      */
     void updateCloudActionState();
+
+    /**
+     * @brief Enables update buttons according to the current state.
+     */
+    void updateUpdateActionState();
 
     /**
      * @brief Emits the current shortcut values.
@@ -418,6 +500,24 @@ private:
     bool m_cloudLoggedIn = false;
     bool m_cloudBusy = false;
     bool m_cloudCancelEnabled = true;
+    QLabel *m_updateCurrentLabel = nullptr;
+    QLabel *m_updateStatusLabel = nullptr;
+    QLabel *m_updateNotesLabel = nullptr;
+    QLabel *m_updateInstallHintLabel = nullptr;
+    QCheckBox *m_updateAutoCheck = nullptr;
+    QProgressBar *m_updateProgress = nullptr;
+    QPushButton *m_updateCheckButton = nullptr;
+    QPushButton *m_updateDownloadButton = nullptr;
+    QPushButton *m_updateCancelButton = nullptr;
+    QPushButton *m_updateInstallButton = nullptr;
+    QPushButton *m_updateSkipButton = nullptr;
+    bool m_updateChecking = false;
+    bool m_updateDownloading = false;
+    bool m_updateInstalling = false;
+    bool m_updateAvailable = false;
+    bool m_updateInstallReady = false;
+    bool m_updateCanInstall = true;
+    QString m_updateInstallReason;
     QCheckBox *m_dockCheckbox = nullptr;
     QLabel *m_countsLabel = nullptr;
     QPushButton *m_defaultFontButton = nullptr;
