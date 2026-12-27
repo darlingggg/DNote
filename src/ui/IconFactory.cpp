@@ -20,7 +20,6 @@ const char *iconSlug(IconType type)
     case IconType::Pin: return "pin";
     case IconType::PinOff: return "pin-off";
     case IconType::Bell: return "bell";
-    case IconType::EyeOff: return "eye-off";
     case IconType::CheckCircle: return "circle-check";
     case IconType::Trash: return "trash-2";
     case IconType::ChevronDown: return "chevron-down";

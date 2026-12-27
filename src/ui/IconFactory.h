@@ -12,7 +12,6 @@ enum class IconType {
     Pin,            ///< Pinned/always-on-top.
     PinOff,         ///< Not pinned.
     Bell,           ///< Reminder.
-    EyeOff,         ///< Hide note.
     CheckCircle,    ///< Store in library.
     Trash,          ///< Delete.
     ChevronDown,    ///< Drop-down indicator.

@@ -79,15 +79,6 @@ NoteTopBar::NoteTopBar(QWidget *parent)
     connect(m_bell, &QToolButton::clicked, this, &NoteTopBar::reminderRequested);
     layout->addWidget(m_bell);
 
-    auto *hideButton = new IconButton(IconType::EyeOff, m_palette.ink, 22, this);
-    hideButton->setToolTip(QStringLiteral("暂时收起"));
-    connect(hideButton, &QToolButton::clicked, this, &NoteTopBar::hideRequested);
-    layout->addWidget(hideButton);
-
-    // DSticky has no divider between hide and store; a small gap is enough
-    // to keep the two buttons from being mis-clicked.
-    layout->addSpacing(6);
-
     auto *storeButton = new IconButton(IconType::CheckCircle, m_palette.ink, 22, this);
     storeButton->setToolTip(QStringLiteral("入库"));
     connect(storeButton, &QToolButton::clicked, this, &NoteTopBar::storeRequested);

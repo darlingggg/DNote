@@ -841,17 +841,9 @@ private slots:
         QVERIFY(titleLabel->text().contains(QStringLiteral("renamed")));
         QVERIFY(metaLabel->text().contains(QStringLiteral("英语/语法")));
 
-        // The window's own hide button hides the view without writing a
-        // desktop hidden flag into the library note.
-        QToolButton *hideButton = nullptr;
-        for (QToolButton *button : window->findChildren<QToolButton *>()) {
-            if (button->toolTip() == QStringLiteral("暂时收起")) {
-                hideButton = button;
-                break;
-            }
-        }
-        QVERIFY(hideButton);
-        hideButton->click();
+        // Closing the view window hides it without writing a desktop hidden
+        // flag into the library note.
+        window->close();
         QApplication::processEvents();
         QVERIFY(!visibleWindowFor(libraryNote.id));
         stored = store.loadAll().first();

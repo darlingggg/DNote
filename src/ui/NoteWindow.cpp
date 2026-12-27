@@ -174,12 +174,6 @@ void NoteWindow::connectSignals()
         saveNow();
     });
     connect(m_topBar, &NoteTopBar::reminderRequested, this, &NoteWindow::showReminderPopup);
-    connect(m_topBar, &NoteTopBar::hideRequested, this, [this] {
-        m_note.hidden = true;
-        hide();
-        saveNow();
-        emit hideRequested(m_note.id);
-    });
     connect(m_topBar, &NoteTopBar::storeRequested, this, [this] {
         emit storeRequested(m_note.id);
     });
