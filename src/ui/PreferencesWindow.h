@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ai/OpenCodeConfig.h"
+#include "model/Note.h"
 #include "sync/CloudSyncState.h"
 
 #include <QKeySequence>
@@ -12,6 +13,7 @@ class QComboBox;
 class QKeySequenceEdit;
 class QLabel;
 class QLineEdit;
+class LibraryWindow;
 class QPushButton;
 class QStackedWidget;
 
@@ -48,6 +50,21 @@ public:
      * @brief Updates the active/library counts on the data page.
      */
     void setDataCounts(int active, int library);
+
+    /**
+     * @brief Replaces the note list shown on the embedded library page.
+     */
+    void setLibraryNotes(const QList<Note> &notes);
+
+    /**
+     * @brief Refreshes one note row on the embedded library page after a save.
+     */
+    void updateLibraryNote(const Note &note);
+
+    /**
+     * @brief Switches the feature center to the library page.
+     */
+    void showLibraryPage();
 
     /**
      * @brief Updates the edge-docking checkbox without emitting a change.
@@ -231,6 +248,16 @@ signals:
     void libraryRequested();
 
     /**
+     * @brief Emitted when the user asks to view a library note.
+     */
+    void libraryViewRequested(const QString &id);
+
+    /**
+     * @brief Emitted when the user asks to delete a library note.
+     */
+    void libraryDeleteRequested(const QString &id);
+
+    /**
      * @brief Emitted when the user asks to open memory recall.
      */
     void recallRequested();
@@ -313,6 +340,11 @@ private:
     QWidget *buildAiPage();
 
     /**
+     * @brief Builds the embedded note library page.
+     */
+    QWidget *buildLibraryPage();
+
+    /**
      * @brief Builds the cloud sync account and action page.
      */
     QWidget *buildCloudPage();
@@ -382,6 +414,7 @@ private:
     QPushButton *m_cloudUploadButton = nullptr;
     QPushButton *m_cloudRestoreButton = nullptr;
     QPushButton *m_cloudCancelButton = nullptr;
+    LibraryWindow *m_libraryWindow = nullptr;
     bool m_cloudLoggedIn = false;
     bool m_cloudBusy = false;
     bool m_cloudCancelEnabled = true;

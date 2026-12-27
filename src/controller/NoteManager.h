@@ -376,12 +376,10 @@ private:
     bool m_cloudBusy = false;
     bool m_cloudLastUploadOverwrite = false;
     bool m_cloudRestoreInProgress = false;
-    bool m_libraryWasVisibleBeforeRestore = false;
     RecallWindow *m_recallWindow = nullptr;
     QList<Note> m_notes;
     QHash<QString, NoteWindow *> m_windows;
     QHash<QString, DockRail *> m_dockRails;
-    LibraryWindow *m_libraryWindow = nullptr;
     PreferencesWindow *m_preferencesWindow = nullptr;
     Toast *m_toast = nullptr;
     ReminderScheduler *m_reminderScheduler = nullptr;

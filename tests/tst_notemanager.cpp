@@ -168,6 +168,20 @@ private slots:
         return nullptr;
     }
 
+    static LibraryWindow *visibleEmbeddedLibrary()
+    {
+        for (QWidget *widget : QApplication::topLevelWidgets()) {
+            auto *preferences = qobject_cast<PreferencesWindow *>(widget);
+            if (!preferences || !preferences->isVisible())
+                continue;
+            auto *library = preferences->findChild<LibraryWindow *>(
+                QStringLiteral("embeddedLibrary"));
+            if (library && library->isVisible())
+                return library;
+        }
+        return nullptr;
+    }
+
     // Docking hides the note window and shows one rail tab; show/hide all and
     // expanding must keep the docked state consistent.
     void dockExpandAndVisibility()
@@ -765,14 +779,7 @@ private slots:
         QVERIFY(!visibleWindowFor(libraryNote.id));
 
         manager.showLibrary();
-        LibraryWindow *libraryWindow = nullptr;
-        for (QWidget *widget : QApplication::topLevelWidgets()) {
-            if (auto *candidate = qobject_cast<LibraryWindow *>(widget);
-                candidate && candidate->isVisible()) {
-                libraryWindow = candidate;
-                break;
-            }
-        }
+        LibraryWindow *libraryWindow = visibleEmbeddedLibrary();
         QVERIFY(libraryWindow);
         auto *viewButton =
             libraryWindow->findChild<QToolButton *>(QStringLiteral("libraryViewButton"));
@@ -894,7 +901,7 @@ private slots:
         stored = store.loadAll().first();
         QCOMPARE(stored.inLibrary, true);
         QCOMPARE(stored.location, QStringLiteral("英语/语法"));
-        libraryWindow->close();
+        libraryWindow->window()->close();
     }
 
     void libraryViewEditReorganizesMemory()
@@ -1079,14 +1086,7 @@ private slots:
         NoteManager manager(&store, &settings);
         manager.load();
         manager.showLibrary();
-        LibraryWindow *libraryWindow = nullptr;
-        for (QWidget *widget : QApplication::topLevelWidgets()) {
-            if (auto *candidate = qobject_cast<LibraryWindow *>(widget);
-                candidate && candidate->isVisible()) {
-                libraryWindow = candidate;
-                break;
-            }
-        }
+        LibraryWindow *libraryWindow = visibleEmbeddedLibrary();
         QVERIFY(libraryWindow);
         auto rowFor = [libraryWindow](const QString &id) -> QWidget * {
             for (QWidget *row : libraryWindow->findChildren<QWidget *>(
@@ -1208,7 +1208,7 @@ private slots:
         QVERIFY(stored.plainText.contains(QStringLiteral("esc-saved")));
         QCOMPARE(stored.inLibrary, true);
         QCOMPARE(stored.location, QStringLiteral("英语/语法"));
-        libraryWindow->close();
+        libraryWindow->window()->close();
     }
 
     void capsuleExpansionPersistsPendingGeometryAndQuitCleansAttachments()
@@ -1292,14 +1292,7 @@ private slots:
         const QString defaultId = manager.notes().first().id;
 
         manager.showLibrary();
-        LibraryWindow *libraryWindow = nullptr;
-        for (QWidget *widget : QApplication::topLevelWidgets()) {
-            if (auto *candidate = qobject_cast<LibraryWindow *>(widget);
-                candidate && candidate->isVisible()) {
-                libraryWindow = candidate;
-                break;
-            }
-        }
+        LibraryWindow *libraryWindow = visibleEmbeddedLibrary();
         QVERIFY(libraryWindow);
         auto rowFor = [libraryWindow](const QString &id) -> QWidget * {
             for (QWidget *row : libraryWindow->findChildren<QWidget *>(
@@ -1363,7 +1356,7 @@ private slots:
                 QCOMPARE(note.location, QStringLiteral("英语"));
             }
         }
-        libraryWindow->close();
+        libraryWindow->window()->close();
         manager.deleteNotePermanently(activeNote.id);
         manager.deleteNotePermanently(defaultId);
         QApplication::processEvents();
@@ -1398,14 +1391,7 @@ private slots:
         QVERIFY(visibleWindowFor(visibleNote.id));
         QVERIFY(!visibleWindowFor(hiddenNote.id));
         manager.showLibrary();
-        LibraryWindow *libraryWindow = nullptr;
-        for (QWidget *widget : QApplication::topLevelWidgets()) {
-            if (auto *candidate = qobject_cast<LibraryWindow *>(widget);
-                candidate && candidate->isVisible()) {
-                libraryWindow = candidate;
-                break;
-            }
-        }
+        LibraryWindow *libraryWindow = visibleEmbeddedLibrary();
         QVERIFY(libraryWindow);
         manager.viewLibraryNote(hiddenNote.id);
         QApplication::processEvents();
@@ -1422,7 +1408,7 @@ private slots:
                 QCOMPARE(note.location, QStringLiteral("英语"));
             }
         }
-        libraryWindow->close();
+        libraryWindow->window()->close();
         manager.deleteNotePermanently(hiddenNote.id);
         manager.deleteNotePermanently(visibleNote.id);
         QApplication::processEvents();
@@ -3371,14 +3357,7 @@ private slots:
         QVERIFY(viewButton->isVisible());
         viewButton->click();
         QApplication::processEvents();
-        LibraryWindow *libraryWindow = nullptr;
-        for (QWidget *widget : QApplication::topLevelWidgets()) {
-            if (auto *candidate = qobject_cast<LibraryWindow *>(widget);
-                candidate && candidate->isVisible()) {
-                libraryWindow = candidate;
-                break;
-            }
-        }
+        LibraryWindow *libraryWindow = visibleEmbeddedLibrary();
         QVERIFY(libraryWindow);
         auto *tree = libraryWindow->findChild<QTreeWidget *>(QStringLiteral("libraryFolderTree"));
         QVERIFY(tree);
@@ -3393,7 +3372,7 @@ private slots:
         }
         QVERIFY(hasEnglish);
         QVERIFY(hasDiary);
-        libraryWindow->close();
+        libraryWindow->window()->close();
     }
 
     void newNoteLocationDialogCompletesAndValidatesPaths()
@@ -3842,7 +3821,7 @@ private slots:
         QCOMPARE(preferences.windowTitle(), QStringLiteral("功能中心"));
         auto *stack = preferences.findChild<QStackedWidget *>(QStringLiteral("featurePages"));
         QVERIFY(stack);
-        QCOMPARE(stack->count(), 7);
+        QCOMPARE(stack->count(), 8);
         for (int i = 0; i < stack->count(); ++i) {
             auto *nav = preferences.findChild<QPushButton *>(
                 QStringLiteral("featureNavButton%1").arg(i));

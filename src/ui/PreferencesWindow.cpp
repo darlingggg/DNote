@@ -1,6 +1,7 @@
 #include "PreferencesWindow.h"
 
 #include "DNoteVersion.h"
+#include "LibraryWindow.h"
 #include "IconFactory.h"
 #include "Theme.h"
 
@@ -321,6 +322,7 @@ PreferencesWindow::PreferencesWindow(QWidget *parent)
     m_stack->setObjectName(QStringLiteral("featurePages"));
     m_stack->setStyleSheet(QStringLiteral("QStackedWidget { background: transparent; }"));
     m_stack->addWidget(buildActionsPage());
+    m_stack->addWidget(buildLibraryPage());
     m_stack->addWidget(buildTransferPage());
     m_stack->addWidget(buildGeneralPage());
     m_stack->addWidget(buildShortcutsPage());
@@ -369,6 +371,7 @@ PreferencesWindow::PreferencesWindow(QWidget *parent)
     };
     const NavEntry entries[] = {
         {"便签与操作", IconType::Plus},
+        {"便签库", IconType::Folder},
         {"导入与导出", IconType::Markdown},
         {"通用", IconType::Settings},
         {"快捷键", IconType::Keyboard},
@@ -519,6 +522,20 @@ QWidget *PreferencesWindow::buildActionsPage()
 
     layout->addWidget(card);
     layout->addStretch(1);
+    return page;
+}
+
+QWidget *PreferencesWindow::buildLibraryPage()
+{
+    QVBoxLayout *layout = nullptr;
+    QWidget *page = makePage(nullptr, QStringLiteral("便签库"), &layout);
+    m_libraryWindow = new LibraryWindow(page, true);
+    m_libraryWindow->setObjectName(QStringLiteral("embeddedLibrary"));
+    connect(m_libraryWindow, &LibraryWindow::viewRequested, this,
+            &PreferencesWindow::libraryViewRequested);
+    connect(m_libraryWindow, &LibraryWindow::deleteRequested, this,
+            &PreferencesWindow::libraryDeleteRequested);
+    layout->addWidget(m_libraryWindow, 1);
     return page;
 }
 
@@ -1092,6 +1109,27 @@ void PreferencesWindow::setFeatureCenterShortcut(const QKeySequence &shortcut)
 void PreferencesWindow::setDataCounts(int active, int library)
 {
     m_countsLabel->setText(QStringLiteral("%1 张使用中 · %2 张已入库").arg(active).arg(library));
+}
+
+void PreferencesWindow::setLibraryNotes(const QList<Note> &notes)
+{
+    if (m_libraryWindow)
+        m_libraryWindow->setNotes(notes);
+}
+
+void PreferencesWindow::updateLibraryNote(const Note &note)
+{
+    if (m_libraryWindow)
+        m_libraryWindow->updateNote(note);
+}
+
+void PreferencesWindow::showLibraryPage()
+{
+    if (!m_stack)
+        return;
+    m_stack->setCurrentIndex(1);
+    if (auto *nav = findChild<QPushButton *>(QStringLiteral("featureNavButton1")))
+        nav->setChecked(true);
 }
 
 void PreferencesWindow::setDockAtEdges(bool enabled)

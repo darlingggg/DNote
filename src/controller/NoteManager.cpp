@@ -150,6 +150,10 @@ NoteManager::~NoteManager()
     }
     delete m_cloudState;
     m_cloudState = nullptr;
+    if (m_preferencesWindow) {
+        delete m_preferencesWindow;
+        m_preferencesWindow = nullptr;
+    }
     delete m_recallWindow;
     m_recallWindow = nullptr;
     delete m_memoryStore;
@@ -369,8 +373,8 @@ void NoteManager::createNote(NoteColor color, const QString &location)
     window->setEditing(true);
     updateCounts();
     updateReminders();
-    if (m_libraryWindow && m_libraryWindow->isVisible())
-        m_libraryWindow->setNotes(libraryNotes());
+    if (m_preferencesWindow)
+        m_preferencesWindow->setLibraryNotes(libraryNotes());
 }
 
 void NoteManager::showNewNoteDialog(NoteColor color)
@@ -472,8 +476,8 @@ void NoteManager::onSaveRequested(const Note &note)
         qWarning() << "DNote: save failed:" << error;
     if (NoteWindow *window = m_windows.value(note.id))
         window->setSaveState(saved ? QStringLiteral("已保存") : QStringLiteral("保存失败"));
-    if (m_libraryWindow && m_libraryWindow->isVisible())
-        m_libraryWindow->updateNote(*stored);
+    if (m_preferencesWindow)
+        m_preferencesWindow->updateLibraryNote(*stored);
     updateCounts();
     updateReminders();
 }
@@ -561,8 +565,8 @@ void NoteManager::storeNote(const QString &id)
     rebuildDockRails();
     updateCounts();
     updateReminders();
-    if (m_libraryWindow && m_libraryWindow->isVisible())
-        m_libraryWindow->setNotes(libraryNotes());
+    if (m_preferencesWindow)
+        m_preferencesWindow->setLibraryNotes(libraryNotes());
     if (m_toast)
         m_toast->showMessage(QStringLiteral("便签已入库"));
 }
@@ -608,8 +612,8 @@ void NoteManager::restoreNote(const QString &id)
     rebuildDockRails();
     updateCounts();
     updateReminders();
-    if (m_libraryWindow && m_libraryWindow->isVisible())
-        m_libraryWindow->setNotes(libraryNotes());
+    if (m_preferencesWindow)
+        m_preferencesWindow->setLibraryNotes(libraryNotes());
 }
 
 bool NoteManager::openNoteById(const QString &id)
@@ -732,8 +736,8 @@ bool NoteManager::deleteNotePermanently(const QString &id)
     rebuildDockRails();
     updateCounts();
     updateReminders();
-    if (m_libraryWindow && m_libraryWindow->isVisible())
-        m_libraryWindow->setNotes(libraryNotes());
+    if (m_preferencesWindow)
+        m_preferencesWindow->setLibraryNotes(libraryNotes());
     return true;
 }
 
@@ -862,19 +866,13 @@ void NoteManager::showLibrary()
 {
     if (m_cloudRestoreInProgress)
         return;
-    if (!m_libraryWindow) {
-        m_libraryWindow = new LibraryWindow;
-        connect(m_libraryWindow, &LibraryWindow::viewRequested, this, [this](const QString &id) {
-            viewLibraryNote(id);
-        });
-        connect(m_libraryWindow, &LibraryWindow::deleteRequested, this, [this](const QString &id) {
-            confirmDelete(id, m_libraryWindow);
-        });
-    }
-    m_libraryWindow->setNotes(libraryNotes());
-    m_libraryWindow->show();
-    m_libraryWindow->raise();
-    m_libraryWindow->activateWindow();
+    showPreferences();
+    if (!m_preferencesWindow)
+        return;
+    m_preferencesWindow->setLibraryNotes(libraryNotes());
+    m_preferencesWindow->showLibraryPage();
+    m_preferencesWindow->raise();
+    m_preferencesWindow->activateWindow();
 }
 
 void NoteManager::showPreferences()
@@ -998,10 +996,17 @@ void NoteManager::showPreferences()
             hideAll();
         });
         connect(m_preferencesWindow, &PreferencesWindow::libraryRequested, this, [this] {
-            if (m_preferencesWindow)
-                m_preferencesWindow->hide();
-            showLibrary();
+            if (!m_preferencesWindow)
+                return;
+            m_preferencesWindow->setLibraryNotes(libraryNotes());
+            m_preferencesWindow->showLibraryPage();
+            m_preferencesWindow->raise();
+            m_preferencesWindow->activateWindow();
         });
+        connect(m_preferencesWindow, &PreferencesWindow::libraryViewRequested, this,
+                [this](const QString &id) { viewLibraryNote(id); });
+        connect(m_preferencesWindow, &PreferencesWindow::libraryDeleteRequested, this,
+                [this](const QString &id) { confirmDelete(id, m_preferencesWindow); });
         connect(m_preferencesWindow, &PreferencesWindow::recallRequested, this, [this] {
             if (m_preferencesWindow)
                 m_preferencesWindow->hide();
@@ -1034,6 +1039,7 @@ void NoteManager::showPreferences()
     m_preferencesWindow->setDockAtEdges(m_settings->dockAtEdges());
     m_preferencesWindow->setDefaultFontFamily(m_settings->defaultFontFamily());
     m_preferencesWindow->setDataCounts(activeCount(), libraryCount());
+    m_preferencesWindow->setLibraryNotes(libraryNotes());
     m_preferencesWindow->setAiShortcuts(m_settings->aiTranslateShortcut(),
                                         m_settings->aiExplainShortcut());
     m_preferencesWindow->setRecallShortcut(m_settings->recallShortcut());
@@ -1406,9 +1412,8 @@ void NoteManager::finishTransfer()
         updateCounts();
         updateReminders();
     }
-    if (m_transferDirection != TransferDirection::Export && m_libraryWindow
-        && m_libraryWindow->isVisible())
-        m_libraryWindow->setNotes(libraryNotes());
+    if (m_transferDirection != TransferDirection::Export && m_preferencesWindow)
+        m_preferencesWindow->setLibraryNotes(libraryNotes());
 }
 
 void NoteManager::closeTransferDialog()
@@ -1457,9 +1462,8 @@ void NoteManager::cancelTransfer()
         updateCounts();
         updateReminders();
     }
-    if (m_transferDirection != TransferDirection::Export && m_libraryWindow
-        && m_libraryWindow->isVisible())
-        m_libraryWindow->setNotes(libraryNotes());
+    if (m_transferDirection != TransferDirection::Export && m_preferencesWindow)
+        m_preferencesWindow->setLibraryNotes(libraryNotes());
 }
 
 bool NoteManager::saveNote(Note &note)
@@ -1638,8 +1642,8 @@ bool NoteManager::dockNote(const QString &id, DockEdge edge, const QString &scre
     note->hidden = false;
     if (window)
         closeWindow(id, false);
-    if (m_libraryWindow && m_libraryWindow->isVisible())
-        m_libraryWindow->updateNote(*note);
+    if (m_preferencesWindow)
+        m_preferencesWindow->updateLibraryNote(*note);
     rebuildDockRails();
     return true;
 }
@@ -2000,10 +2004,6 @@ void NoteManager::cloudRestore()
         rail->deleteLater();
     }
     m_dockRails.clear();
-    m_libraryWasVisibleBeforeRestore =
-        m_libraryWindow && m_libraryWindow->isVisible();
-    if (m_libraryWindow)
-        m_libraryWindow->hide();
     m_cloudBusy = true;
     if (m_preferencesWindow)
         m_preferencesWindow->setCloudBusy(true);
@@ -2021,18 +2021,12 @@ void NoteManager::onCloudRestoreFinished(bool ok, const CloudRestoreResult &resu
     m_cloudRestoreInProgress = false;
     if (!ok) {
         reloadAfterCloudRestore();
-        if (m_libraryWasVisibleBeforeRestore)
-            showLibrary();
-        m_libraryWasVisibleBeforeRestore = false;
         setCloudStatus(QStringLiteral("恢复失败：%1").arg(error.message));
         return;
     }
     m_cloudSettings.lastRevision = result.revision;
     saveCloudSettings();
     reloadAfterCloudRestore();
-    if (m_libraryWasVisibleBeforeRestore)
-        showLibrary();
-    m_libraryWasVisibleBeforeRestore = false;
     updateCloudUi(QStringLiteral("恢复完成：云端版本 %1（便签 %2，记忆 %3，附件 %4）；本地备份：%5")
                       .arg(result.revision)
                       .arg(result.notes)
@@ -2068,8 +2062,8 @@ void NoteManager::reloadAfterCloudRestore()
     rebuildDockRails();
     updateCounts();
     updateReminders();
-    if (m_libraryWindow && m_libraryWindow->isVisible())
-        m_libraryWindow->setNotes(libraryNotes());
+    if (m_preferencesWindow)
+        m_preferencesWindow->setLibraryNotes(libraryNotes());
     updateMemoryStatus();
 }
 
