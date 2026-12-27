@@ -60,4 +60,35 @@ desktop-file-validate "$check_dir/usr/share/applications/dnote.desktop"
 
 echo "package: $package"
 ls -l "$package"
-sha256sum "$package"
+sha="$(sha256sum "$package" | awk '{print $1}')"
+echo "$sha  $package"
+
+dist_dir="$root/dist"
+mkdir -p "$dist_dir"
+manifest="$dist_dir/dnote_${version}_${arch}-update.json"
+release_notes_file="${DNOTE_RELEASE_NOTES_FILE:-}"
+notes_json='""'
+if [[ -n "$release_notes_file" && -f "$release_notes_file" ]]; then
+    if command -v python3 >/dev/null 2>&1; then
+        notes_json="$(python3 -c 'import json,sys; print(json.dumps(open(sys.argv[1], encoding="utf-8").read().strip()))' "$release_notes_file")"
+    fi
+fi
+package_size="$(stat -c %s "$package")"
+published_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+cat > "$manifest" <<EOF
+{
+  "version": "$version",
+  "channel": "${DNOTE_UPDATE_CHANNEL:-stable}",
+  "platform": "linux",
+  "arch": "$arch",
+  "publishedAt": "$published_at",
+  "mandatory": false,
+  "package": {
+    "url": "https://8.141.113.19/downloads/$(basename "$package")",
+    "size": $package_size,
+    "sha256": "$sha"
+  },
+  "releaseNotes": $notes_json
+}
+EOF
+echo "update manifest: $manifest"

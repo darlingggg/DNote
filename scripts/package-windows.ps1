@@ -5,7 +5,10 @@ param(
     [string]$BuildDir = "build-win-release",
     [string]$DistDir = "dist",
     [string]$Generator = "Visual Studio 17 2022",
-    [switch]$SkipTests
+    [string]$Channel = "stable",
+    [string]$ReleaseNotesFile = "",
+    [switch]$SkipTests,
+    [switch]$SkipInstaller
 )
 
 $ErrorActionPreference = "Stop"
@@ -199,5 +202,147 @@ try {
 
 Compress-Archive -Path $packageDir -DestinationPath $zipPath -Force
 
+$hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $zipPath).Hash.ToLower()
+$releaseNotes = ""
+if ($ReleaseNotesFile -and (Test-Path -LiteralPath $ReleaseNotesFile)) {
+    $releaseNotes = (Get-Content -LiteralPath $ReleaseNotesFile -Raw -Encoding UTF8).Trim()
+}
+
+# Build a delta zip containing only files that changed since the newest
+# previous DNote-*-windows-x64 package directory under dist.
+$deltaInfo = $null
+$previous = Get-ChildItem -LiteralPath $distPath -Directory -Filter "DNote-*-windows-x64" |
+    ForEach-Object {
+        if ($_.Name -match '^DNote-(\d+\.\d+\.\d+)-windows-x64$') {
+            $previousVersion = [version]$Matches[1]
+            if ($_.FullName -ne $packageDir -and $previousVersion -lt [version]$version) {
+                [pscustomobject]@{
+                    Dir = $_
+                    Version = $previousVersion
+                    Text = $Matches[1]
+                }
+            }
+        }
+    } |
+    Sort-Object Version |
+    Select-Object -Last 1
+if ($previous) {
+    $deltaName = "$packageName-from-$($previous.Text)"
+    $deltaZipPath = Join-Path $distPath "$deltaName.zip"
+    $deltaStage = Join-Path ([System.IO.Path]::GetTempPath()) ("dnote-delta-" + [guid]::NewGuid().ToString("N"))
+    $deltaRoot = Join-Path $deltaStage $packageName
+    New-Item -ItemType Directory -Path $deltaRoot -Force | Out-Null
+    $changedCount = 0
+    try {
+        $previousRoot = $previous.Dir.FullName
+        Get-ChildItem -LiteralPath $packageDir -Recurse -File | ForEach-Object {
+            $relative = $_.FullName.Substring($packageDir.Length)
+            while ($relative.StartsWith('\') -or $relative.StartsWith('/')) {
+                $relative = $relative.Substring(1)
+            }
+            $previousFile = Join-Path $previousRoot $relative
+            $changed = $true
+            if (Test-Path -LiteralPath $previousFile -PathType Leaf) {
+                $oldHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $previousFile).Hash
+                $newHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $_.FullName).Hash
+                if ($oldHash -eq $newHash) {
+                    $changed = $false
+                }
+            }
+            if ($changed) {
+                $deltaFile = Join-Path $deltaRoot $relative
+                $deltaParent = Split-Path -Parent $deltaFile
+                if ($deltaParent -and -not (Test-Path -LiteralPath $deltaParent)) {
+                    New-Item -ItemType Directory -Path $deltaParent -Force | Out-Null
+                }
+                Copy-Item -LiteralPath $_.FullName -Destination $deltaFile -Force
+                $changedCount++
+            }
+        }
+        if ($changedCount -gt 0) {
+            Compress-Archive -Path $deltaRoot -DestinationPath $deltaZipPath -Force
+            $deltaInfo = [ordered]@{
+                fromVersion = $previous.Text
+                url = "https://8.141.113.19/downloads/$deltaName.zip"
+                size = (Get-Item -LiteralPath $deltaZipPath).Length
+                sha256 = (Get-FileHash -Algorithm SHA256 -LiteralPath $deltaZipPath).Hash.ToLower()
+            }
+        }
+    } finally {
+        if (Test-Path -LiteralPath $deltaStage) {
+            Remove-Item -LiteralPath $deltaStage -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+}
+
+$manifestPath = Join-Path $distPath "$packageName-update.json"
+
+# Build the optional Inno Setup installer when ISCC.exe is available.
+$installerInfo = $null
+if (-not $SkipInstaller) {
+    $isccCandidates = @(
+        (Join-Path $env:LOCALAPPDATA "Programs\Inno Setup 6\ISCC.exe"),
+        (Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6\ISCC.exe"),
+        (Join-Path $env:ProgramFiles "Inno Setup 6\ISCC.exe")
+    )
+    $iscc = $isccCandidates | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -First 1
+    if ($iscc) {
+        $setupBaseName = "$packageName-setup"
+        $setupPath = Join-Path $distPath "$setupBaseName.exe"
+        Invoke-Native $iscc @(
+            "/DAppVersion=$version",
+            "/DSourceDir=$packageDir",
+            "/DOutputDir=$distPath",
+            "/DOutputBaseFilename=$setupBaseName",
+            (Join-Path $root "scripts\dnote-installer.iss")
+        )
+        if (-not (Test-Path -LiteralPath $setupPath)) {
+            throw "Installer output not found: $setupPath"
+        }
+        $installerInfo = [ordered]@{
+            url = "https://8.141.113.19/downloads/$setupBaseName.exe"
+            size = (Get-Item -LiteralPath $setupPath).Length
+            sha256 = (Get-FileHash -Algorithm SHA256 -LiteralPath $setupPath).Hash.ToLower()
+        }
+    } else {
+        Write-Warning "ISCC.exe not found; skipping Windows installer build."
+    }
+}
+
+$manifest = [ordered]@{
+    version = $version
+    channel = $Channel
+    platform = "windows"
+    arch = "x64"
+    publishedAt = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+    mandatory = $false
+    package = [ordered]@{
+        url = "https://8.141.113.19/downloads/$packageName.zip"
+        size = (Get-Item -LiteralPath $zipPath).Length
+        sha256 = $hash
+    }
+    releaseNotes = $releaseNotes
+}
+if ($deltaInfo) {
+    $manifest["delta"] = $deltaInfo
+}
+if ($installerInfo) {
+    $manifest["installer"] = $installerInfo
+}
+$manifestJson = $manifest | ConvertTo-Json -Depth 5
+[System.IO.File]::WriteAllText(
+    $manifestPath,
+    $manifestJson,
+    (New-Object System.Text.UTF8Encoding($false))
+)
+
 Write-Host "Package directory: $packageDir"
 Write-Host "Package archive:   $zipPath"
+if ($deltaInfo) {
+    Write-Host "Delta archive:     $(Join-Path $distPath "$packageName-from-$($previous.Text).zip")"
+}
+if ($installerInfo) {
+    Write-Host "Installer:         $(Join-Path $distPath "$setupBaseName.exe")"
+}
+Write-Host "Update manifest:   $manifestPath"
+Write-Host "SHA256:            $hash"
