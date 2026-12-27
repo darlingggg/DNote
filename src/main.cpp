@@ -11,10 +11,12 @@
 #include "platform/Console.h"
 #include "platform/UserIdentity.h"
 #include "ui/Theme.h"
+#include "util/Logging.h"
 
 int main(int argc, char *argv[])
 {
     Platform::Console::attachParent();
+    Logging::install();
     QApplication app(argc, argv);
     QApplication::setApplicationName(QStringLiteral("DNote"));
     QApplication::setApplicationVersion(QStringLiteral(DNOTE_VERSION));

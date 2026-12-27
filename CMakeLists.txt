@@ -27,6 +27,8 @@ else()
 endif()
 find_package(Qt6 6.5 REQUIRED COMPONENTS ${DNOTE_QT_COMPONENTS})
 
+add_subdirectory(third_party/tiny_log)
+
 set(DNOTE_INCLUDE_DIRS
     ${CMAKE_CURRENT_SOURCE_DIR}/src
     ${CMAKE_CURRENT_SOURCE_DIR}/src/app
@@ -80,10 +82,11 @@ elseif(WIN32)
 endif()
 
 add_library(dnote_util STATIC
+    src/util/Logging.cpp
     src/util/Paths.cpp
 )
 target_include_directories(dnote_util PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
-target_link_libraries(dnote_util PUBLIC Qt6::Core)
+target_link_libraries(dnote_util PUBLIC Qt6::Core PRIVATE tiny_log)
 
 add_library(dnote_model STATIC
     src/model/Note.cpp

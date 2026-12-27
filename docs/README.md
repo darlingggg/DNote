@@ -122,6 +122,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\package-windows.ps1 -QtPrefix
 - 附件：`~/.local/share/DNote/attachments/<id>/`
 - 旧版 JSON 迁移备份：`~/.local/share/DNote/backup/notes-<时间戳>/`
 - 设置：`~/.config/DNote/DNote.conf`；设置 `XDG_CONFIG_HOME` 时为 `$XDG_CONFIG_HOME/DNote/DNote.conf`
+- 日志：`~/.local/share/DNote/logs/dnote.log`（超过 5 MiB 时轮转为 `dnote.1.log`～`dnote.3.log`）
 - AI 选择：`~/.config/DNote/ai.json`（仅保存所选 OpenCode provider/model，不含 Key）
 - 云同步：`~/.config/DNote/cloud.json`（保存服务器地址、账号、登录令牌与上次同步版本，不含密码；恢复备份在 `~/.local/share/DNote/backup/cloud-restore-<时间戳>/`）
 
@@ -131,6 +132,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\package-windows.ps1 -QtPrefix
 - 附件：`%LOCALAPPDATA%\DNote\attachments\<id>\`
 - 旧版 JSON 迁移备份：`%LOCALAPPDATA%\DNote\backup\notes-<时间戳>\`
 - 设置：`%APPDATA%\DNote\DNote.conf`
+- 日志：`%LOCALAPPDATA%\DNote\logs\dnote.log`（超过 5 MiB 时轮转为 `dnote.1.log`～`dnote.3.log`）
 - AI 选择：`%APPDATA%\DNote\ai.json`（仅保存所选 OpenCode provider/model，不含 Key）
 - 云同步：`%APPDATA%\DNote\cloud.json`（保存服务器地址、账号、登录令牌与上次同步版本，不含密码；恢复备份在 `%LOCALAPPDATA%\DNote\backup\cloud-restore-<时间戳>/`）
 - OpenCode 配置：默认 `%USERPROFILE%\.config\opencode\opencode.json`，也支持 `%APPDATA%\opencode\`、`%LOCALAPPDATA%\opencode\`、`XDG_CONFIG_HOME`、`OPENCODE_CONFIG`（配置文件路径）和 `OPENCODE_CONFIG_DIR`（配置目录）。找不到配置时偏好设置 AI 页会显示缺失路径和配置提示。
