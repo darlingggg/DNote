@@ -3,6 +3,7 @@
 #include <QCommandLineParser>
 #include <QDebug>
 #include <QFileInfo>
+#include <QIcon>
 
 #include "DNoteVersion.h"
 #include "app/AppController.h"
@@ -22,6 +23,7 @@ int main(int argc, char *argv[])
     QApplication::setApplicationVersion(QStringLiteral(DNOTE_VERSION));
     QApplication::setOrganizationName(QStringLiteral("DNote"));
     QApplication::setDesktopFileName(QStringLiteral("dnote"));
+    QApplication::setWindowIcon(QIcon(QStringLiteral(":/icons/app/dnote.ico")));
     Theme::ensureFontsLoaded();
     QApplication::setFont(Theme::uiFont());
 

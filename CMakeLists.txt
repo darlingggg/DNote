@@ -191,6 +191,7 @@ target_include_directories(DNote PRIVATE
 if(WIN32)
     # Ship a GUI-subsystem executable so double-clicking DNote does not open a
     # console window; main.cpp reattaches to a parent terminal for CLI usage.
+    target_sources(DNote PRIVATE resources/dnote.rc)
     set_target_properties(DNote PROPERTIES WIN32_EXECUTABLE TRUE)
     target_link_libraries(DNote PRIVATE Qt6::EntryPointPrivate)
 endif()
