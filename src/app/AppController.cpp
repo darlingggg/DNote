@@ -65,6 +65,7 @@ void AppController::start()
     connect(m_tray, &TrayController::newNoteRequested, m_manager,
             [this] { m_manager->showNewNoteDialog(); });
     connect(m_tray, &TrayController::aboutRequested, this, &AppController::showAbout);
+    connect(m_tray, &TrayController::quitRequested, m_manager, &NoteManager::quit);
     if (!m_tray->start())
         qWarning() << "DNote: tray unavailable; app still running";
 

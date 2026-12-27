@@ -44,6 +44,11 @@ signals:
      */
     void aboutRequested();
 
+    /**
+     * @brief Requests quitting the application from the tray menu.
+     */
+    void quitRequested();
+
 private:
     /**
      * @brief Pops up the tray menu at the cursor.

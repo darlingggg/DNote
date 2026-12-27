@@ -28,9 +28,12 @@ bool TrayController::start()
 
     QAction *featureCenter = m_menu->addAction(QStringLiteral("功能中心"));
     QAction *about = m_menu->addAction(QStringLiteral("关于 DNote"));
+    m_menu->addSeparator();
+    QAction *quit = m_menu->addAction(QStringLiteral("退出"));
 
     connect(featureCenter, &QAction::triggered, this, &TrayController::featureCenterRequested);
     connect(about, &QAction::triggered, this, &TrayController::aboutRequested);
+    connect(quit, &QAction::triggered, this, &TrayController::quitRequested);
 
     m_backend = createTrayBackend(this);
     connect(m_backend, &TrayBackend::activateRequested, this, &TrayController::showMenu);
