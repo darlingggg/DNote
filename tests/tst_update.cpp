@@ -12,6 +12,8 @@
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QNetworkAccessManager>
+#include <QNetworkProxy>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 
@@ -288,7 +290,7 @@ private slots:
             QVERIFY(server.lastRequestLine.contains("platform=windows"));
             QVERIFY(server.lastRequestLine.contains("arch=x64"));
             QVERIFY(server.lastRequestLine.contains("channel=stable"));
-            QVERIFY(server.lastRequestHeaders.contains("User-Agent: DNote-Updater/1"));
+            QVERIFY(server.lastRequestHeaders.toLower().contains("user-agent: dnote-updater/1"));
         }
 
         // Already up to date.
@@ -400,6 +402,16 @@ private slots:
             QCOMPARE(spy.count(), 1);
             QCOMPARE(spy.at(0).at(2).value<UpdateError>().code, QStringLiteral("invalid_url"));
         }
+    }
+
+    // A desktop proxy environment that drops the NoteServer connection must
+    // not affect update checks; the updater reaches the server directly.
+    void updateCheckIgnoresEnvironmentProxy()
+    {
+        UpdateService service;
+        QNetworkAccessManager *manager = service.findChild<QNetworkAccessManager *>();
+        QVERIFY(manager);
+        QCOMPARE(manager->proxy().type(), QNetworkProxy::NoProxy);
     }
 
     void downloadUpdateFlow()

@@ -7,6 +7,8 @@
 #include <QDebug>
 #include <QDir>
 #include <QFileInfo>
+#include <QNetworkAccessManager>
+#include <QNetworkProxy>
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QStandardPaths>
@@ -52,6 +54,10 @@ UpdateService::UpdateService(QObject *parent)
     , m_manager(new QNetworkAccessManager(this))
     , m_timeoutTimer(new QTimer(this))
 {
+    // NoteServer is reached directly at its own address; a desktop proxy for
+    // this IP can fail (for example with a local Clash instance), so update
+    // checks and downloads mirror CloudSyncService and bypass any proxy.
+    m_manager->setProxy(QNetworkProxy::NoProxy);
     qRegisterMetaType<UpdateInfo>("UpdateInfo");
     qRegisterMetaType<UpdateError>("UpdateError");
     qRegisterMetaType<UpdateCheckResult>("UpdateCheckResult");
