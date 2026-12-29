@@ -11,10 +11,20 @@
 #include "platform/Console.h"
 #include "platform/UserIdentity.h"
 #include "ui/Theme.h"
+#ifdef DNOTE_WEB_UI
+#include "ui/WebSurface.h"
+#endif
 
 int main(int argc, char *argv[])
 {
     Platform::Console::attachParent();
+#ifdef DNOTE_WEB_UI
+    for (int i = 1; i < argc; ++i) {
+        if (qstrcmp(argv[i], "--smoke-test") == 0 && !qEnvironmentVariableIsSet("QTWEBENGINE_CHROMIUM_FLAGS"))
+            qputenv("QTWEBENGINE_CHROMIUM_FLAGS", "--disable-gpu");
+    }
+    WebSurface::configure();
+#endif
     QApplication app(argc, argv);
     QApplication::setApplicationName(QStringLiteral("DNote"));
     QApplication::setApplicationVersion(QStringLiteral(DNOTE_VERSION));
