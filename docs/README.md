@@ -1,6 +1,6 @@
 # DNote
 
-DNote 是桌面便签应用 [DSticky](https://juejin.cn/post/7685559824034316339) 的跨平台复刻，支持 Linux X11（X11/DDE）和 Windows 10/11，使用 C++17、Qt 6 Widgets、Qt WebEngine 和 React 编写，数据全部保存在本机。
+DNote 是桌面便签应用 [DSticky](https://juejin.cn/post/7685559824034316339) 的跨平台复刻，支持 Linux X11（X11/DDE）和 Windows 10/11，使用 C++17、Qt 6 Widgets、系统 WebView 和 React 编写，数据全部保存在本机。
 
 ## 功能
 
@@ -35,7 +35,7 @@ DNote 是桌面便签应用 [DSticky](https://juejin.cn/post/7685559824034316339
 
 Windows 和 Linux 共用 `web/` 下的 React、TypeScript、Tiptap 和 Vite 源码。构建机需要 Node.js 22.12+ 和 npm。CMake 在各自的构建目录下安装平台依赖，Windows 与 Linux 共享源码目录时请分别指定不同的构建目录。首次构建和锁文件变更后运行 `npm ci`，需要访问 npm 仓库或已有完整缓存。`npm run build` 类型检查并构建页面，随后 Qt 将产物嵌入可执行文件。运行时不需要 Node.js、网络或开发服务器。
 
-默认启用 `DNOTE_WEB_UI`。本地调试旧 Qt Widgets 版本可在配置时加 `-DDNOTE_WEB_UI=OFF`。打包脚本始终使用新界面。两种构建都使用同一数据库版本。WebEngine 仅加载内嵌的 `qrc` 页面，按窗口注册 QWebChannel 对象，文件、保存和系统集成由 C++ 管理。
+默认启用 `DNOTE_WEB_UI`。本地调试旧 Qt Widgets 版本可在配置时加 `-DDNOTE_WEB_UI=OFF`。打包脚本始终使用新界面。两种构建都使用同一数据库版本。Windows 使用 WebView2，Linux X11 使用 WebKitGTK。两端只加载应用内嵌的页面，使用窗口独立的消息通道。文件、保存和系统集成由 C++ 管理。Qt Widgets 继续承担原生窗口、托盘、系统对话框与历史富文本转换，SQLite 访问仍由 Qt SQL 提供。
 
 ### Linux
 
@@ -45,19 +45,21 @@ cmake --build build -j"$(nproc)"
 ./build/DNote
 ```
 
-依赖：Qt 6.4.2+（Widgets、Gui、Core、DBus、Network、Sql、Svg、Test、WebEngineWidgets、WebChannel）及 QSQLITE 驱动、CMake 3.21+、Ninja、X11 开发库。需要 Qt Image Formats 提供 WebP 支持。
+依赖：Qt 6.4.2+（Widgets、Gui、Core、DBus、Network、Sql、Svg、Test）及 QSQLITE 驱动、CMake 3.21+、Ninja、X11 开发库。还需要 WebKitGTK 4.1（2.40+）、GTK 3 和 pkg-config。Qt Image Formats 提供 WebP 支持。
 
 Ubuntu 24.04 的构建和打包依赖可用以下命令安装。另需准备 Linux 版 Node.js 22.12+ 与 npm。WSL 下建议在 Linux 文件系统中构建。
 
 ```bash
 sudo apt install g++ cmake ninja-build libx11-dev qt6-base-dev libqt6opengl6-dev qt6-svg-dev \
-    qt6-webengine-dev qt6-webchannel-dev qt6-qpa-plugins qt6-image-formats-plugins \
-    libqt6sql6-sqlite libqt6webenginecore6-bin libqt6webengine6-data dpkg-dev desktop-file-utils
+    pkg-config libwebkit2gtk-4.1-dev xvfb xauth qt6-qpa-plugins qt6-image-formats-plugins \
+    libqt6sql6-sqlite dpkg-dev desktop-file-utils
 ```
 
 ### Windows
 
-依赖：MSVC 2022 64-bit、Qt 6.5+（Widgets、Gui、Core、Network、Sql、Svg、Test、WebEngineWidgets、WebChannel）、Qt Image Formats、QSQLITE 驱动、CMake 3.21+。Visual Studio 生成器或 Ninja 均可；Qt 路径需要显式传入，避免使用系统里残留的旧 `QTDIR`。
+运行前请确认系统已安装 [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)。离线机器可预先安装 x64 Evergreen 独立运行时。构建时 CMake 从 NuGet 获取固定版本的 WebView2 SDK 并校验 SHA-256。也可传入 `-DDNOTE_WEBVIEW2_SDK=C:/path/to/extracted-sdk`，指向包含 `build/native` 的解压目录。应用静态链接 Loader，运行时无需 SDK。
+
+依赖：MSVC 2022 64-bit、Qt 6.5+（Widgets、Gui、Core、Network、Sql、Svg、Test）、Qt Image Formats、QSQLITE 驱动、CMake 3.21+。Visual Studio 生成器或 Ninja 均可；Qt 路径需要显式传入，避免使用系统里残留的旧 `QTDIR`。
 
 ```powershell
 cmake -S . -B build-win -G "Visual Studio 17 2022" -A x64 -DCMAKE_PREFIX_PATH "<Qt>/msvc2022_64"
@@ -71,7 +73,7 @@ cmake --build build-win --config Debug
 
 ```bash
 ctest --test-dir build --output-on-failure
-QT_QPA_PLATFORM=offscreen ./build/DNote --smoke-test
+xvfb-run -a env QT_QPA_PLATFORM=xcb ./build/DNote --smoke-test
 ```
 
 ### Windows
@@ -79,13 +81,13 @@ QT_QPA_PLATFORM=offscreen ./build/DNote --smoke-test
 ```powershell
 $env:PATH = "<Qt>\msvc2022_64\bin;$env:PATH"
 ctest --test-dir build-win -C Debug --output-on-failure
-$env:QT_QPA_PLATFORM = "offscreen"
+$env:QT_QPA_PLATFORM = "windows"
 .\build-win\Debug\DNote.exe --smoke-test
 ```
 
-`tst_tray` 仅在 Linux 构建和运行。`tst_webui` 在默认配置下复用正式应用的窗口和便签管理代码，测试编辑、复制、收纳与恢复、PNG 和 WebP 图片落盘及重新加载。`tst_notemanager` 继续覆盖原生控件和生命周期。冒烟测试使用临时数据，等待内嵌编辑器成功显示测试内容后才输出 `SMOKE OK`。
+`tst_tray` 仅在 Linux 构建和运行。`tst_webui` 在默认配置下复用正式应用的窗口和便签管理代码，测试编辑、复制、收纳与恢复、PNG 和 WebP 图片落盘及重新加载。`tst_notemanager` 继续覆盖原生控件和生命周期。系统浏览器控件需要原生窗口。Linux 可使用 Xvfb 或真实 X11 会话。Windows 使用桌面会话。设置 `DNOTE_CHECK_FRAMES=1` 运行 `tst_webui firstFrameUsesNotePaper` 可检测深色便签打开时的白色帧，请让测试窗口保持可见且无遮挡。冒烟测试使用临时数据，等待内嵌编辑器成功显示测试内容后才输出 `SMOKE OK`。
 
-在构建目录下设置 `DNOTE_BENCH_WINDOWS` 为 1、5、10 或 20 后运行 `tst_webui`，可用样例便签测量多窗口启动。`startup-<数量>.txt` 记录从开始创建窗口到所有编辑器可用的毫秒数。进程内存统计需要包含 `QtWebEngineProcess` 子进程。当窗口数为 1 时，额外设置 `DNOTE_PREVIEW=1` 可以用样例数据生成便签、更多面板、便签库与偏好设置的预览截图。
+在构建目录下设置 `DNOTE_BENCH_WINDOWS` 为 1、5、10 或 20 后运行 `tst_webui`，可用样例便签测量多窗口启动。`startup-<数量>.txt` 记录从开始创建窗口到所有编辑器可用的毫秒数。进程内存统计需要包含应用所属的 WebView2 或 WebKitGTK 子进程。当窗口数为 1 时，额外设置 `DNOTE_PREVIEW=1` 可以用样例数据生成便签、更多面板、便签库与偏好设置的预览截图。
 
 ## 打包 deb
 
@@ -95,7 +97,7 @@ $env:QT_QPA_PLATFORM = "offscreen"
 ./scripts/package.sh
 ```
 
-deb 包通过系统依赖提供 Qt WebEngine 库、辅助进程、数据文件、QPA 和图片插件。安装前需要预先准备这些依赖或使用可访问的软件源。脚本需要 `cmake`、`ninja`、`ctest`、`dpkg-deb` 和 `desktop-file-utils`（`desktop-file-validate`）。
+deb 包通过系统依赖提供 WebKitGTK、GTK 3、Qt QPA 和图片插件。安装前需要预先准备这些依赖或使用可访问的软件源。脚本需要 `cmake`、`ninja`、`ctest`、`dpkg-deb` 和 `desktop-file-utils`（`desktop-file-validate`）。
 
 也可以手动执行最小打包流程：
 
@@ -103,7 +105,7 @@ deb 包通过系统依赖提供 Qt WebEngine 库、辅助进程、数据文件�
 cmake -S . -B build-deb -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build-deb --parallel 6
 ctest --test-dir build-deb --output-on-failure
-QT_QPA_PLATFORM=offscreen ./build-deb/DNote --smoke-test
+xvfb-run -a env QT_QPA_PLATFORM=xcb ./build-deb/DNote --smoke-test
 desktop-file-validate ./data/dnote.desktop
 cmake --build build-deb --target package
 sudo apt install ./build-deb/dnote_<版本>_<架构>.deb
@@ -126,11 +128,11 @@ powershell -ExecutionPolicy Bypass -File .\scripts\package-windows.ps1 -QtPrefix
 - 便携目录：`dist/DNote-<版本>-windows-x64/`
 - 压缩包：`dist/DNote-<版本>-windows-x64.zip`
 
-目录中包含 `DNote.exe`、Qt DLL、`platforms/qwindows.dll`、`sqldrivers/qsqlite.dll`、Qt WebEngine DLL、`QtWebEngineProcess.exe`、`resources/`、`translations/qtwebengine_locales/`、`docs/README.md`、`README.md` 和 `docs/licenses/`。解压后可直接运行 `DNote.exe`，无需安装 Qt。加 `-SkipTests` 可跳过 `ctest`（仍会执行 smoke 检查）。
+目录中包含 `DNote.exe`、Qt DLL、`platforms/qwindows.dll`、`sqldrivers/qsqlite.dll`、`docs/README.md`、`README.md` 和 `docs/licenses/`。系统具备 WebView2 Runtime 时，解压后可直接运行 `DNote.exe`，无需安装 Qt。加 `-SkipTests` 可跳过 `ctest`（仍会执行 smoke 检查）。
 
 ### Windows 离线安装包
 
-便携包和安装包共用同一份 Release 目录。脚本随应用提供 MSVC 2022 运行库 DLL，保留中文和英文界面资源、QSQLITE、图片插件和 WebEngine 运行时。其他语言使用英文回退。发布包省去独立的 VC++ 安装程序、Chromium 开发工具资源及未使用的插件。构建时需要安装 MSVC 2022 x64 可再发行 DLL。
+便携包和安装包共用同一份 Release 目录。脚本随应用提供 MSVC 2022 运行库 DLL，保留中文和英文 Qt 界面资源、QSQLITE 和图片插件。安装包不内置浏览器运行时，不会自动联网安装 WebView2。其他语言使用英文回退。发布包省去独立的 VC++ 安装程序及未使用的插件。构建时需要安装 MSVC 2022 x64 可再发行 DLL。
 
 安装 NSIS 3 并将 `makensis.exe` 加入 PATH。用上一步的便携目录执行以下命令，若目录或版本改变请相应替换。也可在第一条脚本命令中用 `-MakeNsis` 指定编译器路径。
 

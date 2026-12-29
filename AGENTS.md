@@ -12,7 +12,7 @@ DNote 是轻量、离线可用的桌面便签应用。`note-pure` 用同一套�
 
 ## 当前代码从哪里看
 
-当前版本使用 **C++17、Qt 6 Widgets、Qt WebEngine、React、SQLite 和 CMake**。日常修复沿用现有实现。先看 [用户文档](docs/README.md) 了解行为，再对照 [构建配置](CMakeLists.txt) 和相关测试确认实现。
+当前版本使用 **C++17、Qt 6 Widgets、系统 WebView、React、SQLite 和 CMake**。日常修复沿用现有实现。先看 [用户文档](docs/README.md) 了解行为，再对照 [构建配置](CMakeLists.txt) 和相关测试确认实现。
 
 | 任务 | 入口 |
 | --- | --- |
@@ -32,20 +32,20 @@ DNote 是轻量、离线可用的桌面便签应用。`note-pure` 用同一套�
 
 ## 界面架构
 
-当前默认构建 React 与 Qt WebEngine。页面入口为 `web/src/main.tsx`，通信入口为 `web/src/host.ts` 和 `src/ui/WebSurface.cpp`。详见 [跨平台架构](docs/跨平台改造架构指导.md)。
+当前默认构建 React 与系统 WebView。页面入口为 `web/src/main.tsx`，通信入口为 `web/src/host.ts` 和 `src/ui/WebSurface.cpp`。详见 [跨平台架构](docs/跨平台改造架构指导.md)。
 
-- Windows 和 Linux 共用 **React + TypeScript + Vite** 前端。两端通过现有 Qt 窗口中的 `QWebEngineView` 加载同一份本地构建产物。C++ 继续负责便签管理、SQLite、附件和提醒，托盘、全局快捷键和窗口系统集成沿用 `src/platform/` 的分层。
-- 用 `QWebChannel` 在 JavaScript 和 C++ 之间传递请求、结果、错误和事件。前端调用统一的便签及窗口接口，仅向应用自身的本地页面注册必要的 C++ 对象。
-- 接入 CMake 时使用 `Qt6::WebEngineWidgets` 和 `Qt6::WebChannel`。Windows 便携包和 Linux 安装包需要包含前端产物，并提供或声明对应的 Qt WebEngine 运行时依赖。验证发布包能在未安装 Node.js、未启动开发服务器的环境中离线打开。
-- 先在两端验证单张便签的打开、编辑、保存和重新加载，再迁移其他窗口。对照旧版验证中文输入法、历史 HTML、图片、待办列表和撤销重做，并测量打开 1、5、10、20 张便签时的启动耗时及应用与 WebEngine 子进程的总内存占用。
+- Windows 和 Linux 共用 **React + TypeScript + Vite** 前端。Windows 使用 WebView2，Linux X11 使用 WebKitGTK 4.1，分别通过 `src/platform/WebView.h` 在现有 Qt 窗口内加载同一份本地构建产物。C++ 继续负责便签管理、SQLite、附件和提醒，托盘、全局快捷键和窗口系统集成沿用 `src/platform/` 的分层。
+- JavaScript 和 C++ 通过每个页面独立的 JSON 消息通道传递命令、结果、错误和事件。只向内嵌页面开放必要的命令，禁止加载外部页面。
+- CMake 按平台选择系统 WebView 后端。Windows 包静态链接 WebView2 Loader，要求系统提供 WebView2 Runtime。Linux deb 声明 WebKitGTK 运行依赖。验证发布包能在未安装 Node.js、未启动开发服务器的环境中离线打开。
+- 先在两端验证单张便签的打开、编辑、保存和重新加载，再迁移其他窗口。对照旧版验证中文输入法、历史 HTML、图片、待办列表和撤销重做，并测量打开 1、5、10、20 张便签时的启动耗时及应用与系统 WebView 子进程的总内存占用。
 
 ## 构建与验证
 
-从仓库根目录执行。当前需要 CMake 3.21+、Node.js 22.12+、npm、Qt（Windows 6.5+，Linux 6.4.2+，含 Widgets、Gui、Core、Network、Sql、Svg、Test、WebEngineWidgets、WebChannel、Qt Image Formats）和 QSQLITE 驱动。两端分别使用独立的构建目录。
+从仓库根目录执行。当前需要 CMake 3.21+、Node.js 22.12+、npm、Qt（Windows 6.5+，Linux 6.4.2+，含 Widgets、Gui、Core、Network、Sql、Svg、Test、Qt Image Formats）和 QSQLITE 驱动。两端分别使用独立的构建目录。
 
 ### Windows 10/11
 
-使用 MSVC 2022 x64。在 PowerShell 中将 `$Qt` 替换为本机 Qt 安装目录。
+使用 MSVC 2022 x64 和 WebView2 Runtime。在 PowerShell 中将 `$Qt` 替换为本机 Qt 安装目录。
 
 ```powershell
 $Qt = "C:\Qt\6.8.3\msvc2022_64"
@@ -53,18 +53,18 @@ cmake -S . -B build-win -G "Visual Studio 17 2022" -A x64 "-DCMAKE_PREFIX_PATH=$
 cmake --build build-win --config Debug --parallel
 $env:PATH = "$Qt\bin;$env:PATH"
 ctest --test-dir build-win -C Debug --output-on-failure
-.\build-win\Debug\DNote.exe --smoke-test -platform offscreen
+.\build-win\Debug\DNote.exe --smoke-test -platform windows
 ```
 
 ### Linux X11
 
-另需 Ninja、Qt DBus 和 X11 开发库。
+另需 Ninja、Qt DBus、X11 开发库、pkg-config、libwebkit2gtk-4.1-dev 和 xvfb。
 
 ```bash
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug
 cmake --build build --parallel
 ctest --test-dir build --output-on-failure
-QT_QPA_PLATFORM=offscreen ./build/DNote --smoke-test
+xvfb-run -a env QT_QPA_PLATFORM=xcb ./build/DNote --smoke-test
 ```
 
 ### 交付前检查
