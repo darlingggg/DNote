@@ -8,6 +8,7 @@
 
 #include <functional>
 
+class WebSurface;
 class EditorToolBar;
 class NoteEditor;
 class NoteTopBar;
@@ -295,6 +296,15 @@ private:
      */
     Qt::Edges edgesAt(const QPoint &position) const;
 
+#ifdef DNOTE_WEB_UI
+    WebSurface *m_web = nullptr;
+    QJsonObject webState() const;
+    QJsonObject webRequest(const QString &command, const QJsonObject &args);
+    void syncWebState();
+#endif
+    void chooseFont();
+    void selectPaper(NoteColor color);
+    void hideNote();
     Note m_note;
     QString m_defaultFontFamily;
     NoteTopBar *m_topBar = nullptr;

@@ -1,5 +1,9 @@
 #include "NoteWindow.h"
 
+#ifdef DNOTE_WEB_UI
+#include "WebSurface.h"
+#include <QWebEngineView>
+#endif
 #include "NoteEditor.h"
 #include "NoteTopBar.h"
 #include "EditorToolBar.h"
@@ -66,6 +70,7 @@ NoteWindow::NoteWindow(const Note &note, QWidget *parent)
 
     buildUi();
     setChromeVisible(true);
+#ifndef DNOTE_WEB_UI
     m_editor->setLegacyLayout(m_note.layoutVersion < 2);
     // The legacy migration compares quote colors against the note palette, so
     // apply the real palette before loading the HTML.
@@ -73,16 +78,20 @@ NoteWindow::NoteWindow(const Note &note, QWidget *parent)
     m_editor->loadHtml(m_note.contentHtml);
     m_note.layoutVersion = 2;
     m_editor->applyCollapsedTodos(m_note.collapsedTodos);
+#endif
     applyColor();
     applyOpacity();
     applyFontSize();
     setEditing(false);
+    m_topBar->setTitle(m_note.title);
     m_topBar->setPinned(m_note.pinned);
     updateReminderLabel();
     updateFormatState();
+#ifndef DNOTE_WEB_UI
     m_note.contentHtml = m_editor->noteHtml();
     m_note.plainText = m_editor->toPlainText();
     m_note.collapsedTodos = m_editor->collapsedTodoIndexes();
+#endif
 
     Platform::Window::prepare(this, Platform::Window::Role::Note);
 
@@ -118,6 +127,13 @@ void NoteWindow::buildUi()
     m_topBar = new NoteTopBar(m_card);
     cardLayout->addWidget(m_topBar);
 
+#ifdef DNOTE_WEB_UI
+    m_web = new WebSurface(m_card);
+    m_web->handle = [this](const QString &name, const QJsonObject &args) {
+        return webRequest(name, args);
+    };
+    cardLayout->addWidget(m_web->view, 1);
+#else
     auto *editorWrap = new QWidget(m_card);
     editorWrap->setAttribute(Qt::WA_TranslucentBackground);
     auto *editorLayout = new QVBoxLayout(editorWrap);
@@ -138,6 +154,7 @@ void NoteWindow::buildUi()
     m_toolBar = new EditorToolBar(m_card);
     cardLayout->addWidget(m_toolBar);
 
+#endif
     outer->addWidget(m_card);
 
     m_reminderPopup = new ReminderPopup(this);
@@ -145,12 +162,11 @@ void NoteWindow::buildUi()
 
 void NoteWindow::connectSignals()
 {
-    connect(m_topBar, &NoteTopBar::colorSelected, this, [this](NoteColor color) {
-        m_note.color = color;
-        m_note.customColor.clear();
-        applyColor();
-        saveNow();
+    connect(m_topBar, &NoteTopBar::titleEdited, this, [this](const QString &title) {
+        m_note.title = title;
+        scheduleSave();
     });
+    connect(m_topBar, &NoteTopBar::colorSelected, this, &NoteWindow::selectPaper);
     connect(m_topBar, &NoteTopBar::newNoteRequested, this, &NoteWindow::newNoteRequested);
     connect(m_topBar, &NoteTopBar::pinToggled, this, [this](bool pinned) {
         m_note.pinned = pinned;
@@ -158,23 +174,25 @@ void NoteWindow::connectSignals()
         saveNow();
     });
     connect(m_topBar, &NoteTopBar::reminderRequested, this, &NoteWindow::showReminderPopup);
-    connect(m_topBar, &NoteTopBar::hideRequested, this, [this] {
-        m_note.hidden = true;
-        hide();
-        saveNow();
-        emit hideRequested(m_note.id);
-    });
+    connect(m_topBar, &NoteTopBar::hideRequested, this, &NoteWindow::hideNote);
     connect(m_topBar, &NoteTopBar::storeRequested, this, [this] {
         emit storeRequested(m_note.id);
     });
     connect(m_topBar, &NoteTopBar::collapseRequested, this, [this] {
         emit collapseRequested(m_note.id);
     });
+#ifdef DNOTE_WEB_UI
+    connect(m_topBar, &NoteTopBar::appearanceRequested, this, [this] {
+        emit m_web->message(QStringLiteral("actions"), {});
+        m_web->view->setFocus();
+    });
+#else
     connect(m_topBar, &NoteTopBar::appearanceRequested, this, &NoteWindow::showMoreMenu);
     connect(m_topBar, &NoteTopBar::copyMarkdownRequested, this, [this] {
         QApplication::clipboard()->setText(m_editor->noteMarkdown());
         emit markdownCopied();
     });
+#endif
     connect(m_topBar, &NoteTopBar::dragStarted, this, [this](const QPoint &globalPosition) {
         m_dragging = true;
         m_dragMoved = false;
@@ -196,6 +214,7 @@ void NoteWindow::connectSignals()
         m_dragMoved = false;
     });
 
+#ifndef DNOTE_WEB_UI
     connect(m_editor, &NoteEditor::contentChanged, this, &NoteWindow::scheduleSave);
     connect(m_editor, &NoteEditor::editRequested, this, [this] { setEditing(true); });
     connect(m_editor, &NoteEditor::editFinished, this, [this] {
@@ -285,6 +304,7 @@ void NoteWindow::connectSignals()
         scheduleSave();
     });
 
+#endif
     connect(m_reminderPopup, &ReminderPopup::reminderSet, this, [this](const QDateTime &dateTime) {
         m_note.reminderAt = dateTime;
         m_note.reminderFired = false;
@@ -312,11 +332,16 @@ void NoteWindow::connectSignals()
 void NoteWindow::setNote(const Note &note)
 {
     m_note = note;
+#ifdef DNOTE_WEB_UI
+    m_web->view->reload();
+#else
     m_editor->setLegacyLayout(note.layoutVersion < 2);
     m_editor->setNoteColor(note.color, note.customColor);
     m_editor->loadHtml(note.contentHtml);
     m_note.layoutVersion = 2;
     m_editor->applyCollapsedTodos(note.collapsedTodos);
+#endif
+    m_topBar->setTitle(note.title);
     m_topBar->setPinned(note.pinned);
     m_topBar->setReminderActive(note.reminderAt.isValid());
     applyColor();
@@ -324,9 +349,11 @@ void NoteWindow::setNote(const Note &note)
     applyPinned();
     updateReminderLabel();
     updateFormatState();
+#ifndef DNOTE_WEB_UI
     m_note.contentHtml = m_editor->noteHtml();
     m_note.plainText = m_editor->toPlainText();
     m_note.collapsedTodos = m_editor->collapsedTodoIndexes();
+#endif
 }
 
 void NoteWindow::setDefaultFontFamily(const QString &family)
@@ -334,13 +361,21 @@ void NoteWindow::setDefaultFontFamily(const QString &family)
     if (m_defaultFontFamily == family)
         return;
     m_defaultFontFamily = family;
+#ifdef DNOTE_WEB_UI
+    syncWebState();
+#else
     if (m_editor)
         m_editor->setDefaultFontFamily(family);
+#endif
 }
 
 void NoteWindow::setSaveState(const QString &state)
 {
+#ifdef DNOTE_WEB_UI
+    emit m_web->message(QStringLiteral("status"), {{"value", state}});
+#else
     m_toolBar->setSaveState(state);
+#endif
 }
 
 void NoteWindow::setAttachmentFileSaver(std::function<QString(const QString &)> saver)
@@ -362,9 +397,11 @@ Note NoteWindow::snapshot() const
 {
     Note note = m_note;
     note.geometry = geometry();
+#ifndef DNOTE_WEB_UI
     note.contentHtml = m_editor->noteHtml();
     note.plainText = m_editor->toPlainText();
     note.collapsedTodos = m_editor->collapsedTodoIndexes();
+#endif
     note.updatedAt = QDateTime::currentDateTime();
     return note;
 }
@@ -397,9 +434,28 @@ void NoteWindow::setReminder(const QDateTime &dateTime, bool fired)
     m_topBar->setReminderActive(dateTime.isValid());
 }
 
+void NoteWindow::selectPaper(NoteColor color)
+{
+    m_note.color = color;
+    m_note.customColor.clear();
+    applyColor();
+    saveNow();
+}
+
+void NoteWindow::hideNote()
+{
+    m_note.hidden = true;
+    hide();
+    saveNow();
+    emit hideRequested(m_note.id);
+}
+
 void NoteWindow::applyColor()
 {
     m_topBar->setNoteColor(m_note.color, m_note.customColor);
+#ifdef DNOTE_WEB_UI
+    syncWebState();
+#else
     m_toolBar->setNoteColor(m_note.color, m_note.customColor);
     m_editor->setNoteColor(m_note.color, m_note.customColor);
     if (m_reminderLabel) {
@@ -407,6 +463,7 @@ void NoteWindow::applyColor()
         m_reminderLabel->setStyleSheet(QStringLiteral("color: %1; font-size: 10px;")
                                            .arg(palette.muted.name(QColor::HexRgb)));
     }
+#endif
     update();
 }
 
@@ -420,6 +477,10 @@ void NoteWindow::applyPinned()
 
 void NoteWindow::updateReminderLabel()
 {
+#ifdef DNOTE_WEB_UI
+    m_topBar->setReminderActive(m_note.reminderAt.isValid());
+    syncWebState();
+#else
     if (!m_note.reminderAt.isValid()) {
         m_reminderLabel->hide();
         m_topBar->setReminderActive(false);
@@ -439,10 +500,12 @@ void NoteWindow::updateReminderLabel()
     m_reminderLabel->setText(text);
     m_reminderLabel->setVisible(m_chromeVisible);
     m_topBar->setReminderActive(true);
+#endif
 }
 
 void NoteWindow::updateFormatState()
 {
+#ifndef DNOTE_WEB_UI
     const int style = m_editor->listStyle();
     const bool bullet = style == QTextListFormat::ListDisc || style == QTextListFormat::ListCircle
         || style == QTextListFormat::ListSquare;
@@ -453,11 +516,12 @@ void NoteWindow::updateFormatState()
                               m_editor->inCodeBlock());
     m_toolBar->setTableState(m_editor->inTable());
     m_toolBar->setTextAlignment(m_editor->textAlignment());
+#endif
 }
 
 void NoteWindow::scheduleSave()
 {
-    m_toolBar->setSaveState(QStringLiteral("保存中"));
+    setSaveState(QStringLiteral("保存中"));
     m_saveTimer.start();
 }
 
@@ -466,7 +530,7 @@ void NoteWindow::saveNow()
     if (m_saveSuspended || m_note.id.isEmpty())
         return;
     m_note = snapshot();
-    m_toolBar->setSaveState(QStringLiteral("保存中"));
+    setSaveState(QStringLiteral("保存中"));
     emit saveRequested(m_note);
 }
 
@@ -512,18 +576,19 @@ void NoteWindow::paintEvent(QPaintEvent *)
     }
     QColor background = Theme::notePalette(m_note.color, m_note.customColor).paper;
     background.setAlphaF(m_note.opacity);
-    painter.setBrush(background);
-    painter.setPen(QPen(QColor(0, 0, 0, m_active ? 72 : 26), m_active ? 1.4 : 1.0));
+    QLinearGradient paper(card.topLeft(), card.bottomLeft());
+    paper.setColorAt(0, background.lighter(102));
+    paper.setColorAt(0.42, background);
+    paper.setColorAt(1, background.darker(101));
+    painter.setBrush(paper);
+    painter.setPen(QPen(QColor(51, 42, 21, m_active ? 57 : 34), 1.0));
     painter.drawRoundedRect(card, Theme::CornerRadius, Theme::CornerRadius);
 }
 
 void NoteWindow::closeEvent(QCloseEvent *event)
 {
     if (!m_allowClose) {
-        m_note.hidden = true;
-        hide();
-        saveNow();
-        emit hideRequested(m_note.id);
+        hideNote();
         event->ignore();
         return;
     }
@@ -537,8 +602,12 @@ void NoteWindow::keyPressEvent(QKeyEvent *event)
         event->modifiers() & (Qt::AltModifier | Qt::MetaModifier);
     if (event->key() == Qt::Key_F && event->modifiers().testFlag(Qt::ControlModifier)
         && findModifiers == Qt::NoModifier) {
+#ifdef DNOTE_WEB_UI
+        emit m_web->message(QStringLiteral("find"), {});
+#else
         if (m_editor)
             m_editor->showFindBar();
+#endif
         event->accept();
         return;
     }
@@ -647,6 +716,10 @@ void NoteWindow::changeEvent(QEvent *event)
             setChromeVisible(true);
             emit windowActivated(m_note.id);
         } else {
+#ifdef DNOTE_WEB_UI
+            if (m_web)
+                emit m_web->message(QStringLiteral("dismiss"), {});
+#endif
             if (m_editing)
                 setEditing(false);
             if (!underMouse())
@@ -694,11 +767,17 @@ void NoteWindow::setEditing(bool editing)
 void NoteWindow::updateEditing(bool editing, bool persist)
 {
     m_editing = editing;
+#ifdef DNOTE_WEB_UI
+    syncWebState();
+    if (editing)
+        m_web->view->setFocus();
+#else
     if (m_editor) {
         m_editor->setEditing(editing);
         if (editing)
             m_editor->setFocus();
     }
+#endif
     setChromeVisible(m_chromeVisible || editing);
     if (!editing && persist)
         saveNow();
@@ -714,11 +793,15 @@ void NoteWindow::applyOpacity()
 
 void NoteWindow::applyFontSize()
 {
+#ifdef DNOTE_WEB_UI
+    syncWebState();
+#else
     if (m_editor) {
         m_editor->setDefaultFontFamily(m_defaultFontFamily);
         m_editor->setBaseFontPointSize(m_note.fontPointSize);
         m_editor->setNoteFontFamily(m_note.fontFamily);
     }
+#endif
     updateFormatState();
 }
 
@@ -740,6 +823,20 @@ void NoteWindow::insertImageFromDialog()
         scheduleSave();
 }
 
+void NoteWindow::chooseFont()
+{
+    bool accepted = false;
+    const QString family = m_note.fontFamily.isEmpty() ? m_defaultFontFamily : m_note.fontFamily;
+    const QFont picked = QFontDialog::getFont(&accepted, family.isEmpty() ? font() : QFont(family),
+                                               this, QStringLiteral("便签字体"));
+    if (!accepted)
+        return;
+    m_note.fontFamily = picked.family();
+    applyFontSize();
+    saveNow();
+}
+
+#ifndef DNOTE_WEB_UI
 void NoteWindow::showMoreMenu()
 {
     QMenu menu(this);
@@ -770,16 +867,7 @@ void NoteWindow::showMoreMenu()
     }
 
     QAction *fontFamily = menu.addAction(QStringLiteral("便签字体…"));
-    connect(fontFamily, &QAction::triggered, this, [this] {
-        bool accepted = false;
-        const QFont picked = QFontDialog::getFont(&accepted, m_editor->font(), this,
-                                                  QStringLiteral("便签字体"));
-        if (!accepted)
-            return;
-        m_note.fontFamily = picked.family();
-        applyFontSize();
-        saveNow();
-    });
+    connect(fontFamily, &QAction::triggered, this, &NoteWindow::chooseFont);
     if (!m_note.fontFamily.isEmpty()) {
         QAction *resetFont = menu.addAction(QStringLiteral("恢复默认字体"));
         connect(resetFont, &QAction::triggered, this, [this] {
@@ -842,6 +930,8 @@ void NoteWindow::showMoreMenu()
 
     menu.exec(m_topBar->mapToGlobal(QPoint(m_topBar->width() - 28, m_topBar->height())));
 }
+
+#endif
 
 void NoteWindow::snapToEdges()
 {
