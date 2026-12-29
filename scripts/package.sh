@@ -12,7 +12,7 @@ if [[ -z "$version" ]]; then
 fi
 arch="$(dpkg --print-architecture)"
 
-cmake -S "$root" -B "$build_dir" -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake -S "$root" -B "$build_dir" -G Ninja -DCMAKE_BUILD_TYPE=Release -DDNOTE_WEB_UI=ON
 cmake --build "$build_dir" --parallel "$jobs"
 
 ctest --test-dir "$build_dir" --output-on-failure
@@ -47,7 +47,7 @@ if [[ "$actual_version" != "$expected_version" ]]; then
 fi
 echo "$actual_version"
 
-if ! package_smoke="$(QT_QPA_PLATFORM=offscreen "$check_dir/usr/bin/DNote" --smoke-test 2>/dev/null)"; then
+if ! package_smoke="$(PATH=/usr/bin:/bin QT_QPA_PLATFORM=offscreen "$check_dir/usr/bin/DNote" --smoke-test 2>/dev/null)"; then
     echo "package smoke test failed: $package_smoke" >&2
     exit 1
 fi
