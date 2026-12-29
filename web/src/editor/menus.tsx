@@ -3,7 +3,7 @@ import type { ReactNode } from 'react'
 import { posToDOMRect, type Editor } from '@tiptap/core'
 import { autoUpdate, computePosition, flip, hide, offset, shift, size } from '@floating-ui/dom'
 import { CodeXml, Heading1, Heading2, Heading3, Heading4, Heading5, Heading6, ImagePlus, Link2, List, ListChecks, ListOrdered, Minus, Quote, Search, Table2, Text } from 'lucide-react'
-import { headingLevels, slashKey } from './editor'
+import { headingLevels, slashKey } from './extensions'
 
 export function AtSelection({ editor, from, to, below, children }: {
   editor: Editor; from: number; to: number; below?: boolean; children: ReactNode

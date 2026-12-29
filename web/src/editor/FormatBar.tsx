@@ -6,11 +6,11 @@ import {
   AlignCenter, AlignLeft, AlignRight, Bold, Check, CircleAlert, ChevronDown, Code, CodeXml, Ellipsis, Eraser, Highlighter, ImagePlus, Italic, Plus, Table2,
   Link2, List, ListChecks, ListOrdered, Minus, Palette, Redo2, Strikethrough, Subscript, Superscript, Type, Underline, Undo2, CaseSensitive,
 } from 'lucide-react'
-import { clearStyle, headingLevels, selectedImage, slashKey } from './editor'
-import { AtSelection, InsertMenu } from './editor-menus'
-import { host } from './bridge/host'
-import { ToolButton } from './shared/ui'
-import { MotionLayer } from './shared/motion'
+import { clearStyle, headingLevels, selectedImage, slashKey } from './extensions'
+import { AtSelection, InsertMenu } from './menus'
+import { host } from '../bridge/host'
+import { ToolButton } from '../shared/ui'
+import { MotionLayer } from '../shared/motion'
 
 export type FormatMenu = 'paragraph' | 'highlight' | 'more' | 'ink' | 'size' | 'font' | 'insert' | 'table'
 
