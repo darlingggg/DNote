@@ -1239,6 +1239,7 @@ void NoteManager::rebuildDockRails()
         const Theme::NotePalette palette = Theme::notePalette(note.color, note.customColor);
         tab.paper = palette.paper;
         tab.ink = palette.ink;
+        tab.swatch = Theme::dockColor(note.color, note.customColor);
         build.tabs.append(tab);
     }
 

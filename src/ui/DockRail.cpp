@@ -12,7 +12,6 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QPropertyAnimation>
-#include <QRadialGradient>
 #include <QRegularExpression>
 #include <QScreen>
 #include <QTextDocumentFragment>
@@ -27,10 +26,15 @@
 
 namespace {
 
-constexpr int RailThickness = 23;
-constexpr int TabStep = 31;
-constexpr int TabInset = 3;
-constexpr int TabRound = 6;
+constexpr int TabInset = 4;
+constexpr int TabGap = 3;
+constexpr int RailEnds = TabInset * 2 - TabGap;
+constexpr int EdgeGap = 2;
+
+int tabStep(DockEdge edge)
+{
+    return (edge == DockEdge::Top ? 28 : 32) + TabGap;
+}
 
 // Win branch dock preview geometry and styling.
 constexpr int PreviewWidth = 208;
@@ -59,87 +63,39 @@ QColor mixColor(const QColor &from, const QColor &to, qreal factor)
                             from.alphaF() + (to.alphaF() - from.alphaF()) * clamped);
 }
 
-// Paints the rail shell as a translucent liquid-glass capsule: a cool luminous
-// body, a leading specular streak, a bright inner rim and a soft trailing
-// caustic shadow. Tabs are drawn on top of this container unchanged.
-void paintLiquidGlassCapsule(QPainter &painter, const QRectF &frame, DockEdge edge)
+// The outer ends follow the shell. Adjacent tabs have smaller inside radii.
+QPainterPath tabShape(const QRectF &rect, bool horizontal, bool first, bool last)
 {
-    constexpr qreal CapsuleRadius = 8.0;
-    QPainterPath capsule;
-    capsule.addRoundedRect(frame, CapsuleRadius, CapsuleRadius);
+    const qreal start = first ? 8 : 5;
+    const qreal end = last ? 8 : 5;
+    const qreal tr = horizontal ? end : start;
+    const qreal bl = horizontal ? start : end;
+    const auto x = rect.left(), y = rect.top(), r = rect.right(), b = rect.bottom();
+    QPainterPath path;
+    path.moveTo(x + start, y);
+    path.arcTo(r - 2 * tr, y, 2 * tr, 2 * tr, 90, -90);
+    path.arcTo(r - 2 * end, b - 2 * end, 2 * end, 2 * end, 0, -90);
+    path.arcTo(x, b - 2 * bl, 2 * bl, 2 * bl, -90, -90);
+    path.arcTo(x, y, 2 * start, 2 * start, 180, -90);
+    path.closeSubpath();
+    return path;
+}
 
+void paintShell(QPainter &painter, const QRectF &frame)
+{
+    QPainterPath shell;
+    shell.addRoundedRect(frame, 12, 12);
+    painter.fillPath(shell, QColor(57, 69, 82, 184));
     painter.save();
-    painter.setClipPath(capsule);
-
-    QLinearGradient body(frame.topLeft(), frame.bottomRight());
-    body.setColorAt(0.0, QColor(255, 255, 255, 186));
-    body.setColorAt(0.30, QColor(246, 251, 255, 136));
-    body.setColorAt(0.65, QColor(225, 238, 252, 104));
-    body.setColorAt(1.0, QColor(198, 219, 244, 132));
-    painter.fillPath(capsule, body);
-
-    const qreal span = std::max(frame.width(), frame.height());
-    QRadialGradient bloom(frame.topLeft() + QPointF(6.0, 8.0), span * 0.85);
-    bloom.setColorAt(0.0, QColor(255, 255, 255, 120));
-    bloom.setColorAt(0.45, QColor(255, 255, 255, 32));
-    bloom.setColorAt(1.0, QColor(255, 255, 255, 0));
-    painter.fillPath(capsule, bloom);
-
-    QRadialGradient caustic(frame.bottomRight() - QPointF(4.0, 5.0), span * 0.7);
-    caustic.setColorAt(0.0, QColor(178, 215, 255, 86));
-    caustic.setColorAt(0.55, QColor(178, 215, 255, 26));
-    caustic.setColorAt(1.0, QColor(178, 215, 255, 0));
-    painter.fillPath(capsule, caustic);
-
-    // A narrow specular streak runs along the leading long edge, fading at
-    // both ends so the glass never looks like a flat outline.
-    painter.setPen(Qt::NoPen);
-    if (edge == DockEdge::Top) {
-        const QRectF streak(frame.left() + 7.0, frame.top() + 2.0,
-                            std::max(0.0, frame.width() - 14.0), 1.6);
-        QLinearGradient gradient(streak.left(), 0.0, streak.right(), 0.0);
-        gradient.setColorAt(0.0, QColor(255, 255, 255, 0));
-        gradient.setColorAt(0.25, QColor(255, 255, 255, 170));
-        gradient.setColorAt(0.75, QColor(255, 255, 255, 170));
-        gradient.setColorAt(1.0, QColor(255, 255, 255, 0));
-        painter.setBrush(gradient);
-        painter.drawRoundedRect(streak, 0.8, 0.8);
-    } else {
-        const QRectF streak(frame.left() + 2.0, frame.top() + 7.0,
-                            1.6, std::max(0.0, frame.height() - 14.0));
-        QLinearGradient gradient(0.0, streak.top(), 0.0, streak.bottom());
-        gradient.setColorAt(0.0, QColor(255, 255, 255, 0));
-        gradient.setColorAt(0.25, QColor(255, 255, 255, 170));
-        gradient.setColorAt(0.75, QColor(255, 255, 255, 170));
-        gradient.setColorAt(1.0, QColor(255, 255, 255, 0));
-        painter.setBrush(gradient);
-        painter.drawRoundedRect(streak, 0.8, 0.8);
-    }
-    painter.restore();
-
-    // Cool outer edge gives the glass definition even on bright wallpapers.
+    painter.setClipPath(shell);
     painter.setBrush(Qt::NoBrush);
-    painter.setPen(QPen(QColor(45, 63, 88, 64), 1.0));
-    painter.drawRoundedRect(frame, CapsuleRadius, CapsuleRadius);
-
-    // Bright inner rim fades from top-left toward the refracted bottom-right.
-    const QRectF innerRim = frame.adjusted(0.9, 0.9, -0.9, -0.9);
-    QLinearGradient rim(innerRim.topLeft(), innerRim.bottomRight());
-    rim.setColorAt(0.0, QColor(255, 255, 255, 220));
-    rim.setColorAt(0.38, QColor(255, 255, 255, 120));
-    rim.setColorAt(0.72, QColor(209, 231, 255, 58));
-    rim.setColorAt(1.0, QColor(186, 215, 247, 96));
-    painter.setPen(QPen(QBrush(rim), 1.1));
-    painter.drawRoundedRect(innerRim, CapsuleRadius - 0.9, CapsuleRadius - 0.9);
-
-    // Faint inner shade along the trailing edge adds glass thickness.
-    const QRectF innerShade = frame.adjusted(1.6, 1.6, -1.6, -1.6);
-    QLinearGradient shade(innerShade.topLeft(), innerShade.bottomRight());
-    shade.setColorAt(0.0, QColor(40, 65, 95, 0));
-    shade.setColorAt(0.65, QColor(40, 65, 95, 0));
-    shade.setColorAt(1.0, QColor(35, 55, 88, 46));
-    painter.setPen(QPen(QBrush(shade), 1.0));
-    painter.drawRoundedRect(innerShade, CapsuleRadius - 1.6, CapsuleRadius - 1.6);
+    painter.setPen(QPen(QColor(232, 237, 243, 83), 2));
+    painter.drawPath(shell);
+    QLinearGradient shine(0, 1, 0, 3);
+    shine.setColorAt(0, QColor(255, 255, 255, 36));
+    shine.setColorAt(1, QColor(255, 255, 255, 0));
+    painter.fillRect(frame.adjusted(1, 1, -1, -1), shine);
+    painter.restore();
 }
 
 } // namespace
@@ -442,7 +398,7 @@ void DockRail::setTabs(const QList<DockTab> &tabs, const QRect &available)
     const QSize size = available.isValid() ? railGeometry(available, m_edge, tabs.size()).size()
                                            : railSize(m_edge, tabs.size());
     const int length = m_edge == DockEdge::Top ? size.width() : size.height();
-    m_visibleTabs = (length - 5) / TabStep;
+    m_visibleTabs = (length - RailEnds) / tabStep(m_edge);
     m_firstTab = std::clamp(m_firstTab, 0, std::max(0, int(tabs.size()) - m_visibleTabs));
     m_wheelDelta = 0;
     setFixedSize(size);
@@ -451,31 +407,30 @@ void DockRail::setTabs(const QList<DockTab> &tabs, const QRect &available)
 
 QSize DockRail::railSize(DockEdge edge, int count)
 {
-    if (count <= 0)
-        return QSize(RailThickness, RailThickness);
-    const int length = 5 + std::min(count, 25) * TabStep;
-    if (edge == DockEdge::Top)
-        return QSize(length, RailThickness);
-    return QSize(RailThickness, length);
+    const int thickness = edge == DockEdge::Top ? 28 : 25;
+    const int length = count <= 0 ? thickness : RailEnds + std::min(count, 25) * tabStep(edge);
+    return edge == DockEdge::Top ? QSize(length, thickness) : QSize(thickness, length);
 }
 
 QRect DockRail::railGeometry(const QRect &available, DockEdge edge, int count)
 {
     // Keep whole tabs within the work area, including on short screens.
     const int length = edge == DockEdge::Top ? available.width() : available.height();
-    const int capacity = std::max(1, (length - 20 - 5) / TabStep);
+    const int capacity = std::max(1, (length - 20 - RailEnds) / tabStep(edge));
     const QSize size = railSize(edge, std::min(count, capacity));
     int x = available.left();
     int y = available.top();
     switch (edge) {
     case DockEdge::Left:
+        x += EdgeGap;
         y = available.top() + std::max(0, (available.height() - size.height()) / 2);
         break;
     case DockEdge::Right:
-        x = available.right() - size.width() + 1;
+        x = available.right() - size.width() + 1 - EdgeGap;
         y = available.top() + std::max(0, (available.height() - size.height()) / 2);
         break;
     case DockEdge::Top:
+        y += EdgeGap;
         x = available.left() + std::max(0, (available.width() - size.width()) / 2);
         break;
     case DockEdge::None:
@@ -557,10 +512,10 @@ DockEdge DockRail::edgeAt(const QRect &window, const QPoint &globalPosition,
 
 QRect DockRail::tabRect(int index) const
 {
-    if (m_edge == DockEdge::Top) {
-        return QRect(4 + (index - m_firstTab) * TabStep, TabInset, 28, RailThickness - TabInset * 2);
-    }
-    return QRect(TabInset, 4 + (index - m_firstTab) * TabStep, RailThickness - TabInset * 2, 28);
+    const int start = TabInset + (index - m_firstTab) * tabStep(m_edge);
+    if (m_edge == DockEdge::Top)
+        return QRect(start, TabInset, 28, height() - TabInset * 2);
+    return QRect(TabInset, start, width() - TabInset * 2, 32);
 }
 
 int DockRail::tabAt(const QPoint &position) const
@@ -576,23 +531,32 @@ void DockRail::paintEvent(QPaintEvent *)
 {
     QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing);
-    const QRectF frame = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
-    paintLiquidGlassCapsule(painter, frame, m_edge);
-
+    paintShell(painter, rect());
+    const bool horizontal = m_edge == DockEdge::Top;
     for (int i = m_firstTab; i < m_firstTab + m_visibleTabs; ++i) {
         const DockTab &tab = m_tabs.at(i);
-        const QRect rect = tabRect(i).adjusted(1, 1, -1, -1);
-        QColor paper = tab.paper;
-        paper.setAlpha(m_hoverIndex == i ? 255 : 225);
-        painter.setPen(QPen(QColor(0, 0, 0, 40), m_hoverIndex == i ? 1.4 : 1.0));
-        painter.setBrush(paper);
-        painter.drawRoundedRect(rect, TabRound, TabRound);
+        QRectF rect = tabRect(i);
+        if (m_pressedTab == i && !m_moved)
+            rect = rect.marginsRemoved(QMarginsF(rect.width() * .05, rect.height() * .05,
+                                                  rect.width() * .05, rect.height() * .05));
+        const auto shape = tabShape(rect, horizontal, i == m_firstTab, i + 1 == m_firstTab + m_visibleTabs);
+        const QColor base = tab.swatch.isValid() ? tab.swatch : tab.paper;
+        painter.fillPath(shape.translated(0, 1), QColor(0, 0, 0, 40));
+        painter.setPen(QPen(QColor(0, 0, 0, 24), 2));
+        painter.setBrush(Qt::NoBrush);
+        painter.drawPath(shape.translated(0, 1));
+        painter.fillPath(shape, m_hoverIndex == i ? mixColor(base, Qt::white, .25) : base);
+        painter.save();
+        painter.setClipPath(shape);
+        painter.setPen(QPen(QColor(255, 255, 255, 100), 2));
+        painter.drawPath(shape);
+        painter.fillRect(QRectF(rect.x() + 3, rect.y() + 1, rect.width() - 6, 1), QColor(255, 255, 255, 71));
+        painter.restore();
         if (tab.tasks.total) {
-            const bool horizontal = m_edge == DockEdge::Top;
             QRectF track(0, 0, horizontal ? 16 : 3, horizontal ? 3 : 16);
-            track.moveCenter(QRectF(rect).center());
+            track.moveCenter(rect.center());
             QColor ink = tab.ink;
-            ink.setAlpha(45);
+            ink.setAlpha(66);
             painter.setPen(Qt::NoPen);
             painter.setBrush(ink);
             painter.drawRoundedRect(track, 1.5, 1.5);

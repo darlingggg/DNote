@@ -35,6 +35,7 @@ struct DockTab {
     QColor paper;    ///< Tab background.
     QColor ink;      ///< Accent color.
     DockTasks tasks;
+    QColor swatch;   ///< Saturated dock color, independent of preview paper.
 };
 
 /**

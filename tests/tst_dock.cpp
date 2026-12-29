@@ -51,11 +51,11 @@ private slots:
 
     void railSizeGrowsWithTabs()
     {
-        QCOMPARE(DockRail::railSize(DockEdge::Left, 0), QSize(23, 23));
-        QCOMPARE(DockRail::railSize(DockEdge::Left, 3), QSize(23, 98));
-        QCOMPARE(DockRail::railSize(DockEdge::Top, 2), QSize(67, 23));
+        QCOMPARE(DockRail::railSize(DockEdge::Left, 0), QSize(25, 25));
+        QCOMPARE(DockRail::railSize(DockEdge::Left, 3), QSize(25, 110));
+        QCOMPARE(DockRail::railSize(DockEdge::Top, 2), QSize(67, 28));
         // Very long rails are capped so they never exceed the screen.
-        QCOMPARE(DockRail::railSize(DockEdge::Right, 100), QSize(23, 780));
+        QCOMPARE(DockRail::railSize(DockEdge::Right, 100), QSize(25, 880));
     }
 
     void scrollToLastTabOnSmallScreen()
@@ -92,68 +92,36 @@ private slots:
     {
         const QRect available(100, 50, 1000, 800);
         QCOMPARE(DockRail::railGeometry(available, DockEdge::Left, 3),
-                 QRect(100, 50 + (800 - 98) / 2, 23, 98));
+                 QRect(102, 50 + (800 - 110) / 2, 25, 110));
         QCOMPARE(DockRail::railGeometry(available, DockEdge::Right, 3),
-                 QRect(100 + 1000 - 23, 50 + (800 - 98) / 2, 23, 98));
+                 QRect(100 + 1000 - 27, 50 + (800 - 110) / 2, 25, 110));
         QCOMPARE(DockRail::railGeometry(available, DockEdge::Top, 2),
-                 QRect(100 + (1000 - 67) / 2, 50, 67, 23));
+                 QRect(100 + (1000 - 67) / 2, 52, 67, 28));
     }
 
-    void railContainerUsesLiquidGlassStyle()
+    void railMatchesWinSwatchAndShell()
     {
-        DockRail rail(DockEdge::Left, QStringLiteral("TEST-1"));
-        rail.setTabs({});
-        rail.show();
-        QApplication::processEvents();
-        const QPixmap shot = rail.grab();
-        QVERIFY(!shot.isNull());
-        const QImage image = shot.toImage().convertToFormat(QImage::Format_ARGB32);
-        QCOMPARE(image.size(), QSize(23, 23));
-
-        // The shell is now a translucent cool-tinted glass body instead of the
-        // previous near-opaque warm-white block.
-        const QColor leadingGlass = image.pixelColor(11, 6);
-        const QColor trailingGlass = image.pixelColor(11, 17);
-        QVERIFY(leadingGlass.alpha() > 80 && leadingGlass.alpha() < 210);
-        QVERIFY(trailingGlass.alpha() > 80 && trailingGlass.alpha() < 210);
-        QVERIFY(leadingGlass.alpha() > trailingGlass.alpha());
-        QVERIFY(leadingGlass.blue() > leadingGlass.red());
-        QVERIFY(trailingGlass.blue() > trailingGlass.red());
-
-        // A bright inner rim on the leading edge and a darker cool outer edge
-        // give the capsule its glass thickness.
-        const QColor leadingRim = image.pixelColor(11, 1);
-        const QColor trailingEdge = image.pixelColor(22, 11);
-        QVERIFY(leadingRim.alpha() > leadingGlass.alpha() + 25);
-        QVERIFY(leadingRim.lightness() > 220);
-        QVERIFY(trailingEdge.alpha() < 210);
-
-        // Drawn tabs remain untouched on top of the glass container.
         DockTab tab;
-        tab.id = QStringLiteral("note-1");
-        tab.title = QStringLiteral("便签");
-        tab.paper = QColor(QStringLiteral("#FFF3C4"));
-        tab.ink = QColor(QStringLiteral("#2B2B2B"));
+        tab.paper = Theme::noteBackground(NoteColor::Yellow);
+        tab.swatch = Theme::dockColor(NoteColor::Yellow);
+        DockRail rail(DockEdge::Left, QStringLiteral("TEST-1"));
         rail.setTabs({tab});
-        rail.show();
-        QApplication::processEvents();
-        const QImage withTab = rail.grab().toImage().convertToFormat(QImage::Format_ARGB32);
-        const QColor tabCenter = withTab.pixelColor(13, 18);
-        QVERIFY(tabCenter.alpha() > 220);
-        QVERIFY(tabCenter.red() > tabCenter.blue() + 10);
-        rail.hide();
-
-        // The horizontal top-edge capsule uses the same glass treatment.
-        DockRail topRail(DockEdge::Top, QStringLiteral("TEST-1"));
-        topRail.setTabs({tab, tab});
-        topRail.show();
-        QApplication::processEvents();
-        const QImage topImage = topRail.grab().toImage().convertToFormat(QImage::Format_ARGB32);
-        QCOMPARE(topImage.size(), QSize(67, 23));
-        const QColor topGlass = topImage.pixelColor(2, 11);
-        QVERIFY(topGlass.alpha() > 80 && topGlass.alpha() < 210);
-        QVERIFY(topGlass.blue() > topGlass.red());
-        topRail.hide();
+        QCOMPARE(rail.size(), QSize(25, 40));
+        const QImage image = rail.grab().toImage();
+        QCOMPARE(image.pixelColor(12, 20), QColor("#e9bb76"));
+        QCOMPARE(image.pixelColor(0, 0).alpha(), 0);
+        const QColor shell = image.pixelColor(1, 20);
+        QVERIFY(shell.blue() > shell.red());
+        QVERIFY(shell.red() < 65);
+        QVERIFY(shell.alpha() > 175 && shell.alpha() < 195);
+        QVERIFY(image.pixelColor(0, 20).red() > shell.red());
+        QVERIFY(image.pixelColor(4, 20).blue() > image.pixelColor(5, 20).blue());
+        DockRail top(DockEdge::Top, QStringLiteral("TEST-1"));
+        top.setTabs({tab, tab});
+        QCOMPARE(top.size(), QSize(67, 28));
+        QCOMPARE(top.grab().toImage().pixelColor(18, 14), tab.swatch);
+        if (qEnvironmentVariableIsSet("DNOTE_PREVIEW"))
+            QVERIFY(image.save(QStringLiteral("dock-tab.png")));
     }
 
     void railTabsResizeTheWidget()
@@ -169,7 +137,7 @@ private slots:
             tabs.append(tab);
         }
         rail.setTabs(tabs);
-        QCOMPARE(rail.size(), QSize(23, 98));
+        QCOMPARE(rail.size(), QSize(25, 110));
         QCOMPARE(rail.edge(), DockEdge::Left);
         QCOMPARE(rail.screenName(), QStringLiteral("TEST-1"));
     }
@@ -319,7 +287,7 @@ private slots:
         QVERIFY(screen);
         const QPoint railOrigin = rail.mapToGlobal(QPoint(0, 0));
         const QRect railRect(railOrigin, rail.size());
-        const QRect localTab(3, 4, 17, 28);
+        const QRect localTab(4, 4, 17, 32);
         const QRect globalTab(railOrigin + localTab.topLeft(), localTab.size());
         QCOMPARE(preview->geometry(),
                  DockRail::previewGeometry(railRect, globalTab, DockEdge::Left,
