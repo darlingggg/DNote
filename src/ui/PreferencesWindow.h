@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QKeySequence>
+#include <QJsonObject>
 #include <QWidget>
 
 class QCheckBox;
@@ -112,6 +113,11 @@ private:
      * @brief Emits the current shortcut values.
      */
     void emitShortcuts();
+    void chooseDefaultFont();
+#ifdef DNOTE_WEB_UI
+    class WebSurface *m_web = nullptr;
+    QJsonObject m_page{{"page", "settings"}};
+#endif
 
     QStackedWidget *m_stack = nullptr;
     QPushButton *m_shortcutTab = nullptr;

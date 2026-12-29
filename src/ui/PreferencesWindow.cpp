@@ -1,3 +1,8 @@
+#ifdef DNOTE_WEB_UI
+#include "WebSurface.h"
+#include <QWebEngineView>
+#include <QJsonArray>
+#endif
 #include "PreferencesWindow.h"
 
 #include "IconFactory.h"
@@ -19,6 +24,7 @@
 #include <QSignalBlocker>
 #include <QStackedWidget>
 #include <QToolTip>
+#include <QToolButton>
 #include <QVBoxLayout>
 #include <QWindow>
 #include <QTimer>
@@ -156,7 +162,11 @@ PreferencesWindow::PreferencesWindow(QWidget *parent)
 {
     setAttribute(Qt::WA_TranslucentBackground);
     setWindowTitle(QStringLiteral("偏好设置"));
+#ifdef DNOTE_WEB_UI
+    resize(478, 416);
+#else
     resize(760, 600);
+#endif
     if (QScreen *screen = QGuiApplication::primaryScreen())
         move(screen->availableGeometry().center() - rect().center());
 
@@ -167,34 +177,57 @@ PreferencesWindow::PreferencesWindow(QWidget *parent)
     auto *card = new QWidget(this);
     card->setAttribute(Qt::WA_TranslucentBackground);
     auto *cardLayout = new QVBoxLayout(card);
-    cardLayout->setContentsMargins(34, 20, 34, 26);
+    cardLayout->setContentsMargins(22, 10, 22, 22);
     cardLayout->setSpacing(0);
 
     auto *header = new PrefsHeader(card);
     auto *headerLayout = new QHBoxLayout(header);
     headerLayout->setContentsMargins(0, 0, 0, 0);
     headerLayout->setSpacing(8);
-    auto makeLight = [header](const QColor &color) {
-        auto *button = new QPushButton(header);
-        button->setFixedSize(14, 14);
-        button->setCursor(Qt::PointingHandCursor);
-        button->setStyleSheet(QStringLiteral(
-            "QPushButton { border: none; border-radius: 7px; background: %1; }"
-            "QPushButton:hover { background: %2; }").arg(color.name(), color.lighter(112).name()));
-        return button;
-    };
-    auto *closeLight = makeLight(QColor(QStringLiteral("#FF5F57")));
-    headerLayout->addWidget(closeLight);
-    headerLayout->addWidget(makeLight(QColor(QStringLiteral("#FEBC2E"))));
-    headerLayout->addWidget(makeLight(QColor(QStringLiteral("#28C840"))));
-    connect(closeLight, &QPushButton::clicked, this, &QWidget::hide);
-    headerLayout->addSpacing(12);
     auto *title = new QLabel(QStringLiteral("偏好设置"), header);
-    title->setStyleSheet(QStringLiteral("color: #2B2B2B; font-size: 13px; font-weight: 600;"));
+    title->setStyleSheet(QStringLiteral("color: #2B2B2B; font-size: 18px; font-weight: 600;"));
     headerLayout->addWidget(title);
     headerLayout->addStretch(1);
+    auto *closeButton = new QToolButton(header);
+    closeButton->setIcon(IconFactory::make(IconType::Close, Theme::textSecondary(), 17));
+    closeButton->setToolTip(QStringLiteral("关闭"));
+    closeButton->setAutoRaise(true);
+    closeButton->setFixedSize(28, 28);
+    closeButton->setStyleSheet(QStringLiteral(
+        "QToolButton { background: #E9EBF0; border: none; border-radius: 14px; }"
+        "QToolButton:hover { background: #DCE0E9; }"));
+    closeButton->setCursor(Qt::PointingHandCursor);
+    connect(closeButton, &QToolButton::clicked, this, &QWidget::hide);
+    headerLayout->addWidget(closeButton);
     cardLayout->addWidget(header);
 
+#ifdef DNOTE_WEB_UI
+    m_stack = new QStackedWidget(card);
+    m_web = new WebSurface(m_stack);
+    m_web->handle = [this](const QString &command, const QJsonObject &args) {
+        if (command == "ready")
+            return m_page;
+        if (command == "keys") {
+            m_stack->setCurrentIndex(1);
+        } else if (command == "data") {
+            emit openDataDirRequested();
+        } else if (command == "dock") {
+            const bool enabled = args.value("value").toString() == "true";
+            setDockAtEdges(enabled);
+            emit dockAtEdgesChanged(enabled);
+        } else if (command == "resetFont") {
+            setDefaultFontFamily(QString());
+            emit defaultFontFamilyChanged(QString());
+        } else if (command == "font") {
+            chooseDefaultFont();
+        }
+        return QJsonObject();
+    };
+    m_stack->addWidget(m_web->view);
+    m_stack->addWidget(buildShortcutsPage());
+    cardLayout->addSpacing(6);
+    cardLayout->addWidget(m_stack, 1);
+#else
     auto *tabs = new QWidget(card);
     tabs->setFixedHeight(44);
     auto *tabLayout = new QHBoxLayout(tabs);
@@ -232,6 +265,7 @@ PreferencesWindow::PreferencesWindow(QWidget *parent)
     connect(m_generalTab, &QPushButton::clicked, this, [this] { m_stack->setCurrentIndex(1); });
     connect(m_dataTab, &QPushButton::clicked, this, [this] { m_stack->setCurrentIndex(2); });
 
+#endif
     outer->addWidget(card);
     setDefaultFontFamily(QString());
 }
@@ -246,7 +280,8 @@ QWidget *PreferencesWindow::buildShortcutsPage()
 
     auto *table = new QFrame(page);
     table->setStyleSheet(QStringLiteral(
-        "QFrame { background: #FDFDFC; border: 1px solid rgba(0,0,0,0.09); border-radius: 10px; }"));
+        "QFrame { background: white; border: 1px solid #E3E5EC; border-radius: 12px; }"
+        "QLabel { background: transparent; border: none; }"));
     auto *tableLayout = new QVBoxLayout(table);
     tableLayout->setContentsMargins(0, 0, 0, 0);
     tableLayout->setSpacing(0);
@@ -269,7 +304,9 @@ QWidget *PreferencesWindow::buildShortcutsPage()
         label->setStyleSheet(QStringLiteral("color: #2B2B2B; font-size: 14px;"));
         rowLayout->addWidget(label, 1);
         auto *edit = new QKeySequenceEdit(row);
+#if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
         edit->setMaximumSequenceLength(1);
+#endif
         edit->setFixedWidth(210);
         edit->setMinimumHeight(34);
         edit->setStyleSheet(QStringLiteral(
@@ -305,6 +342,15 @@ QWidget *PreferencesWindow::buildShortcutsPage()
 
     auto *bottom = new QHBoxLayout;
     bottom->addStretch(1);
+#ifdef DNOTE_WEB_UI
+    auto *back = new QPushButton(QStringLiteral("返回偏好设置"), page);
+    back->setCursor(Qt::PointingHandCursor);
+    back->setStyleSheet(QStringLiteral(
+        "QPushButton { color: #2969C6; border: none; border-radius: 7px; padding: 7px 10px; }"
+        "QPushButton:hover { background: #DFEBFD; }"));
+    connect(back, &QPushButton::clicked, this, [this] { m_stack->setCurrentIndex(0); });
+    bottom->insertWidget(0, back);
+#endif
     auto *restore = new QPushButton(QStringLiteral("恢复默认"), page);
     restore->setCursor(Qt::PointingHandCursor);
     restore->setStyleSheet(QStringLiteral(
@@ -333,7 +379,8 @@ QWidget *PreferencesWindow::buildGeneralPage()
 
     auto *card = new QFrame(page);
     card->setStyleSheet(QStringLiteral(
-        "QFrame { background: #FDFDFC; border: 1px solid rgba(0,0,0,0.09); border-radius: 10px; }"));
+        "QFrame { background: white; border: 1px solid #E3E5EC; border-radius: 12px; }"
+        "QLabel { background: transparent; border: none; }"));
     auto *cardLayout = new QVBoxLayout(card);
     cardLayout->setContentsMargins(20, 18, 20, 18);
     cardLayout->setSpacing(8);
@@ -358,18 +405,7 @@ QWidget *PreferencesWindow::buildGeneralPage()
     m_defaultFontButton->setStyleSheet(QStringLiteral(
         "QPushButton { border: 1px solid rgba(0,0,0,0.10); background: #FDFDFC; border-radius: 7px; padding: 6px 12px; color: #2B2B2B; }"
         "QPushButton:hover { background: rgba(0,0,0,0.04); }"));
-    connect(m_defaultFontButton, &QPushButton::clicked, this, [this] {
-        bool accepted = false;
-        QFont initial = Theme::editorFont(13);
-        if (!m_defaultFontFamily.isEmpty())
-            initial.setFamilies(Theme::fontFamiliesFor(m_defaultFontFamily));
-        const QFont picked = QFontDialog::getFont(&accepted, initial, this,
-                                                  QStringLiteral("默认正文字体"));
-        if (!accepted)
-            return;
-        setDefaultFontFamily(picked.family());
-        emit defaultFontFamilyChanged(picked.family());
-    });
+    connect(m_defaultFontButton, &QPushButton::clicked, this, &PreferencesWindow::chooseDefaultFont);
     fontRow->addWidget(m_defaultFontButton);
     cardLayout->addLayout(fontRow);
 
@@ -410,7 +446,8 @@ QWidget *PreferencesWindow::buildDataPage()
 
     auto *card = new QFrame(page);
     card->setStyleSheet(QStringLiteral(
-        "QFrame { background: #FDFDFC; border: 1px solid rgba(0,0,0,0.09); border-radius: 10px; }"));
+        "QFrame { background: white; border: 1px solid #E3E5EC; border-radius: 12px; }"
+        "QLabel { background: transparent; border: none; }"));
     auto *cardLayout = new QVBoxLayout(card);
     cardLayout->setContentsMargins(20, 18, 20, 16);
     cardLayout->setSpacing(10);
@@ -462,6 +499,20 @@ QWidget *PreferencesWindow::buildDataPage()
     return page;
 }
 
+void PreferencesWindow::chooseDefaultFont()
+{
+    bool accepted = false;
+    QFont initial = Theme::editorFont(13);
+    if (!m_defaultFontFamily.isEmpty())
+        initial.setFamilies(Theme::fontFamiliesFor(m_defaultFontFamily));
+    const QFont picked = QFontDialog::getFont(&accepted, initial, this,
+                                              QStringLiteral("默认正文字体"));
+    if (!accepted)
+        return;
+    setDefaultFontFamily(picked.family());
+    emit defaultFontFamilyChanged(picked.family());
+}
+
 void PreferencesWindow::setShortcuts(const QKeySequence &newShortcut,
                                      const QKeySequence &showAllShortcut,
                                      const QKeySequence &hideAllShortcut)
@@ -478,11 +529,23 @@ void PreferencesWindow::setShortcuts(const QKeySequence &newShortcut,
 
 void PreferencesWindow::setDataCounts(int active, int library)
 {
-    m_countsLabel->setText(QStringLiteral("%1 张使用中 · %2 张已入库").arg(active).arg(library));
+    const QString counts = QStringLiteral("%1 张使用中 · %2 张已入库").arg(active).arg(library);
+#ifdef DNOTE_WEB_UI
+    m_page.insert("counts", counts);
+    m_page.insert("active", active);
+    m_page.insert("stored", library);
+    emit m_web->message(QStringLiteral("refresh"), m_page);
+#else
+    m_countsLabel->setText(counts);
+#endif
 }
 
 void PreferencesWindow::setDockAtEdges(bool enabled)
 {
+#ifdef DNOTE_WEB_UI
+    m_page.insert("dock", enabled);
+    emit m_web->message(QStringLiteral("refresh"), m_page);
+#endif
     if (!m_dockCheckbox)
         return;
     QSignalBlocker blocker(m_dockCheckbox);
@@ -492,6 +555,10 @@ void PreferencesWindow::setDockAtEdges(bool enabled)
 void PreferencesWindow::setDefaultFontFamily(const QString &family)
 {
     m_defaultFontFamily = family;
+#ifdef DNOTE_WEB_UI
+    m_page.insert("font", family);
+    emit m_web->message(QStringLiteral("refresh"), m_page);
+#endif
     if (m_defaultFontButton) {
         m_defaultFontButton->setText(family.isEmpty()
                                          ? Theme::builtinFontDisplayName()
@@ -552,7 +619,7 @@ void PreferencesWindow::paintEvent(QPaintEvent *)
         painter.drawRoundedRect(card.adjusted(-i, -i + 3, i, i + 3),
                                 Theme::CornerRadius + i, Theme::CornerRadius + i);
     }
-    painter.setBrush(QColor(250, 250, 249));
+    painter.setBrush(QColor(246, 247, 250));
     painter.setPen(QPen(QColor(0, 0, 0, 28), 1));
     painter.drawRoundedRect(card, Theme::CornerRadius, Theme::CornerRadius);
 }
