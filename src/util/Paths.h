@@ -14,6 +14,9 @@ namespace Paths {
  */
 QString dataRoot();
 
+// Per-user browser cache, kept outside the notes database.
+QString webCacheDir();
+
 /**
  * @brief Returns the settings file path.
  *

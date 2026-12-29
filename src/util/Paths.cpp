@@ -40,6 +40,12 @@ QString dataRoot()
 #endif
 }
 
+QString webCacheDir()
+{
+    return QDir(QStandardPaths::writableLocation(QStandardPaths::CacheLocation))
+        .filePath(QStringLiteral("WebView2"));
+}
+
 QString configFile()
 {
 #ifdef Q_OS_WIN
