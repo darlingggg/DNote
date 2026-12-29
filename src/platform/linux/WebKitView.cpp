@@ -6,6 +6,7 @@
 #include <QPlatformSurfaceEvent>
 #include <QUrl>
 #include <memory>
+#include <QSet>
 
 // GLib headers also declare fields called "signals" and "slots".
 #undef signals
@@ -53,6 +54,10 @@ WebKitWebContext *context()
     return shared;
 }
 
+// These views all render the same bundled app. Share a WebKit content
+// process, but give each note its own message handler and document.
+QSet<WebKitWebView *> pages;
+
 class GtkView final : public Platform::WebView
 {
 public:
@@ -70,6 +75,7 @@ public:
         auto *manager = webkit_web_view_get_user_content_manager(browser);
         g_signal_handlers_disconnect_by_data(manager, this);
         webkit_user_content_manager_unregister_script_message_handler(manager, "dnote");
+        pages.remove(browser);
         gtk_widget_destroy(plug);
         plug = nullptr;
         browser = nullptr;
@@ -201,7 +207,19 @@ private:
         plug = gtk_plug_new(static_cast<Window>(winId()));
         windowHandle()->installEventFilter(this);
         window()->windowHandle()->installEventFilter(this);
-        browser = WEBKIT_WEB_VIEW(webkit_web_view_new_with_context(context()));
+        if (pages.isEmpty()) {
+            browser = WEBKIT_WEB_VIEW(webkit_web_view_new_with_context(context()));
+        } else {
+            // The related page must start with the same rendering settings,
+            // including its software compositor, before the first navigation.
+            auto *channel = webkit_user_content_manager_new();
+            browser = WEBKIT_WEB_VIEW(g_object_new(WEBKIT_TYPE_WEB_VIEW,
+                "related-view", *pages.cbegin(),
+                "settings", webkit_web_view_get_settings(*pages.cbegin()),
+                "user-content-manager", channel, nullptr));
+            g_object_unref(channel);
+        }
+        pages.insert(browser);
         // Accelerated surfaces can stay blank when the XEmbed parent has a
         // different visual (notably Xvfb and XWayland). Notes are text-first.
         webkit_settings_set_hardware_acceleration_policy(webkit_web_view_get_settings(browser),
