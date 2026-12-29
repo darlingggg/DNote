@@ -39,7 +39,7 @@ NotePalette notePalette(NoteColor color, const QString &customColor = QString())
 bool isDarkPaper(const QColor &paper);
 
 constexpr int NoteDefaultWidth = 520;   ///< Default window width.
-constexpr int NoteDefaultHeight = 620;  ///< Default window height.
+constexpr int NoteDefaultHeight = 420;  ///< Default window height.
 constexpr int NoteMinWidth = 440;       ///< Minimum content width.
 constexpr int NoteMinHeight = 380;      ///< Minimum content height.
 constexpr int ShadowMargin = 14;        ///< Transparent shadow border.

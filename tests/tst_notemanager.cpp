@@ -153,6 +153,29 @@ private slots:
         return nullptr;
     }
 
+    void compactDefaultHeightPreservesExistingGeometry()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        NoteStore store(directory.path());
+        Settings settings(directory.filePath(QStringLiteral("DNote.conf")));
+        Note existing;
+        existing.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        existing.geometry = QRect(60, 50, 520, 620);
+        QVERIFY(store.save(existing));
+        NoteManager manager(&store, &settings);
+        manager.load();
+        manager.createNote();
+        QCOMPARE(manager.notes().size(), 2);
+        for (const auto &note : manager.notes()) {
+            const QSize expected = note.id == existing.id ? QSize(520, 620) : QSize(520, 420);
+            QCOMPARE(note.geometry.size(), expected);
+            auto *window = visibleWindowFor(note.id);
+            QVERIFY(window);
+            QCOMPARE(window->size(), expected);
+        }
+    }
+
     // Docking hides the note window and shows one rail tab; show/hide all and
     // expanding must keep the docked state consistent.
     void dockExpandAndVisibility()
