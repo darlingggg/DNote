@@ -6,11 +6,13 @@
 #include <QPointer>
 #include <QTimer>
 #include <QWindow>
+#include <QUrl>
 #include <utility>
 #include <windows.h>
 #include <shlwapi.h>
 #include <wrl.h>
 #include <WebView2.h>
+#include <WebView2EnvironmentOptions.h>
 
 using Microsoft::WRL::ComPtr;
 using Microsoft::WRL::Callback;
@@ -49,7 +51,10 @@ public:
                     self->complete(hr, env);
                 return S_OK;
             });
-        const auto hr = CreateCoreWebView2EnvironmentWithOptions(nullptr, folder.c_str(), nullptr, ready.Get());
+        auto options = Microsoft::WRL::Make<CoreWebView2EnvironmentOptions>();
+        // All documents are our own embedded app on the same origin.
+        options->put_AdditionalBrowserArguments(L"--process-per-site");
+        const auto hr = CreateCoreWebView2EnvironmentWithOptions(nullptr, folder.c_str(), options.Get(), ready.Get());
         if (FAILED(hr))
             complete(hr, nullptr);
     }
@@ -75,7 +80,7 @@ HRESULT resourceRequest(ICoreWebView2Environment *env, ICoreWebView2WebResourceR
     const QString url = takeString(uri);
     QByteArray mime;
     const auto bytes = url.startsWith(origin)
-        ? Platform::WebView::resource(url.mid(sizeof(origin) - 2), mime) : QByteArray();
+        ? Platform::WebView::resource(QUrl(url).path(), mime) : QByteArray();
     ComPtr<IStream> stream;
     if (!bytes.isEmpty())
         stream.Attach(SHCreateMemStream(reinterpret_cast<const BYTE *>(bytes.constData()), UINT(bytes.size())));
