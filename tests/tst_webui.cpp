@@ -66,6 +66,9 @@ QPixmap preview(QWidget *window)
     // A native browser child is composed outside the Qt backing store.
     auto *screen = window->screen();
     const auto origin = window->mapToGlobal(QPoint(0, 0)) - screen->geometry().topLeft();
+#ifdef Q_OS_LINUX
+    return screen->grabWindow(window->winId());
+#endif
     const int inset = 20;
     return screen->grabWindow(0, origin.x() + inset, origin.y() + inset,
                               window->width() - 2 * inset, window->height() - 2 * inset);
@@ -73,7 +76,7 @@ QPixmap preview(QWidget *window)
 
 bool ready(Platform::WebView *view)
 {
-    return run(view, QStringLiteral("!!document.querySelector('.tiptap')")).toBool();
+    return view->isPageReady() && run(view, QStringLiteral("!!document.querySelector('.tiptap')")).toBool();
 }
 }
 
@@ -81,6 +84,53 @@ class TestWebUi : public QObject
 {
     Q_OBJECT
 private slots:
+    void firstFrameUsesNotePaper()
+    {
+        Note note;
+        note.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        note.customColor = QStringLiteral("#253548");
+        note.contentHtml = QStringLiteral("<p>深色便签</p>");
+        NoteWindow window(note);
+        auto *view = window.findChild<Platform::WebView *>();
+        QVERIFY(view);
+        const QColor paper(note.customColor);
+        QCOMPARE(view->palette().color(QPalette::Window), paper);
+        QVERIFY(!view->isPageReady());
+        window.show();
+        // Optional desktop probe. Sample only a small empty patch inside
+        // this test note, never the clipboard or another application's data.
+        if (qEnvironmentVariableIsSet("DNOTE_CHECK_FRAMES")) {
+            QElapsedTimer clock;
+            clock.start();
+            int whiteFrames = 0, samples = 0;
+            qint64 visible = -1;
+            while (clock.elapsed() < 15000) {
+                QTest::qWait(15);
+                if (visible < 0 && view->isPageReady())
+                    visible = clock.elapsed();
+                auto *screen = window.screen();
+                const auto point = view->mapToGlobal(view->rect().center()) - screen->geometry().topLeft();
+                const auto patch = screen->grabWindow(0, point.x(), point.y(), 8, 8).toImage();
+                if (!patch.isNull()) {
+                    const auto color = patch.pixelColor(3, 3);
+                    if (color.red() > 235 && color.green() > 235 && color.blue() > 235)
+                        ++whiteFrames;
+                    ++samples;
+                }
+                if (visible >= 0 && clock.elapsed() - visible > 500) break;
+            }
+            qInfo() << "initial paint (ms)" << visible << "samples" << samples << "white" << whiteFrames;
+            QVERIFY(samples > 0);
+            QCOMPARE(whiteFrames, 0);
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(ready(view), 15000);
+        QCOMPARE(run(view, QStringLiteral("getComputedStyle(document.querySelector('.sticky')).backgroundColor")).toString(),
+                 QStringLiteral("rgb(37, 53, 72)"));
+        QVERIFY(run(view, QStringLiteral("innerWidth > 300 && innerHeight > 200")).toBool());
+        QCOMPARE(run(view, QStringLiteral("document.querySelector('.tiptap').textContent")).toString(),
+                 QStringLiteral("深色便签"));
+    }
+
     void selectionAndReload()
     {
         QTemporaryDir directory;
@@ -479,13 +529,21 @@ int main(int argc, char **argv)
                 }
                 library.setNotes(rows);
                 library.show();
-                QTest::qWait(800);
+                auto waitForPanel = [](QWidget &panel) {
+                    auto *surface = panel.findChild<Platform::WebView *>();
+                    QElapsedTimer timer;
+                    timer.start();
+                    while (!surface->isPageReady() && timer.elapsed() < 15000)
+                        QTest::qWait(30);
+                    QTest::qWait(400);
+                };
+                waitForPanel(library);
                 preview(&library).save(QStringLiteral("library-preview.png"));
                 PreferencesWindow settings;
                 settings.setDockAtEdges(true);
                 settings.setDataCounts(3, 2);
                 settings.show();
-                QTest::qWait(800);
+                waitForPanel(settings);
                 preview(&settings).save(QStringLiteral("settings-preview.png"));
                 auto *prefs = settings.findChild<Platform::WebView *>();
                 run(prefs, QStringLiteral("document.querySelector('.settings-index button')?.click()"));

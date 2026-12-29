@@ -105,6 +105,7 @@ int run()
             return 1;
         QTimer poll;
         QObject::connect(&poll, &QTimer::timeout, &loop, [&] {
+            if (!view->isPageReady()) return;
             view->evaluate(QStringLiteral(
                 "document.querySelector('.tiptap[contenteditable=true]')?.textContent"),
                 [guard = QPointer<QEventLoop>(&loop), &rendered](const QVariant &value) {
