@@ -583,14 +583,16 @@ void NoteWindow::paintEvent(QPaintEvent *)
                                 Theme::CornerRadius + i, Theme::CornerRadius + i);
     }
     QColor background = Theme::notePalette(m_note.color, m_note.customColor).paper;
-#ifndef DNOTE_WEB_UI
+#ifdef DNOTE_WEB_UI
+    painter.setBrush(background);
+#else
     background.setAlphaF(m_note.opacity);
-#endif
     QLinearGradient paper(card.topLeft(), card.bottomLeft());
     paper.setColorAt(0, background.lighter(102));
     paper.setColorAt(0.42, background);
     paper.setColorAt(1, background.darker(101));
     painter.setBrush(paper);
+#endif
     painter.setPen(QPen(QColor(51, 42, 21, m_active ? 57 : 34), 1.0));
     painter.drawRoundedRect(card, Theme::CornerRadius, Theme::CornerRadius);
 }

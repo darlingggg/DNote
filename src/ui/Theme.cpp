@@ -91,6 +91,23 @@ QColor selectionColorForPaper(const QColor &paper)
     return mixColor(paper, toward, high);
 }
 
+struct NoteColors {
+    QColor paper;
+    QColor ink;
+    QColor tab;
+};
+
+NoteColors preset(NoteColor color)
+{
+    switch (color) {
+    case NoteColor::Mint: return {QColor("#c8ecda"), QColor("#11291f"), QColor("#a8c891")};
+    case NoteColor::Blue: return {QColor("#d0e0f4"), QColor("#17283a"), QColor("#9eb9df")};
+    case NoteColor::Pink: return {QColor("#f8d4d9"), QColor("#371f24"), QColor("#e38fb0")};
+    case NoteColor::Yellow:
+    default: return {QColor("#fff0ad"), QColor("#2d2514"), QColor("#e9bb76")};
+    }
+}
+
 bool validCustomColor(const QString &color)
 {
     static const QRegularExpression pattern(QStringLiteral("^#[0-9A-Fa-f]{6}$"));
@@ -117,31 +134,13 @@ bool isDarkPaper(const QColor &paper)
 NotePalette notePalette(NoteColor color, const QString &customColor)
 {
     NotePalette palette;
-    switch (color) {
-    case NoteColor::Mint:
-        palette.paper = QColor(QStringLiteral("#D8F6E5"));
-        break;
-    case NoteColor::Blue:
-        palette.paper = QColor(QStringLiteral("#DDE8FF"));
-        break;
-    case NoteColor::Pink:
-        palette.paper = QColor(QStringLiteral("#FFD8E4"));
-        break;
-    case NoteColor::Yellow:
-    default:
-        palette.paper = QColor(QStringLiteral("#FFF3C4"));
-        break;
-    }
-
-    if (validCustomColor(customColor)) {
-        palette.paper = QColor(customColor);
-    }
-
+    const auto colors = preset(color);
+    const bool custom = validCustomColor(customColor);
+    palette.paper = custom ? QColor(customColor) : colors.paper;
     const bool darkPaper = isDarkPaper(palette.paper);
     palette.topBar = darkPaper ? palette.paper.lighter(115)
                                : palette.paper.darker(103);
-    palette.ink = darkPaper ? QColor(QStringLiteral("#F4F4F4"))
-                            : QColor(QStringLiteral("#2B2B2B"));
+    palette.ink = custom ? (darkPaper ? QColor(Qt::white) : QColor("#202126")) : colors.ink;
     palette.secondary = mixColor(palette.ink, palette.paper, 0.30);
     palette.muted = mixColor(palette.ink, palette.paper, 0.55);
     const QColor separatorBase = darkPaper ? QColor(Qt::white) : QColor(Qt::black);
@@ -165,13 +164,12 @@ NotePalette notePalette(NoteColor color, const QString &customColor)
 
 QColor noteBackground(NoteColor color)
 {
-    switch (color) {
-    case NoteColor::Mint: return QColor(QStringLiteral("#D8F6E5"));
-    case NoteColor::Blue: return QColor(QStringLiteral("#DDE8FF"));
-    case NoteColor::Pink: return QColor(QStringLiteral("#FFD8E4"));
-    case NoteColor::Yellow:
-    default: return QColor(QStringLiteral("#FFF3C4"));
-    }
+    return preset(color).paper;
+}
+
+QColor dockColor(NoteColor color, const QString &customColor)
+{
+    return validCustomColor(customColor) ? QColor(customColor) : preset(color).tab;
 }
 
 QColor textPrimary()

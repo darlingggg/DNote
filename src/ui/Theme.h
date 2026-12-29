@@ -52,6 +52,9 @@ constexpr int ToolBarHeight = 50;       ///< Editor toolbar height.
  */
 QColor noteBackground(NoteColor color);
 
+// The small dock swatch is more saturated than the paper.
+QColor dockColor(NoteColor color, const QString &customColor = QString());
+
 /**
  * @brief Returns the primary text color.
  */

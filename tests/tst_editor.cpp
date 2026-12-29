@@ -276,12 +276,18 @@ private slots:
     void customPaletteUsesContrastingInk()
     {
         const Theme::NotePalette preset = Theme::notePalette(NoteColor::Yellow);
-        QCOMPARE(preset.paper, QColor(QStringLiteral("#FFF3C4")));
-        QCOMPARE(preset.ink, QColor(QStringLiteral("#2B2B2B")));
+        QCOMPARE(preset.paper, QColor("#fff0ad"));
+        QCOMPARE(preset.ink, QColor("#2d2514"));
+        QCOMPARE(Theme::dockColor(NoteColor::Yellow), QColor("#e9bb76"));
+        for (NoteColor color : {NoteColor::Yellow, NoteColor::Mint, NoteColor::Blue, NoteColor::Pink}) {
+            QCOMPARE(Theme::noteBackground(color), Theme::notePalette(color).paper);
+            QVERIFY(Theme::dockColor(color) != Theme::noteBackground(color));
+        }
 
         const Theme::NotePalette dark = Theme::notePalette(NoteColor::Yellow, QStringLiteral("#202126"));
         QVERIFY(Theme::isDarkPaper(dark.paper));
-        QVERIFY(dark.ink.lightness() > 128);
+        QCOMPARE(dark.ink, QColor(Qt::white));
+        QCOMPARE(Theme::dockColor(NoteColor::Yellow, QStringLiteral("#202126")), dark.paper);
         QCOMPARE(dark.paper, QColor(QStringLiteral("#202126")));
 
         // An invalid override is ignored instead of producing a broken palette.
