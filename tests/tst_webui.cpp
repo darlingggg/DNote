@@ -31,6 +31,20 @@ QVariant run(QWebEngineView *view, const QString &source)
     return value;
 }
 
+void drag(QWebEngineView *view, const QString &selector, int dx, int dy = 0)
+{
+    run(view, QStringLiteral(R"JS(
+        (() => {
+          const target = document.querySelector('%1')
+          const rect = target.getBoundingClientRect()
+          const x = rect.left + (%2 < 0 ? rect.width - 10 : 10)
+          for (const [type, scale] of [['pointerdown', 0], ['pointermove', .6], ['pointerup', 1]])
+            target.dispatchEvent(new PointerEvent(type, { bubbles: true, isPrimary: true, pointerId: 1,
+              button: type === 'pointermove' ? -1 : 0, clientX: x + %2 * scale, clientY: rect.top + 12 + %3 * scale }))
+        })()
+    )JS").arg(selector).arg(dx).arg(dy));
+}
+
 bool ready(QWebEngineView *view)
 {
     return run(view, QStringLiteral("!!document.querySelector('.tiptap')")).toBool();
@@ -156,6 +170,101 @@ private slots:
         QPointer<QWebEngineView> pageOwner(view);
         manager.reset();
         QVERIFY(pageOwner.isNull());
+    }
+
+    void noteActions()
+    {
+        Note note;
+        note.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        note.pinned = false;
+        note.contentHtml = QStringLiteral("<p>项目计划</p>");
+        note.title = QString(100, QChar(0x8ba1));
+        NoteWindow window(note);
+        window.resize(window.minimumSize());
+        window.show();
+        auto *view = window.findChild<QWebEngineView *>();
+        auto *more = window.findChild<QToolButton *>(QStringLiteral("noteActions"));
+        QVERIFY(more);
+        QTRY_VERIFY(ready(view));
+        more->click();
+        QTRY_VERIFY(run(view, QStringLiteral("!!document.querySelector('.note-sheet')")).toBool());
+        run(view, QStringLiteral("document.querySelectorAll('.paper-dot')[1].click()"));
+        QTRY_COMPARE(window.snapshot().color, NoteColor::Mint);
+        run(view, QStringLiteral("document.querySelector('.stepper button:last-child').click()"));
+        QTRY_COMPARE(window.snapshot().fontPointSize, note.fontPointSize + 1);
+        QTRY_VERIFY(run(view, QStringLiteral(
+            "document.querySelector('.note-sheet').scrollHeight <= document.querySelector('.note-sheet').clientHeight")).toBool());
+        QSignalSpy collapse(&window, &NoteWindow::collapseRequested);
+        QTest::keyClick(view->focusProxy(), Qt::Key_Escape);
+        QTRY_VERIFY(run(view, QStringLiteral("!document.querySelector('.note-sheet')")).toBool());
+        QCOMPARE(collapse.size(), 0);
+        more->click();
+        QTRY_VERIFY(run(view, QStringLiteral("!!document.querySelector('.sheet-quick')")).toBool());
+        run(view, QStringLiteral("document.querySelectorAll('.sheet-quick button')[1].click()"));
+        QTRY_COMPARE(collapse.size(), 1);
+    }
+
+    void panels()
+    {
+        Note a, b;
+        a.id = QStringLiteral("a");
+        a.title = QStringLiteral("会议安排");
+        a.plainText = QStringLiteral("周二上午讨论项目进展");
+        b.id = QStringLiteral("b");
+        b.inLibrary = true;
+        b.color = NoteColor::Blue;
+        b.plainText = QStringLiteral("城市与建筑、设计中的设计、艺术的故事");
+        b.title = QStringLiteral("阅读清单");
+        b.location = QStringLiteral("工作/资料");
+        LibraryWindow library;
+        library.setNotes({a, b});
+        QSignalSpy opened(&library, &LibraryWindow::viewRequested);
+        library.show();
+        auto *view = library.findChild<QWebEngineView *>();
+        QVERIFY(view);
+        QTRY_COMPARE(run(view, QStringLiteral("document.querySelectorAll('.library-row').length")).toInt(), 2);
+        run(view, QStringLiteral("document.querySelector('.folder-row .folder').click()"));
+        QTRY_COMPARE(run(view, QStringLiteral("document.querySelectorAll('.library-row').length")).toInt(), 1);
+        QVERIFY(run(view, QStringLiteral("document.querySelector('.library-row').textContent")).toString().contains(b.title));
+        run(view, QStringLiteral("document.querySelector('.folders > button').click()"));
+        QTRY_COMPARE(run(view, QStringLiteral("document.querySelectorAll('.library-row').length")).toInt(), 2);
+        drag(view, QStringLiteral(".library-segment"), 90);
+        QTRY_VERIFY(run(view, QStringLiteral("document.querySelector('.library-segment button:nth-of-type(2)').getAttribute('aria-pressed') === 'true'")).toBool());
+        run(view, QStringLiteral("document.querySelector('.library-segment button:last-child').click()"));
+        QTRY_COMPARE(run(view, QStringLiteral("document.querySelectorAll('.library-row').length")).toInt(), 1);
+        QSignalSpy deleted(&library, &LibraryWindow::deleteRequested);
+        drag(view, QStringLiteral(".library-row"), -14, 90);
+        QVERIFY(!run(view, QStringLiteral("document.querySelector('.entry').dataset.open === 'true'")).toBool());
+        drag(view, QStringLiteral(".library-row"), -80);
+        QTRY_VERIFY(run(view, QStringLiteral("document.querySelector('.entry').dataset.open === 'true'")).toBool());
+        QCOMPARE(opened.size(), 0);
+        QCOMPARE(deleted.size(), 0);
+        drag(view, QStringLiteral(".library-row"), 80);
+        QTRY_VERIFY(run(view, QStringLiteral("document.querySelector('.entry').dataset.open === 'false'")).toBool());
+        run(view, QStringLiteral("document.querySelector('.library-row').click()"));
+        QTRY_COMPARE(opened.size(), 1);
+        QCOMPARE(opened.first().first().toString(), b.id);
+        PreferencesWindow settings;
+        settings.setDockAtEdges(true);
+        settings.setDataCounts(1, 1);
+        settings.show();
+        QSignalSpy changed(&settings, &PreferencesWindow::dockAtEdgesChanged);
+        auto *prefs = settings.findChild<QWebEngineView *>();
+        QVERIFY(prefs);
+        QTRY_COMPARE(run(prefs, QStringLiteral("document.querySelectorAll('.settings-index button').length")).toInt(), 3);
+        run(prefs, QStringLiteral("document.querySelector('.settings-index button').click()"));
+        QTRY_VERIFY(run(prefs, QStringLiteral("!document.querySelector('.settings-detail').inert && document.querySelector('input')?.checked")).toBool());
+        run(prefs, QStringLiteral("document.querySelector('input').click()"));
+        QTRY_COMPARE(changed.size(), 1);
+        QCOMPARE(changed.first().first().toBool(), false);
+        run(prefs, QStringLiteral("document.querySelector('.back').click()"));
+        QTRY_VERIFY(run(prefs, QStringLiteral("!document.querySelector('.settings-index').inert")).toBool());
+        run(prefs, QStringLiteral("document.querySelector('.settings-index button:last-child').click()"));
+        QTRY_VERIFY(run(prefs, QStringLiteral("document.querySelector('section')?.textContent.includes('已入库')")).toBool());
+        drag(prefs, QStringLiteral(".settings-detail"), 25);
+        QVERIFY(run(prefs, QStringLiteral("document.querySelector('.settings-index').inert")).toBool());
+        drag(prefs, QStringLiteral(".settings-detail"), 190);
+        QTRY_VERIFY(run(prefs, QStringLiteral("!document.querySelector('.settings-index').inert")).toBool());
     }
 
     void copyTableAndCut()
