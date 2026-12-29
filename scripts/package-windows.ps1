@@ -56,6 +56,7 @@ $configureArgs = @(
     "-B", $buildPath,
     "-G", $Generator,
     "-DCMAKE_BUILD_TYPE=Release",
+    "-DDNOTE_WEB_UI=ON",
     "-DCMAKE_PREFIX_PATH=$qtPrefixFull"
 )
 if ($Generator -like "Visual Studio *") {
@@ -107,7 +108,6 @@ Copy-Item (Join-Path $root "docs\licenses") (Join-Path $packageDir "docs\license
 
 $deployArgs = @(
     "--release",
-    "--no-translations",
     "--no-system-d3d-compiler",
     "--compiler-runtime",
     $targetExe
@@ -174,6 +174,13 @@ Plugins = .
 $requiredFiles = @(
     $targetExe,
     (Join-Path $packageDir "platforms\qwindows.dll"),
+    (Join-Path $packageDir "imageformats\qwebp.dll"),
+    (Join-Path $packageDir "Qt6WebEngineWidgets.dll"),
+    (Join-Path $packageDir "Qt6WebEngineCore.dll"),
+    (Join-Path $packageDir "Qt6WebChannel.dll"),
+    (Join-Path $packageDir "QtWebEngineProcess.exe"),
+    (Join-Path $packageDir "resources\qtwebengine_resources.pak"),
+    (Join-Path $packageDir "resources\icudtl.dat"),
     (Join-Path $packageDir "sqldrivers\qsqlite.dll")
 )
 foreach ($required in $requiredFiles) {
