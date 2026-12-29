@@ -1,61 +1,44 @@
 #include "WebSurface.h"
 
-#include <QCoreApplication>
-#include <QWebChannel>
-#include <QWebEnginePage>
-#include <QWebEngineSettings>
-#include <QWebEngineView>
-
-namespace {
-const QUrl entry(QStringLiteral("qrc:///ui/index.html"));
-
-class LocalPage final : public QWebEnginePage
-{
-public:
-    using QWebEnginePage::QWebEnginePage;
-
-private:
-    bool acceptNavigationRequest(const QUrl &url, NavigationType, bool mainFrame) override
-    {
-        return mainFrame && url == entry;
-    }
-    QWebEnginePage *createWindow(WebWindowType) override { return nullptr; }
-};
-}
-
-void WebSurface::configure()
-{
-    QCoreApplication::setAttribute(Qt::AA_ShareOpenGLContexts);
-    // All windows render the same qrc page. Reuse Chromium's renderer for
-    // that site without exposing one window's WebChannel to another.
-    QByteArray flags = qgetenv("QTWEBENGINE_CHROMIUM_FLAGS");
-    if (!flags.contains("--process-per-site"))
-        flags.append(" --process-per-site");
-    qputenv("QTWEBENGINE_CHROMIUM_FLAGS", flags.trimmed());
-}
+#include <QJsonDocument>
+#include <QLabel>
+#include <QPointer>
+#include <QVBoxLayout>
 
 WebSurface::WebSurface(QWidget *parent)
-    : QObject(parent), view(new QWebEngineView(parent))
+    : QObject(parent), view(Platform::WebView::create(parent))
 {
-    auto *page = new LocalPage(view);
-    view->setPage(page);
-    page->setBackgroundColor(Qt::transparent);
-    view->setAttribute(Qt::WA_TranslucentBackground);
-    auto *settings = page->settings();
-    settings->setAttribute(QWebEngineSettings::LocalContentCanAccessRemoteUrls, false);
-    settings->setAttribute(QWebEngineSettings::LocalContentCanAccessFileUrls, false);
-    settings->setAttribute(QWebEngineSettings::JavascriptCanOpenWindows, false);
-    settings->setAttribute(QWebEngineSettings::LocalStorageEnabled, false);
-    settings->setAttribute(QWebEngineSettings::NavigateOnDropEnabled, false);
-    auto *channel = new QWebChannel(page);
-    channel->registerObject(QStringLiteral("host"), this);
-    page->setWebChannel(channel);
-    view->load(entry);
+    connect(view, &Platform::WebView::received, this, &WebSurface::receive, Qt::QueuedConnection);
+    connect(view, &Platform::WebView::failed, this, [this](const QString &reason) {
+        qWarning().noquote() << reason;
+        auto *label = new QLabel(reason, view);
+        label->setWordWrap(true);
+        label->setAlignment(Qt::AlignCenter);
+        label->setTextFormat(Qt::PlainText);
+        if (!view->layout())
+            new QVBoxLayout(view);
+        view->layout()->addWidget(label);
+    });
+    connect(this, &WebSurface::message, this, [this](const QString &name, const QJsonObject &data) {
+        send({{"event", name}, {"data", data}});
+    });
 }
 
-QJsonObject WebSurface::request(const QString &command, const QJsonObject &args)
+void WebSurface::send(const QJsonObject &payload)
 {
-    if (view->url() != entry || !handle)
-        return {};
-    return handle(command, args);
+    const QString json = QString::fromUtf8(QJsonDocument(payload).toJson(QJsonDocument::Compact));
+    view->evaluate(QStringLiteral("window.dnoteReceive?.(") + json + QStringLiteral(")"));
+}
+
+void WebSurface::receive(const QByteArray &bytes)
+{
+    const auto request = QJsonDocument::fromJson(bytes).object();
+    const auto command = request.value("command").toString();
+    if (!handle || command.isEmpty() || !request.value("args").isObject())
+        return;
+    // A command can close a window or open a native modal dialog.
+    QPointer<WebSurface> guard(this);
+    const auto result = handle(command, request.value("args").toObject());
+    if (guard && request.value("id").isDouble())
+        send({{"id", request.value("id")}, {"data", result}});
 }
