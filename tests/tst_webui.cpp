@@ -384,6 +384,89 @@ int main(int argc, char **argv)
 {
     WebSurface::configure();
     QApplication app(argc, argv);
+    const int count = qEnvironmentVariableIntValue("DNOTE_BENCH_WINDOWS");
+    if (count > 0 && count <= 20) {
+        QElapsedTimer clock;
+        clock.start();
+        std::vector<std::unique_ptr<NoteWindow>> windows;
+        for (int i = 0; i < count; ++i) {
+            Note note;
+            note.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+            note.pinned = false;
+            note.title = QStringLiteral("工作计划");
+            note.contentHtml = QStringLiteral(
+                "<h2>本周安排</h2><p>周二 10:30 在会议室讨论 <strong>春季展览</strong> 的布置。</p>"
+                "<p>☑ 确认场地和灯光</p><p>☐ 整理参展作品</p>"
+                "<p style='margin-left:42px'>☐ 打印作品说明卡</p><p>☐ 邀请志愿者</p>"
+                "<blockquote><p>周五下午三点前提交清单。</p></blockquote>");
+            auto window = std::make_unique<NoteWindow>(note);
+            QObject::connect(window.get(), &NoteWindow::saveRequested, window.get(), [w = window.get()] {
+                w->setSaveState(QStringLiteral("已保存"));
+            });
+            window->setEditing(true);
+            window->show();
+            windows.push_back(std::move(window));
+        }
+        for (auto &window : windows) {
+            auto *view = window->findChild<QWebEngineView *>();
+            while (!ready(view)) {
+                if (clock.elapsed() > 60000)
+                    return 1;
+                QTest::qWait(15);
+            }
+        }
+        QFile report(QStringLiteral("startup-%1.txt").arg(count));
+        if (!report.open(QIODevice::WriteOnly))
+            return 1;
+        report.write(QByteArray::number(clock.elapsed()));
+        report.close();
+        QTest::qWait(500);
+        if (count == 1) {
+            windows.front()->grab().save(QStringLiteral("note-preview.png"));
+            if (qEnvironmentVariableIsSet("DNOTE_PREVIEW")) {
+                windows.front()->findChild<QToolButton *>(QStringLiteral("noteActions"))->click();
+                QTest::qWait(400);
+                windows.front()->grab().save(QStringLiteral("actions-preview.png"));
+                LibraryWindow library;
+                QList<Note> rows;
+                const QStringList titles = {QStringLiteral("工作计划"), QStringLiteral("春季展览 · 策划会"),
+                    QStringLiteral("周末采购清单"), QStringLiteral("下个月想读的书"), QStringLiteral("差旅报销")};
+                const QStringList folders = {QStringLiteral("工作"), QStringLiteral("工作/展览"),
+                    QStringLiteral("生活"), QStringLiteral("阅读"), QString()};
+                const QStringList body = {QStringLiteral("周二上午和大家确认本周安排，周五提交项目提案。"),
+                    QStringLiteral("记录展厅动线与作品布置，整理设计师的反馈。"),
+                    QStringLiteral("咖啡豆、面包、柠檬，还有一束洋桔梗。"),
+                    QStringLiteral("《设计中的设计》《艺术的故事》"), QStringLiteral("补充行程单和酒店发票。")};
+                for (int i = 0; i < titles.size(); ++i) {
+                    Note item;
+                    item.id = QString::number(i);
+                    item.title = titles[i];
+                    item.location = folders[i];
+                    item.plainText = body[i];
+                    item.color = static_cast<NoteColor>(i % 4);
+                    item.inLibrary = i == 1 || i == 4;
+                    item.updatedAt = QDateTime::currentDateTime().addDays(-i);
+                    rows.append(item);
+                }
+                library.setNotes(rows);
+                library.show();
+                QTest::qWait(800);
+                library.grab().save(QStringLiteral("library-preview.png"));
+                PreferencesWindow settings;
+                settings.setDockAtEdges(true);
+                settings.setDataCounts(3, 2);
+                settings.show();
+                QTest::qWait(800);
+                settings.grab().save(QStringLiteral("settings-preview.png"));
+                auto *prefs = settings.findChild<QWebEngineView *>();
+                run(prefs, QStringLiteral("document.querySelector('.settings-index button')?.click()"));
+                QTest::qWait(500);
+                settings.grab().save(QStringLiteral("general-preview.png"));
+            }
+        }
+        QTest::qWait(1800);
+        return 0;
+    }
     TestWebUi tests;
     return QTest::qExec(&tests, argc, argv);
 }
