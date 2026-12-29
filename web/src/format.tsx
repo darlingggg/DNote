@@ -8,9 +8,9 @@ import {
 } from 'lucide-react'
 import { clearStyle, headingLevels, selectedImage, slashKey } from './editor'
 import { AtSelection, InsertMenu } from './editor-menus'
-import { host } from './host'
-import { ToolButton } from './ui'
-import { MotionLayer } from './motion'
+import { host } from './bridge/host'
+import { ToolButton } from './shared/ui'
+import { MotionLayer } from './shared/motion'
 
 export type FormatMenu = 'paragraph' | 'highlight' | 'more' | 'ink' | 'size' | 'font' | 'insert' | 'table'
 

@@ -1,7 +1,7 @@
 import type { CSSProperties } from 'react'
 import { Bell, Check, ClipboardCopy, EyeOff, Minus, Palette, PanelRightClose, Pencil, Plus, RotateCcw, Type } from 'lucide-react'
-import { host } from './host'
-import { ToolButton } from './ui'
+import { host } from './bridge/host'
+import { ToolButton } from './shared/ui'
 
 export type NoteState = { colors: string[]; opacity: number; ownFont: boolean; paper: string; ink: string; font: string; size: number; editing: boolean; reminder: string }
 

@@ -32,7 +32,7 @@ DNote 是轻量、离线可用的桌面便签应用。`note-pure` 用同一套�
 
 ## 界面架构
 
-当前默认构建 React 与系统 WebView。页面入口为 `web/src/main.tsx`，通信入口为 `web/src/host.ts` 和 `src/ui/WebSurface.cpp`。详见 [跨平台架构](docs/跨平台改造架构指导.md)。
+当前默认构建 React 与系统 WebView。页面入口为 `web/src/main.tsx`，通信入口为 `web/src/bridge/host.ts` 和 `src/ui/WebSurface.cpp`。详见 [跨平台架构](docs/跨平台改造架构指导.md)。
 
 - Windows 和 Linux 共用 **React + TypeScript + Vite** 前端。Windows 使用 WebView2，Linux X11 使用 WebKitGTK 4.1，分别通过 `src/platform/WebView.h` 在现有 Qt 窗口内加载同一份本地构建产物。C++ 继续负责便签管理、SQLite、附件和提醒，托盘、全局快捷键和窗口系统集成沿用 `src/platform/` 的分层。
 - JavaScript 和 C++ 通过每个页面独立的 JSON 消息通道传递命令、结果、错误和事件。只向内嵌页面开放必要的命令，禁止加载外部页面。

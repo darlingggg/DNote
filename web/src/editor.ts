@@ -16,7 +16,7 @@ import { Suggestion } from '@tiptap/suggestion'
 import { TableKit } from '@tiptap/extension-table'
 import TextAlign from '@tiptap/extension-text-align'
 import { Find } from './find'
-import { host } from './host'
+import { host } from './bridge/host'
 import { managedImage } from './document'
 
 export const headingLevels = [1, 2, 3, 4, 5, 6] as const

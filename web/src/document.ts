@@ -2,7 +2,7 @@ import type { Node as DocNode, Fragment } from '@tiptap/pm/model'
 import type { EditorView } from '@tiptap/pm/view'
 import type { Editor } from '@tiptap/core'
 import { AllSelection } from '@tiptap/pm/state'
-import { host } from './host'
+import { host } from './bridge/host'
 import { localImage } from './markdown'
 
 // Only text blocks introduce lines. Nested list and quote wrappers add none.
