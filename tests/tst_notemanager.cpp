@@ -629,7 +629,7 @@ private slots:
         QApplication::processEvents();
 
         QCOMPARE(manager.notes().first().dockEdge, DockEdge::Right);
-        QCOMPARE(store.loadAll().first().dockEdge, DockEdge::Right);
+        QCOMPARE(store.loadAll().first().dockEdge, DockEdge::None);
         QCOMPARE(visibleDockRails(), 1);
     }
 

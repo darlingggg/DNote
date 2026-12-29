@@ -1358,7 +1358,6 @@ void NoteManager::moveDockRail(DockEdge fromEdge, const QString &fromScreen,
             continue;
         note.dockEdge = toEdge;
         note.dockScreen = toScreen;
-        saveNote(note);
         changed = true;
     }
     if (changed)
