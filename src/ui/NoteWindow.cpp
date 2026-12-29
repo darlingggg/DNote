@@ -2,7 +2,6 @@
 
 #ifdef DNOTE_WEB_UI
 #include "WebSurface.h"
-#include <QWebEngineView>
 #endif
 #include "NoteEditor.h"
 #include "NoteTopBar.h"
@@ -46,7 +45,9 @@ NoteWindow::NoteWindow(const Note &note, QWidget *parent)
     , m_note(note)
 {
     setWindowTitle(QStringLiteral("DNote"));
+#ifndef DNOTE_WEB_UI
     setAttribute(Qt::WA_TranslucentBackground);
+#endif
     setMouseTracking(true);
 
     Qt::WindowFlags flags = Qt::Window | Qt::FramelessWindowHint;
@@ -184,7 +185,7 @@ void NoteWindow::connectSignals()
 #ifdef DNOTE_WEB_UI
     connect(m_topBar, &NoteTopBar::appearanceRequested, this, [this] {
         emit m_web->message(QStringLiteral("actions"), {});
-        m_web->view->setFocus();
+        m_web->view->focusPage();
     });
 #else
     connect(m_topBar, &NoteTopBar::appearanceRequested, this, &NoteWindow::showMoreMenu);
@@ -341,6 +342,7 @@ void NoteWindow::setNote(const Note &note)
     m_note.layoutVersion = 2;
     m_editor->applyCollapsedTodos(note.collapsedTodos);
 #endif
+    applyOpacity();
     m_topBar->setTitle(note.title);
     m_topBar->setPinned(note.pinned);
     m_topBar->setReminderActive(note.reminderAt.isValid());
@@ -575,7 +577,9 @@ void NoteWindow::paintEvent(QPaintEvent *)
                                 Theme::CornerRadius + i, Theme::CornerRadius + i);
     }
     QColor background = Theme::notePalette(m_note.color, m_note.customColor).paper;
+#ifndef DNOTE_WEB_UI
     background.setAlphaF(m_note.opacity);
+#endif
     QLinearGradient paper(card.topLeft(), card.bottomLeft());
     paper.setColorAt(0, background.lighter(102));
     paper.setColorAt(0.42, background);
@@ -770,7 +774,7 @@ void NoteWindow::updateEditing(bool editing, bool persist)
 #ifdef DNOTE_WEB_UI
     syncWebState();
     if (editing)
-        m_web->view->setFocus();
+        m_web->view->focusPage();
 #else
     if (m_editor) {
         m_editor->setEditing(editing);
@@ -786,8 +790,12 @@ void NoteWindow::updateEditing(bool editing, bool persist)
 
 void NoteWindow::applyOpacity()
 {
+#ifdef DNOTE_WEB_UI
+    setWindowOpacity(m_note.opacity);
+#else
     if (m_topBar)
         m_topBar->setNoteOpacity(m_note.opacity);
+#endif
     update();
 }
 

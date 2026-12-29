@@ -1,6 +1,5 @@
 #ifdef DNOTE_WEB_UI
 #include "WebSurface.h"
-#include <QWebEngineView>
 #include <QJsonArray>
 #endif
 #include "PreferencesWindow.h"
@@ -160,7 +159,9 @@ QString shortcutRejectMessage(const QKeySequence &sequence)
 PreferencesWindow::PreferencesWindow(QWidget *parent)
     : QWidget(parent, Qt::Window | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint)
 {
+#ifndef DNOTE_WEB_UI
     setAttribute(Qt::WA_TranslucentBackground);
+#endif
     setWindowTitle(QStringLiteral("偏好设置"));
 #ifdef DNOTE_WEB_UI
     resize(478, 416);

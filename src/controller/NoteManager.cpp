@@ -94,7 +94,7 @@ NoteManager::~NoteManager()
         m_transferDialog = nullptr;
     }
     // Top-level widgets have no QObject parent. In particular, every web page
-    // must be gone before QApplication tears down the WebEngine profile.
+    // must be gone before QApplication tears down the native event loop.
     for (NoteWindow *window : m_windows) {
         window->suspendSaving();
         delete window;

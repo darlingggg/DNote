@@ -1,6 +1,5 @@
 #ifdef DNOTE_WEB_UI
 #include "WebSurface.h"
-#include <QWebEngineView>
 #include <QJsonArray>
 #endif
 #include "LibraryWindow.h"
@@ -167,7 +166,9 @@ void addFolderItems(QTreeWidgetItem *parent, const FolderNode &node)
 LibraryWindow::LibraryWindow(QWidget *parent)
     : QWidget(parent, Qt::Window | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint)
 {
+#ifndef DNOTE_WEB_UI
     setAttribute(Qt::WA_TranslucentBackground);
+#endif
     setWindowTitle(QStringLiteral("便签库"));
 #ifdef DNOTE_WEB_UI
     resize(800, 624);

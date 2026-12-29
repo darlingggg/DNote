@@ -15,6 +15,7 @@ signals:
     void message(const QString &event, const QJsonObject &data);
 
 private:
+    bool eventFilter(QObject *object, QEvent *event) override;
     void send(const QJsonObject &payload);
     void receive(const QByteArray &bytes);
 };

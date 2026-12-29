@@ -1,6 +1,9 @@
 #include "WebSurface.h"
 
+#include "Theme.h"
 #include <QJsonDocument>
+#include <QPainterPath>
+#include <QEvent>
 #include <QLabel>
 #include <QPointer>
 #include <QVBoxLayout>
@@ -8,6 +11,7 @@
 WebSurface::WebSurface(QWidget *parent)
     : QObject(parent), view(Platform::WebView::create(parent))
 {
+    parent->window()->installEventFilter(this);
     connect(view, &Platform::WebView::received, this, &WebSurface::receive, Qt::QueuedConnection);
     connect(view, &Platform::WebView::failed, this, [this](const QString &reason) {
         qWarning().noquote() << reason;
@@ -22,6 +26,21 @@ WebSurface::WebSurface(QWidget *parent)
     connect(this, &WebSurface::message, this, [this](const QString &name, const QJsonObject &data) {
         send({{"event", name}, {"data", data}});
     });
+}
+
+bool WebSurface::eventFilter(QObject *object, QEvent *event)
+{
+    // A per-pixel translucent Qt backing store cannot composite a native
+    // child HWND. Clip the window itself, including the browser corners.
+    if (event->type() == QEvent::Resize || event->type() == QEvent::Show) {
+        auto *window = static_cast<QWidget *>(object);
+        const auto margin = Theme::ShadowMargin;
+        QPainterPath shape;
+        shape.addRoundedRect(window->rect().adjusted(margin, margin, -margin, -margin),
+                             Theme::CornerRadius, Theme::CornerRadius);
+        window->setMask(QRegion(shape.toFillPolygon().toPolygon()));
+    }
+    return QObject::eventFilter(object, event);
 }
 
 void WebSurface::send(const QJsonObject &payload)
