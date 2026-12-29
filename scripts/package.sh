@@ -16,7 +16,12 @@ cmake -S "$root" -B "$build_dir" -G Ninja -DCMAKE_BUILD_TYPE=Release -DDNOTE_WEB
 cmake --build "$build_dir" --parallel "$jobs"
 
 ctest --test-dir "$build_dir" --output-on-failure
-if ! smoke="$(QT_QPA_PLATFORM=offscreen "$build_dir/DNote" --smoke-test 2>/dev/null)"; then
+# Native GTK children need an X display. Use a private display when available.
+runner=()
+if command -v xvfb-run >/dev/null; then
+    runner=(xvfb-run -a)
+fi
+if ! smoke="$(QT_QPA_PLATFORM=xcb "${runner[@]}" "$build_dir/DNote" --smoke-test)"; then
     echo "build smoke test failed: $smoke" >&2
     exit 1
 fi
@@ -47,7 +52,7 @@ if [[ "$actual_version" != "$expected_version" ]]; then
 fi
 echo "$actual_version"
 
-if ! package_smoke="$(PATH=/usr/bin:/bin QT_QPA_PLATFORM=offscreen "$check_dir/usr/bin/DNote" --smoke-test 2>/dev/null)"; then
+if ! package_smoke="$(PATH=/usr/bin:/bin QT_QPA_PLATFORM=xcb "${runner[@]}" "$check_dir/usr/bin/DNote" --smoke-test)"; then
     echo "package smoke test failed: $package_smoke" >&2
     exit 1
 fi
