@@ -134,7 +134,7 @@ public:
     /**
      * @brief Replaces the visible tabs and resizes the rail.
      */
-    void setTabs(const QList<DockTab> &tabs);
+    void setTabs(const QList<DockTab> &tabs, const QRect &available = {});
 
     /**
      * @brief Returns the docked edge.
@@ -231,6 +231,7 @@ protected:
      * @brief Tracks the hovered tab.
      */
     void mouseMoveEvent(QMouseEvent *event) override;
+    void wheelEvent(QWheelEvent *event) override;
 
     /**
      * @brief Finishes a rail drag or activates the pressed tab.
@@ -291,6 +292,9 @@ private:
     DockEdge m_edge = DockEdge::None;
     QString m_screenName;
     QList<DockTab> m_tabs;
+    int m_firstTab = 0;
+    int m_visibleTabs = 0;
+    int m_wheelDelta = 0;
     int m_hoverIndex = -1;
     bool m_dragging = false;
     bool m_moved = false;

@@ -55,7 +55,37 @@ private slots:
         QCOMPARE(DockRail::railSize(DockEdge::Left, 3), QSize(23, 98));
         QCOMPARE(DockRail::railSize(DockEdge::Top, 2), QSize(67, 23));
         // Very long rails are capped so they never exceed the screen.
-        QCOMPARE(DockRail::railSize(DockEdge::Right, 100), QSize(23, 800));
+        QCOMPARE(DockRail::railSize(DockEdge::Right, 100), QSize(23, 780));
+    }
+
+    void scrollToLastTabOnSmallScreen()
+    {
+        const QRect available(-800, 0, 800, 480);
+        QList<DockTab> tabs;
+        for (int i = 0; i < 50; ++i) {
+            DockTab tab;
+            tab.id = QString::number(i);
+            tabs.append(tab);
+        }
+        for (DockEdge edge : {DockEdge::Top, DockEdge::Right}) {
+            DockRail rail(edge, QStringLiteral("TEST"));
+            rail.setTabs(tabs, available);
+            const QRect bounds = DockRail::railGeometry(available, edge, tabs.size());
+            QCOMPARE(rail.size(), bounds.size());
+            QVERIFY(available.contains(bounds));
+            const QPoint last = edge == DockEdge::Top ? QPoint(rail.width() - 18, 11)
+                                                       : QPoint(11, rail.height() - 18);
+            QWheelEvent wheel(last, last, {}, QPoint(0, -120 * 50), Qt::NoButton,
+                              Qt::NoModifier, Qt::NoScrollPhase, false);
+            QApplication::sendEvent(&rail, &wheel);
+            QSignalSpy expanded(&rail, &DockRail::expandRequested);
+            QTest::mouseClick(&rail, Qt::LeftButton, Qt::NoModifier, last);
+            QCOMPARE(expanded.size(), 1);
+            QCOMPARE(expanded.first().first().toString(), QStringLiteral("49"));
+            rail.setTabs({tabs.first()}, available);
+            QTest::mouseClick(&rail, Qt::LeftButton, Qt::NoModifier, rail.rect().center());
+            QCOMPARE(expanded.last().first().toString(), QStringLiteral("0"));
+        }
     }
 
     void railGeometryIsCenteredOnEachEdge()

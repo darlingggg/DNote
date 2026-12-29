@@ -1268,9 +1268,9 @@ void NoteManager::rebuildDockRails()
                         moveDockRail(fromEdge, fromScreen, toEdge, toScreen);
                     });
         }
-        rail->setTabs(it.value().tabs);
-        rail->setGeometry(DockRail::railGeometry(it.value().screen->availableGeometry(),
-                                                 it.value().edge, it.value().tabs.size()));
+        const QRect available = it.value().screen->availableGeometry();
+        rail->setTabs(it.value().tabs, available);
+        rail->move(DockRail::railGeometry(available, it.value().edge, it.value().tabs.size()).topLeft());
         rail->show();
         rail->raise();
     }

@@ -19,6 +19,7 @@
 #include <QTextLine>
 #include <QTextOption>
 #include <QTimer>
+#include <QWheelEvent>
 
 #include <algorithm>
 
@@ -362,12 +363,17 @@ DockRail::DockRail(DockEdge edge, const QString &screenName, QWidget *parent)
     connect(m_previewTimer, &QTimer::timeout, this, &DockRail::showPreviewForHover);
 }
 
-void DockRail::setTabs(const QList<DockTab> &tabs)
+void DockRail::setTabs(const QList<DockTab> &tabs, const QRect &available)
 {
     hidePreview(true);
     m_tabs = tabs;
     m_hoverIndex = -1;
-    const QSize size = railSize(m_edge, m_tabs.size());
+    const QSize size = available.isValid() ? railGeometry(available, m_edge, tabs.size()).size()
+                                           : railSize(m_edge, tabs.size());
+    const int length = m_edge == DockEdge::Top ? size.width() : size.height();
+    m_visibleTabs = (length - 5) / TabStep;
+    m_firstTab = std::clamp(m_firstTab, 0, std::max(0, int(tabs.size()) - m_visibleTabs));
+    m_wheelDelta = 0;
     setFixedSize(size);
     update();
 }
@@ -376,7 +382,7 @@ QSize DockRail::railSize(DockEdge edge, int count)
 {
     if (count <= 0)
         return QSize(RailThickness, RailThickness);
-    const int length = std::clamp(8 + count * TabStep - 3, 36, 800);
+    const int length = 5 + std::min(count, 25) * TabStep;
     if (edge == DockEdge::Top)
         return QSize(length, RailThickness);
     return QSize(RailThickness, length);
@@ -384,7 +390,10 @@ QSize DockRail::railSize(DockEdge edge, int count)
 
 QRect DockRail::railGeometry(const QRect &available, DockEdge edge, int count)
 {
-    const QSize size = railSize(edge, count);
+    // Keep whole tabs within the work area, including on short screens.
+    const int length = edge == DockEdge::Top ? available.width() : available.height();
+    const int capacity = std::max(1, (length - 20 - 5) / TabStep);
+    const QSize size = railSize(edge, std::min(count, capacity));
     int x = available.left();
     int y = available.top();
     switch (edge) {
@@ -478,15 +487,15 @@ DockEdge DockRail::edgeAt(const QRect &window, const QPoint &globalPosition,
 QRect DockRail::tabRect(int index) const
 {
     if (m_edge == DockEdge::Top) {
-        return QRect(4 + index * TabStep, TabInset, 28, RailThickness - TabInset * 2);
+        return QRect(4 + (index - m_firstTab) * TabStep, TabInset, 28, RailThickness - TabInset * 2);
     }
-    return QRect(TabInset, 4 + index * TabStep, RailThickness - TabInset * 2, 28);
+    return QRect(TabInset, 4 + (index - m_firstTab) * TabStep, RailThickness - TabInset * 2, 28);
 }
 
 int DockRail::tabAt(const QPoint &position) const
 {
-    for (int i = 0; i < m_tabs.size(); ++i) {
-        if (tabRect(i).contains(position))
+    for (int i = m_firstTab; i < m_firstTab + m_visibleTabs; ++i) {
+        if (tabRect(i).adjusted(-TabInset, -TabInset, TabInset, TabInset).contains(position))
             return i;
     }
     return -1;
@@ -499,7 +508,7 @@ void DockRail::paintEvent(QPaintEvent *)
     const QRectF frame = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
     paintLiquidGlassCapsule(painter, frame, m_edge);
 
-    for (int i = 0; i < m_tabs.size(); ++i) {
+    for (int i = m_firstTab; i < m_firstTab + m_visibleTabs; ++i) {
         const DockTab &tab = m_tabs.at(i);
         const QRect rect = tabRect(i).adjusted(1, 1, -1, -1);
         QColor paper = tab.paper;
@@ -580,6 +589,25 @@ void DockRail::mouseMoveEvent(QMouseEvent *event)
             schedulePreview(index);
     }
     QWidget::mouseMoveEvent(event);
+}
+
+void DockRail::wheelEvent(QWheelEvent *event)
+{
+    if (m_dragging || m_visibleTabs >= m_tabs.size())
+        return;
+    const QPoint delta = event->angleDelta();
+    m_wheelDelta += std::abs(delta.x()) > std::abs(delta.y()) ? delta.x() : delta.y();
+    const int steps = m_wheelDelta / 120;
+    m_wheelDelta %= 120;
+    const int first = std::clamp(m_firstTab - steps, 0, int(m_tabs.size()) - m_visibleTabs);
+    if (first != m_firstTab) {
+        hidePreview(true);
+        m_firstTab = first;
+        m_hoverIndex = tabAt(event->position().toPoint());
+        schedulePreview(m_hoverIndex);
+        update();
+    }
+    event->accept();
 }
 
 void DockRail::mouseReleaseEvent(QMouseEvent *event)
