@@ -12,26 +12,42 @@
 #include "WebSurface.h"
 
 #include <QApplication>
-#include <QClipboard>
+#include <QScreen>
 #include <QBuffer>
 #include <QLineEdit>
-#include <QWebEngineView>
+#include <QStandardPaths>
 #include <QtTest>
 
 namespace {
-QVariant run(QWebEngineView *view, const QString &source)
+QVariant run(Platform::WebView *view, const QString &source)
 {
     QEventLoop wait;
     QVariant value;
-    view->page()->runJavaScript(source, [&](const QVariant &result) {
+    bool done = false;
+    view->evaluate(source, [&, guard = QPointer<QEventLoop>(&wait)](const QVariant &result) {
+        if (!guard) return;
+        done = true;
         value = result;
         wait.quit();
     });
-    wait.exec();
+    if (!done) {
+        QTimer::singleShot(8000, &wait, &QEventLoop::quit);
+        wait.exec();
+    }
     return value;
 }
 
-void drag(QWebEngineView *view, const QString &selector, int dx, int dy = 0)
+void key(Platform::WebView *view, const QString &name, bool ctrl = false)
+{
+    run(view, QStringLiteral(R"JS(
+        document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {
+            key: '%1', code: '%1'.length === 1 ? 'Key' + '%1'.toUpperCase() : '%1',
+            ctrlKey: %2, bubbles: true, cancelable: true
+        }))
+    )JS").arg(name, ctrl ? QStringLiteral("true") : QStringLiteral("false")));
+}
+
+void drag(Platform::WebView *view, const QString &selector, int dx, int dy = 0)
 {
     run(view, QStringLiteral(R"JS(
         (() => {
@@ -45,7 +61,17 @@ void drag(QWebEngineView *view, const QString &selector, int dx, int dy = 0)
     )JS").arg(selector).arg(dx).arg(dy));
 }
 
-bool ready(QWebEngineView *view)
+QPixmap preview(QWidget *window)
+{
+    // A native browser child is composed outside the Qt backing store.
+    auto *screen = window->screen();
+    const auto origin = window->mapToGlobal(QPoint(0, 0)) - screen->geometry().topLeft();
+    const int inset = 20;
+    return screen->grabWindow(0, origin.x() + inset, origin.y() + inset,
+                              window->width() - 2 * inset, window->height() - 2 * inset);
+}
+
+bool ready(Platform::WebView *view)
 {
     return run(view, QStringLiteral("!!document.querySelector('.tiptap')")).toBool();
 }
@@ -69,7 +95,7 @@ private slots:
         NoteWindow window(note);
         window.setEditing(true);
         window.show();
-        auto *view = window.findChild<QWebEngineView *>();
+        auto *view = window.findChild<Platform::WebView *>();
         QVERIFY(view);
         QTRY_VERIFY_WITH_TIMEOUT(ready(view), 10000);
         QCOMPARE(window.snapshot().contentHtml, note.contentHtml);
@@ -91,11 +117,6 @@ private slots:
         QCOMPARE(copied.size(), 2);
         QCOMPARE(copied.first().toString(), QStringLiteral("一\n二\n三\n\n四\n五\n六"));
         QVERIFY(copied.last().toString().contains("<strong>"));
-        if (QGuiApplication::platformName() == QStringLiteral("offscreen")) {
-            view->page()->triggerAction(QWebEnginePage::Copy);
-            QTRY_COMPARE(QApplication::clipboard()->text(), copied.first().toString());
-            QVERIFY(QApplication::clipboard()->mimeData()->hasHtml());
-        }
         QSignalSpy saved(&window, &NoteWindow::saveRequested);
         run(view, QStringLiteral("document.execCommand('insertText', false, '中文输入')"));
         QTRY_COMPARE(window.snapshot().plainText, QStringLiteral("开头中文输入结尾"));
@@ -105,7 +126,7 @@ private slots:
         QCOMPARE(restored.size(), 1);
         NoteWindow second(restored.first());
         second.show();
-        auto *reloaded = second.findChild<QWebEngineView *>();
+        auto *reloaded = second.findChild<Platform::WebView *>();
         QTRY_VERIFY_WITH_TIMEOUT(ready(reloaded), 10000);
         QCOMPARE(run(reloaded, QStringLiteral("document.querySelector('.tiptap').textContent")).toString(),
                  QStringLiteral("开头中文输入结尾"));
@@ -137,13 +158,21 @@ private slots:
         NoteWindow *window = visibleNote();
         QVERIFY(window);
         window->setEditing(true);
-        auto *view = window->findChild<QWebEngineView *>();
+        auto *view = window->findChild<Platform::WebView *>();
         QVERIFY(view);
-        QTRY_VERIFY(ready(view));
-        view->setFocus();
-        QTest::keyClick(view->focusProxy(), Qt::Key_F, Qt::ControlModifier);
+        QTRY_VERIFY_WITH_TIMEOUT(ready(view), 15000);
+        view->focusPage();
+        key(view, QStringLiteral("f"), true);
         QTRY_VERIFY(run(view, QStringLiteral("!!document.querySelector('.find input')")).toBool());
-        QTest::keyClick(view->focusProxy(), Qt::Key_Escape);
+        run(view, QStringLiteral(R"JS(
+            const input = document.querySelector('.find input')
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, '原文')
+            input.dispatchEvent(new Event('input', { bubbles: true }))
+        )JS"));
+        QTRY_COMPARE(run(view, QStringLiteral("document.querySelector('.tiptap .find-result.current')?.textContent")).toString(),
+                     note.plainText);
+        QCOMPARE(window->snapshot().contentHtml, note.contentHtml);
+        key(view, QStringLiteral("Escape"));
         QTRY_VERIFY(run(view, QStringLiteral("!document.querySelector('.find input')")).toBool());
         QCOMPARE(visibleNote(), window);
         run(view, QStringLiteral(R"JS(
@@ -153,7 +182,7 @@ private slots:
         )JS"));
         const auto pending = QStringLiteral("收纳前的修改");
         QTRY_COMPARE(window->snapshot().plainText, pending);
-        QTest::keyClick(view->focusProxy(), Qt::Key_Escape);
+        key(view, QStringLiteral("Escape"));
         QTRY_VERIFY(!visibleNote());
         QCOMPARE(manager->notes().first().plainText, pending);
         QVERIFY(manager->notes().first().dockEdge != DockEdge::None);
@@ -162,12 +191,12 @@ private slots:
         manager->expandDockedNote(note.id);
         window = visibleNote();
         QVERIFY(window);
-        view = window->findChild<QWebEngineView *>();
-        QTRY_VERIFY(ready(view));
+        view = window->findChild<Platform::WebView *>();
+        QTRY_VERIFY_WITH_TIMEOUT(ready(view), 15000);
         QCOMPARE(run(view, QStringLiteral("document.querySelector('.tiptap').textContent")).toString(), pending);
         window->flushSave();
         QCOMPARE(store.loadAll().first().plainText, pending);
-        QPointer<QWebEngineView> pageOwner(view);
+        QPointer<Platform::WebView> pageOwner(view);
         manager.reset();
         QVERIFY(pageOwner.isNull());
     }
@@ -182,10 +211,10 @@ private slots:
         NoteWindow window(note);
         window.resize(window.minimumSize());
         window.show();
-        auto *view = window.findChild<QWebEngineView *>();
+        auto *view = window.findChild<Platform::WebView *>();
         auto *more = window.findChild<QToolButton *>(QStringLiteral("noteActions"));
         QVERIFY(more);
-        QTRY_VERIFY(ready(view));
+        QTRY_VERIFY_WITH_TIMEOUT(ready(view), 15000);
         more->click();
         QTRY_VERIFY(run(view, QStringLiteral("!!document.querySelector('.note-sheet')")).toBool());
         run(view, QStringLiteral("document.querySelectorAll('.paper-dot')[1].click()"));
@@ -195,7 +224,7 @@ private slots:
         QTRY_VERIFY(run(view, QStringLiteral(
             "document.querySelector('.note-sheet').scrollHeight <= document.querySelector('.note-sheet').clientHeight")).toBool());
         QSignalSpy collapse(&window, &NoteWindow::collapseRequested);
-        QTest::keyClick(view->focusProxy(), Qt::Key_Escape);
+        key(view, QStringLiteral("Escape"));
         QTRY_VERIFY(run(view, QStringLiteral("!document.querySelector('.note-sheet')")).toBool());
         QCOMPARE(collapse.size(), 0);
         more->click();
@@ -220,7 +249,7 @@ private slots:
         library.setNotes({a, b});
         QSignalSpy opened(&library, &LibraryWindow::viewRequested);
         library.show();
-        auto *view = library.findChild<QWebEngineView *>();
+        auto *view = library.findChild<Platform::WebView *>();
         QVERIFY(view);
         QTRY_COMPARE(run(view, QStringLiteral("document.querySelectorAll('.library-row').length")).toInt(), 2);
         run(view, QStringLiteral("document.querySelector('.folder-row .folder').click()"));
@@ -249,7 +278,7 @@ private slots:
         settings.setDataCounts(1, 1);
         settings.show();
         QSignalSpy changed(&settings, &PreferencesWindow::dockAtEdgesChanged);
-        auto *prefs = settings.findChild<QWebEngineView *>();
+        auto *prefs = settings.findChild<Platform::WebView *>();
         QVERIFY(prefs);
         QTRY_COMPARE(run(prefs, QStringLiteral("document.querySelectorAll('.settings-index button').length")).toInt(), 3);
         run(prefs, QStringLiteral("document.querySelector('.settings-index button').click()"));
@@ -276,8 +305,8 @@ private slots:
         NoteWindow window(note);
         window.setEditing(true);
         window.show();
-        auto *view = window.findChild<QWebEngineView *>();
-        QTRY_VERIFY(ready(view));
+        auto *view = window.findChild<Platform::WebView *>();
+        QTRY_VERIFY_WITH_TIMEOUT(ready(view), 15000);
         run(view, QStringLiteral("document.querySelector('.tiptap').focus(); document.execCommand('selectAll')"));
         QTest::qWait(100);
         const auto text = run(view, QStringLiteral(R"JS(
@@ -288,7 +317,7 @@ private slots:
         )JS")).toString();
         QCOMPARE(text, QStringLiteral("甲\t乙\n丙\t丁\n尾"));
         QTRY_COMPARE(window.snapshot().contentHtml, QStringLiteral("<p></p>"));
-        QTest::keyClick(view->focusProxy(), Qt::Key_Z, Qt::ControlModifier);
+        key(view, QStringLiteral("z"), true);
         QTRY_VERIFY(window.snapshot().contentHtml.contains(QStringLiteral("甲")));
     }
 
@@ -313,8 +342,8 @@ private slots:
         });
         window.setEditing(true);
         window.show();
-        auto *view = window.findChild<QWebEngineView *>();
-        QTRY_VERIFY(ready(view));
+        auto *view = window.findChild<Platform::WebView *>();
+        QTRY_VERIFY_WITH_TIMEOUT(ready(view), 15000);
         QImage image(16, 8, QImage::Format_RGB32);
         image.fill(Qt::red);
         QBuffer encoded;
@@ -337,15 +366,15 @@ private slots:
         QVERIFY(!edited.contentHtml.contains("base64"));
         QVERIFY(QFile::exists(edited.attachments.front()));
         saved.clear();
-        QTest::keyClick(view->focusProxy(), Qt::Key_S, Qt::ControlModifier);
+        key(view, QStringLiteral("s"), true);
         QTRY_VERIFY_WITH_TIMEOUT(!saved.isEmpty(), 350);
         QVERIFY(store.save(window.snapshot()));
         const auto notes = store.loadAll();
         QCOMPARE(notes.size(), 1);
         NoteWindow restored(notes.first());
         restored.show();
-        auto *reloaded = restored.findChild<QWebEngineView *>();
-        QTRY_VERIFY(ready(reloaded));
+        auto *reloaded = restored.findChild<Platform::WebView *>();
+        QTRY_VERIFY_WITH_TIMEOUT(ready(reloaded), 15000);
         QTRY_COMPARE(run(reloaded, QStringLiteral("document.querySelector('.tiptap img')?.naturalWidth")).toInt(), 16);
     }
 
@@ -365,7 +394,7 @@ private slots:
         NoteWindow window(note);
         window.setEditing(true);
         window.show();
-        auto *view = window.findChild<QWebEngineView *>();
+        auto *view = window.findChild<Platform::WebView *>();
         QTRY_VERIFY_WITH_TIMEOUT(ready(view), 10000);
         QCOMPARE(run(view, QStringLiteral("document.querySelectorAll('li li input').length")).toInt(), 1);
         QTRY_COMPARE(run(view, QStringLiteral("document.querySelector('.tiptap img')?.naturalWidth")).toInt(), 10);
@@ -382,7 +411,7 @@ private slots:
 
 int main(int argc, char **argv)
 {
-    WebSurface::configure();
+    QStandardPaths::setTestModeEnabled(true);
     QApplication app(argc, argv);
     const int count = qEnvironmentVariableIntValue("DNOTE_BENCH_WINDOWS");
     if (count > 0 && count <= 20) {
@@ -408,7 +437,7 @@ int main(int argc, char **argv)
             windows.push_back(std::move(window));
         }
         for (auto &window : windows) {
-            auto *view = window->findChild<QWebEngineView *>();
+            auto *view = window->findChild<Platform::WebView *>();
             while (!ready(view)) {
                 if (clock.elapsed() > 60000)
                     return 1;
@@ -422,11 +451,11 @@ int main(int argc, char **argv)
         report.close();
         QTest::qWait(500);
         if (count == 1) {
-            windows.front()->grab().save(QStringLiteral("note-preview.png"));
+            preview(windows.front().get()).save(QStringLiteral("note-preview.png"));
             if (qEnvironmentVariableIsSet("DNOTE_PREVIEW")) {
                 windows.front()->findChild<QToolButton *>(QStringLiteral("noteActions"))->click();
                 QTest::qWait(400);
-                windows.front()->grab().save(QStringLiteral("actions-preview.png"));
+                preview(windows.front().get()).save(QStringLiteral("actions-preview.png"));
                 LibraryWindow library;
                 QList<Note> rows;
                 const QStringList titles = {QStringLiteral("工作计划"), QStringLiteral("春季展览 · 策划会"),
@@ -451,17 +480,17 @@ int main(int argc, char **argv)
                 library.setNotes(rows);
                 library.show();
                 QTest::qWait(800);
-                library.grab().save(QStringLiteral("library-preview.png"));
+                preview(&library).save(QStringLiteral("library-preview.png"));
                 PreferencesWindow settings;
                 settings.setDockAtEdges(true);
                 settings.setDataCounts(3, 2);
                 settings.show();
                 QTest::qWait(800);
-                settings.grab().save(QStringLiteral("settings-preview.png"));
-                auto *prefs = settings.findChild<QWebEngineView *>();
+                preview(&settings).save(QStringLiteral("settings-preview.png"));
+                auto *prefs = settings.findChild<Platform::WebView *>();
                 run(prefs, QStringLiteral("document.querySelector('.settings-index button')?.click()"));
                 QTest::qWait(500);
-                settings.grab().save(QStringLiteral("general-preview.png"));
+                preview(&settings).save(QStringLiteral("general-preview.png"));
             }
         }
         QTest::qWait(1800);

@@ -2,10 +2,9 @@
 #ifdef DNOTE_WEB_UI
 #include "NoteWindow.h"
 #include <QEventLoop>
-#include <QWebEngineView>
-#ifdef Q_OS_WIN
-#include <io.h>
-#endif
+#include "platform/WebView.h"
+#include <QPointer>
+#include <QStandardPaths>
 #endif
 
 #include "NoteEditor.h"
@@ -37,9 +36,8 @@ namespace SmokeTest {
 
 int run()
 {
-#if defined(DNOTE_WEB_UI) && defined(Q_OS_WIN)
-    // Chromium reopens the Windows GUI process's stdout during initialization.
-    const int output = _dup(_fileno(stdout));
+#ifdef DNOTE_WEB_UI
+    QStandardPaths::setTestModeEnabled(true);
 #endif
     QTemporaryDir directory;
     if (!check(directory.isValid(), "temporary directory"))
@@ -102,17 +100,18 @@ int run()
         NoteWindow window(loaded.first());
         window.setEditing(true);
         window.show();
-        auto *view = window.findChild<QWebEngineView *>();
+        auto *view = window.findChild<Platform::WebView *>();
         if (!check(view, "web editor"))
             return 1;
         QTimer poll;
         QObject::connect(&poll, &QTimer::timeout, &loop, [&] {
-            view->page()->runJavaScript(QStringLiteral(
+            view->evaluate(QStringLiteral(
                 "document.querySelector('.tiptap[contenteditable=true]')?.textContent"),
-                [&loop, &rendered](const QVariant &value) {
+                [guard = QPointer<QEventLoop>(&loop), &rendered](const QVariant &value) {
+                    if (!guard) return;
                     if (value.toString() == QStringLiteral("你好 DNote")) {
                         rendered = true;
-                        loop.quit();
+                        guard->quit();
                     }
                 });
         });
@@ -131,13 +130,6 @@ int run()
     if (!check(store.loadAll().isEmpty(), "store empty after remove"))
         return 1;
 
-#if defined(DNOTE_WEB_UI) && defined(Q_OS_WIN)
-    if (output != -1) {
-        _write(output, "SMOKE OK\n", 9);
-        _close(output);
-        return 0;
-    }
-#endif
     std::printf("SMOKE OK\n");
     std::fflush(stdout);
     return 0;
