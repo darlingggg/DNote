@@ -1,0 +1,62 @@
+.tiptap {
+  width: 100%;
+  min-height: 100%;
+  padding: 18px 22px 24px;
+  outline: 0;
+  font-size: var(--size, 15px);
+  line-height: 1.72;
+  overflow-wrap: anywhere;
+}
+.tiptap > :first-child { margin-top: 0; }
+.tiptap > :last-child { margin-bottom: 0; }
+.tiptap p { margin: 0 0 .46em; }
+.tiptap p.is-editor-empty:first-child::before { content: attr(data-placeholder); color: currentColor; opacity: .37; float: left; height: 0; pointer-events: none; }
+.tiptap :is(h1, h2, h3, h4, h5, h6) { line-height: 1.35; letter-spacing: -.02em; margin: .88em 0 .44em; }
+.tiptap h1 { font-size: 1.56em; }
+.tiptap h2 { font-size: 1.3em; }
+.tiptap h3 { font-size: 1.12em; }
+.tiptap h4 { font-size: 1em; }
+.tiptap h5 { font-size: .93em; }
+.tiptap h6 { font-size: .86em; }
+.tiptap ul, .tiptap ol { margin: .35em 0 .62em; padding-left: 1.52em; }
+.tiptap li p { margin: 0; }
+.tiptap li + li { margin-top: .26em; }
+.tiptap ul[data-type="taskList"] { list-style: none; padding-left: 0; }
+.tiptap li[data-type="taskItem"] { display: flex; gap: .65em; align-items: flex-start; }
+.tiptap li[data-type="taskItem"] > div { flex: 1; min-width: 0; }
+.tiptap li[data-type="taskItem"] > label { display: grid; place-items: center; flex: none; height: 1.72em; user-select: none; }
+.tiptap li[data-type="taskItem"] input { appearance: none; margin: 0; width: 1.05em; height: 1.05em; border: 1.3px solid currentColor; opacity: .62; border-radius: 50%; cursor: pointer; display: grid; place-content: center; transition: background 140ms, opacity 140ms; }
+.tiptap li[data-type="taskItem"] input:checked { background: var(--ink); border-color: var(--ink); opacity: .86; animation: check-in .24s var(--spring); }
+.tiptap li[data-type="taskItem"] input:checked::after { content: ''; display: block; width: .54em; height: .27em; border: solid var(--paper); border-width: 0 0 2px 2px; transform: translateY(-1px) rotate(-45deg); }
+.tiptap li[data-checked="true"] > div > p { opacity: .61; text-decoration: line-through; }
+.tiptap li[data-type="taskItem"] > div > p { transition: opacity 145ms var(--ease-out); }
+.tiptap li[data-type="taskItem"] ul { padding-left: .4em; margin-bottom: 0; }
+.tiptap a { color: #075fb3; text-decoration: underline; cursor: pointer; }
+.tiptap mark { padding: 0 .1em; border-radius: 2px; color: inherit; }
+.tiptap code, .tiptap pre { font-family: var(--default-font); background: #0000000d; }
+.tiptap code { font-size: .94em; padding: .1em .25em; border-radius: 3px; }
+.tiptap pre { white-space: pre-wrap; border: 1px solid #00000018; border-radius: 7px; padding: .55em .7em; margin: .45em 0; }
+.tiptap pre code { background: transparent; padding: 0; }
+.tiptap hr { border: 0; border-top: 1px solid #00000021; margin: .85em 0; }
+.tiptap blockquote { border-left: 3px solid #8e753765; margin: .82em 0; padding: .2em .85em; opacity: .78; }
+.tiptap img { display: block; max-width: 100%; height: auto; border-radius: 5px; }
+.tiptap [data-resize-container] { max-width: 100%; margin: .4em 0; }
+.tiptap [data-resize-wrapper] { max-width: 100%; }
+.tiptap [data-resize-handle] { width: 9px; height: 9px; border: 1px solid white; border-radius: 50%; background: #426ba4; opacity: 0; }
+.tiptap .ProseMirror-selectednode img { outline: 2px solid #426ba4; }
+.tiptap [data-resize-container]:hover [data-resize-handle], .tiptap .ProseMirror-selectednode [data-resize-handle] { opacity: 1; }
+
+.tiptap table { border-collapse: collapse; table-layout: fixed; width: 100%; margin: .5em 0; }
+.tiptap :is(td, th) { position: relative; vertical-align: top; border: 1px solid #8888; border-color: color-mix(in srgb, currentColor 32%, transparent); padding: 3px 5px; }
+.tiptap th { background: #0000000c; text-align: start; }
+.tiptap :is(td, th) > :last-child { margin-bottom: 0; }
+.tiptap .selectedCell::after { content: ''; position: absolute; inset: 0; pointer-events: none; background: #419b7026; }
+
+.tiptap li[data-folded="true"] > div > ul { display: none; }
+.tiptap li[data-folded="true"] > div > p:first-child::after { content: ' …'; opacity: .55; }
+.tiptap[contenteditable="false"] { cursor: text; }
+
+.find-result { background: #fff28f; color: #242424; }
+.find-result.current { background: #ffa845; }
+.find { display: flex; align-items: center; padding: 3px 9px; gap: 3px; }
+.find input { flex: 1; min-width: 0; padding: 4px 8px; border-radius: 6px; border: 1px solid #0002; }

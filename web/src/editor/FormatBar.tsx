@@ -11,6 +11,7 @@ import { AtSelection, InsertMenu } from './menus'
 import { host } from '../bridge/host'
 import { ToolButton } from '../shared/ui'
 import { MotionLayer } from '../shared/motion'
+import './format.css'
 
 export type FormatMenu = 'paragraph' | 'highlight' | 'more' | 'ink' | 'size' | 'font' | 'insert' | 'table'
 

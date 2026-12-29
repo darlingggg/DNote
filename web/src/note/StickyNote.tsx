@@ -11,6 +11,8 @@ import { clipboard, importPictures, openDocument, saveImage, snapshot, type Docu
 import { findInNote } from '../editor/find'
 import { host } from '../bridge/host'
 import { NoteActions, type NoteState } from './NoteActions'
+import '../editor/editor.css'
+import './note.css'
 
 export type NoteData = DocumentData & NoteState & { page?: 'note' }
 type LinkForm = { href: string; text: string; from: number; to: number }

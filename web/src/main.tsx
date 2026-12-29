@@ -1,5 +1,5 @@
 import { createRoot } from 'react-dom/client'
-import './style.css'
+import './shared/base.css'
 import { host } from './bridge/host'
 import { Tooltips } from './shared/ui'
 import { StickyNote, type NoteData } from './note/StickyNote'
