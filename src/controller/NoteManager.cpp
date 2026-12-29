@@ -571,10 +571,20 @@ void NoteManager::collapseNote(const QString &id)
     if (!screen)
         return;
     const QRect available = screen->availableGeometry();
-    const DockEdge edge = DockRail::edgeAt(
-        visual, visual.center(), available, std::max(available.width(), available.height()));
-    if (edge == DockEdge::None)
-        return;
+    const int left = visual.left() - available.left();
+    const int right = available.right() - visual.right();
+    const int top = visual.top() - available.top();
+    DockEdge edge = top <= std::min(left, right) ? DockEdge::Top
+                                                : left <= right ? DockEdge::Left : DockEdge::Right;
+    // A menu or Esc collapse has no explicit destination. Prefer a rail on this screen.
+    if (!m_dockRails.contains(screen->name() + QLatin1Char('|') + dockEdgeToKey(edge))) {
+        for (DockRail *rail : m_dockRails) {
+            if (rail->screenName() == screen->name()) {
+                edge = rail->edge();
+                break;
+            }
+        }
+    }
     dockNote(id, edge, screen->name());
 }
 
@@ -1273,34 +1283,11 @@ bool NoteManager::dockNote(const QString &id, DockEdge edge, const QString &scre
     Note *note = findNote(id);
     if (!note || note->hidden || note->dockEdge != DockEdge::None)
         return false;
-    // Keep a single capsule rail: when one already exists, collapse into it
-    // regardless of the edge computed from the note position.
-    DockEdge targetEdge = edge;
-    QString targetScreen = screenName;
-    DockRail *anyRail = nullptr;
-    DockRail *sameScreenRail = nullptr;
-    for (DockRail *rail : m_dockRails) {
-        if (!rail)
-            continue;
-        if (!anyRail)
-            anyRail = rail;
-        if (rail->screenName() != screenName)
-            continue;
-        if (!sameScreenRail || rail->edge() == edge)
-            sameScreenRail = rail;
-        if (rail->edge() == edge)
-            break;
-    }
-    DockRail *existingRail = sameScreenRail ? sameScreenRail : anyRail;
-    if (existingRail) {
-        targetEdge = existingRail->edge();
-        targetScreen = existingRail->screenName();
-    }
     NoteWindow *window = m_windows.value(id);
     if (window)
         applyNoteSnapshot(*note, window->snapshot());
-    note->dockEdge = targetEdge;
-    note->dockScreen = targetScreen;
+    note->dockEdge = edge;
+    note->dockScreen = screenName;
     note->hidden = false;
     if (window)
         closeWindow(id, false);
@@ -1335,14 +1322,21 @@ void NoteManager::onDragFinished(const QString &id, const QPoint &globalPosition
         screen = QGuiApplication::primaryScreen();
     if (!screen)
         return;
-    QRect visual;
-    if (NoteWindow *window = m_windows.value(id)) {
-        visual = window->geometry().adjusted(Theme::ShadowMargin, Theme::ShadowMargin,
-                                             -Theme::ShadowMargin, -Theme::ShadowMargin);
-    }
-    const DockEdge edge = DockRail::edgeAt(visual, globalPosition, screen->availableGeometry());
-    if (edge != DockEdge::None)
-        dockNote(id, edge, screen->name());
+    NoteWindow *window = m_windows.value(id);
+    if (!window)
+        return;
+    const QRect area = screen->availableGeometry();
+    const int inset = Theme::ShadowMargin;
+    const QRect visual = window->geometry().adjusted(inset, inset, -inset, -inset);
+    const DockEdge edge = DockRail::edgeAt(visual, globalPosition, area);
+    if (edge == DockEdge::None)
+        return;
+
+    // Restore the entire paper inside the work area, even after a large overshoot.
+    const int x = std::clamp(visual.left(), area.left(), std::max(area.left(), area.right() - visual.width() + 1));
+    const int y = std::clamp(visual.top(), area.top(), std::max(area.top(), area.bottom() - visual.height() + 1));
+    window->move(x - inset, y - inset);
+    dockNote(id, edge, screen->name());
 }
 
 void NoteManager::moveDockRail(DockEdge fromEdge, const QString &fromScreen,

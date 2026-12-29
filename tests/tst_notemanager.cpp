@@ -315,10 +315,10 @@ private slots:
         QVERIFY(rail);
         QCOMPARE(rail->edge(), DockEdge::Left);
 
-        // A second note docked to the opposite edge still joins the same rail.
+        // An implicit collapse still joins the existing rail.
         manager.createNote(NoteColor::Blue);
         const QString secondId = manager.notes().last().id;
-        QVERIFY(manager.dockNote(secondId, DockEdge::Right, screen->name()));
+        manager.collapseNote(secondId);
         const Note second = manager.notes().last();
         QCOMPARE(second.dockEdge, DockEdge::Left);
         QCOMPARE(second.dockScreen, screen->name());

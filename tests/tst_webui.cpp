@@ -1,4 +1,6 @@
 #include "NoteWindow.h"
+#include "NoteTopBar.h"
+#include "DockRail.h"
 #include "LibraryWindow.h"
 #include "PreferencesWindow.h"
 #include "NoteEditor.h"
@@ -180,6 +182,88 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(ready(reloaded), 10000);
         QCOMPARE(run(reloaded, QStringLiteral("document.querySelector('.tiptap').textContent")).toString(),
                  QStringLiteral("开头中文输入结尾"));
+    }
+
+    void dragPreviewAndExpandOnEachEdge()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        NoteStore store(directory.path());
+        Settings settings(directory.filePath(QStringLiteral("DNote.conf")));
+        settings.setFirstRun(false);
+        settings.setDockAtEdges(true);
+        NoteManager manager(&store, &settings);
+        const QRect area = QGuiApplication::primaryScreen()->availableGeometry();
+        const QList<DockEdge> edges{DockEdge::Left, DockEdge::Right, DockEdge::Top};
+        const QList<QPoint> targets{{area.left() + 1, area.center().y()},
+                                    {area.right() - 1, area.center().y()},
+                                    {area.center().x(), area.top() + 1}};
+        auto visibleNote = [](const QString &id) -> NoteWindow * {
+            for (auto *widget : QApplication::topLevelWidgets()) {
+                auto *window = qobject_cast<NoteWindow *>(widget);
+                if (window && window->isVisible() && window->note().id == id)
+                    return window;
+            }
+            return nullptr;
+        };
+        QStringList ids;
+        for (const auto edge : edges) {
+            Note note;
+            note.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+            ids.append(note.id);
+            note.plainText = dockEdgeToKey(edge);
+            note.contentHtml = QStringLiteral("<p>%1</p>").arg(note.plainText);
+            QVERIFY(store.save(note));
+        }
+        manager.load();
+        for (int i = 0; i < edges.size(); ++i) {
+            auto *window = visibleNote(ids[i]);
+            QVERIFY(window);
+            auto *view = window->findChild<Platform::WebView *>();
+            QVERIFY(view);
+            QTRY_VERIFY_WITH_TIMEOUT(ready(view), 15000);
+            auto *bar = window->findChild<NoteTopBar *>();
+            QVERIFY(bar);
+            auto send = [bar](QEvent::Type type, QPoint global, Qt::MouseButton button,
+                              Qt::MouseButtons buttons) {
+                QMouseEvent event(type, bar->mapFromGlobal(global), global, button, buttons, Qt::NoModifier);
+                QApplication::sendEvent(bar, &event);
+            };
+            send(QEvent::MouseButtonPress, bar->mapToGlobal(QPoint(18, 16)), Qt::LeftButton, Qt::LeftButton);
+            send(QEvent::MouseMove, targets[i], Qt::NoButton, Qt::LeftButton);
+            send(QEvent::MouseButtonRelease, targets[i], Qt::LeftButton, Qt::NoButton);
+            QVERIFY(!visibleNote(ids[i]));
+        }
+        for (int i = 0; i < edges.size(); ++i) {
+            DockRail *rail = nullptr;
+            for (auto *widget : QApplication::topLevelWidgets()) {
+                auto *candidate = qobject_cast<DockRail *>(widget);
+                if (candidate && candidate->isVisible() && candidate->edge() == edges[i])
+                    rail = candidate;
+            }
+            QVERIFY(rail);
+            QCOMPARE(rail->tabs().size(), 1);
+            QCOMPARE(rail->tabs().first().id, ids[i]);
+            const QPoint pos = rail->rect().center();
+            QMouseEvent hover(QEvent::MouseMove, pos, rail->mapToGlobal(pos),
+                              Qt::NoButton, Qt::NoButton, Qt::NoModifier);
+            QApplication::sendEvent(rail, &hover);
+            QTRY_VERIFY(rail->findChild<DockPreview *>());
+            auto *card = rail->findChild<DockPreview *>();
+            QTRY_VERIFY(card->isVisible());
+            QCOMPARE(card->previewText(), dockEdgeToKey(edges[i]));
+            QVERIFY(area.contains(card->geometry()));
+            QTest::mouseClick(rail, Qt::LeftButton, Qt::NoModifier, pos);
+            auto *window = visibleNote(ids[i]);
+            QVERIFY(window);
+            const int inset = Theme::ShadowMargin;
+            QVERIFY(area.contains(window->geometry().adjusted(inset, inset, -inset, -inset)));
+            auto *view = window->findChild<Platform::WebView *>();
+            QVERIFY(view);
+            QTRY_VERIFY_WITH_TIMEOUT(ready(view), 15000);
+            QCOMPARE(run(view, QStringLiteral("document.querySelector('.tiptap').textContent")).toString(),
+                     dockEdgeToKey(edges[i]));
+        }
     }
 
     void collapseRestoresPendingWebEdit()
