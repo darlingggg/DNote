@@ -1,3 +1,8 @@
+#ifdef DNOTE_WEB_UI
+#include "WebSurface.h"
+#include <QWebEngineView>
+#include <QJsonArray>
+#endif
 #include "LibraryWindow.h"
 
 #include "IconButton.h"
@@ -164,7 +169,11 @@ LibraryWindow::LibraryWindow(QWidget *parent)
 {
     setAttribute(Qt::WA_TranslucentBackground);
     setWindowTitle(QStringLiteral("便签库"));
+#ifdef DNOTE_WEB_UI
+    resize(800, 624);
+#else
     resize(880, 620);
+#endif
     if (QScreen *screen = QGuiApplication::primaryScreen())
         move(screen->availableGeometry().center() - rect().center());
 
@@ -176,7 +185,7 @@ LibraryWindow::LibraryWindow(QWidget *parent)
     auto *card = new QWidget(this);
     card->setAttribute(Qt::WA_TranslucentBackground);
     auto *cardLayout = new QVBoxLayout(card);
-    cardLayout->setContentsMargins(30, 18, 30, 24);
+    cardLayout->setContentsMargins(22, 10, 22, 22);
     cardLayout->setSpacing(0);
 
     auto *header = new DragHeader(card);
@@ -184,27 +193,25 @@ LibraryWindow::LibraryWindow(QWidget *parent)
     headerLayout->setContentsMargins(0, 0, 0, 0);
     headerLayout->setSpacing(8);
 
-    auto makeLight = [header](const QColor &color) {
-        auto *button = new QPushButton(header);
-        button->setFixedSize(14, 14);
-        button->setCursor(Qt::PointingHandCursor);
-        button->setStyleSheet(QStringLiteral(
-            "QPushButton { border: none; border-radius: 7px; background: %1; }"
-            "QPushButton:hover { background: %2; }").arg(color.name(), color.lighter(112).name()));
-        return button;
-    };
-    auto *closeLight = makeLight(QColor(QStringLiteral("#FF5F57")));
-    headerLayout->addWidget(closeLight);
-    headerLayout->addWidget(makeLight(QColor(QStringLiteral("#FEBC2E"))));
-    headerLayout->addWidget(makeLight(QColor(QStringLiteral("#28C840"))));
-    connect(closeLight, &QPushButton::clicked, this, &QWidget::hide);
-    headerLayout->addSpacing(12);
     auto *headerTitle = new QLabel(QStringLiteral("便签库"), header);
-    headerTitle->setStyleSheet(QStringLiteral("color: #2B2B2B; font-size: 13px; font-weight: 600;"));
+    headerTitle->setStyleSheet(QStringLiteral("color: #2B2B2B; font-size: 18px; font-weight: 600;"));
     headerLayout->addWidget(headerTitle);
     headerLayout->addStretch(1);
+    auto *closeButton = new QToolButton(header);
+    closeButton->setIcon(IconFactory::make(IconType::Close, Theme::textSecondary(), 17));
+    closeButton->setToolTip(QStringLiteral("关闭"));
+    closeButton->setAutoRaise(true);
+    closeButton->setFixedSize(28, 28);
+    closeButton->setStyleSheet(QStringLiteral(
+        "QToolButton { background: #E9EBF0; border: none; border-radius: 14px; }"
+        "QToolButton:hover { background: #DCE0E9; }"));
+    closeButton->setCursor(Qt::PointingHandCursor);
+    connect(closeButton, &QToolButton::clicked, this, &QWidget::hide);
+    headerLayout->addWidget(closeButton);
     cardLayout->addWidget(header);
 
+    cardLayout->addSpacing(8);
+#ifndef DNOTE_WEB_UI
     auto *titleRow = new QHBoxLayout;
     auto *title = new QLabel(QStringLiteral("便签库"), card);
     title->setStyleSheet(QStringLiteral("color: #1F1F1F; font-size: 24px; font-weight: 700;"));
@@ -275,13 +282,33 @@ LibraryWindow::LibraryWindow(QWidget *parent)
     m_rowsLayout->addWidget(m_emptyLabel);
     m_rowsLayout->addStretch(1);
 
+#else
+    m_web = new WebSurface(card);
+    m_web->handle = [this](const QString &command, const QJsonObject &args) {
+        if (command == "ready")
+            return m_page;
+        const QString id = args.value("value").toString();
+        if (std::any_of(m_notes.cbegin(), m_notes.cend(), [&id](const Note &n) { return n.id == id; })) {
+            if (command == "view")
+                emit viewRequested(id);
+            else if (command == "delete")
+                emit deleteRequested(id);
+        }
+        return QJsonObject();
+    };
+    cardLayout->addWidget(m_web->view, 1);
+#endif
     outer->addWidget(card);
 }
 
 void LibraryWindow::setNotes(const QList<Note> &notes)
 {
     m_notes = notes;
+#ifdef DNOTE_WEB_UI
+    setVisibleNotes(m_notes);
+#else
     rebuildFolderTree();
+#endif
 }
 
 void LibraryWindow::updateNote(const Note &note)
@@ -299,6 +326,9 @@ void LibraryWindow::updateNote(const Note &note)
     }
     if (!found)
         return;
+#ifdef DNOTE_WEB_UI
+    setVisibleNotes(m_notes);
+#else
     if (locationChanged) {
         rebuildFolderTree();
         return;
@@ -312,6 +342,7 @@ void LibraryWindow::updateNote(const Note &note)
         meta->setText(noteMetaText(note));
     if (auto *dot = row->findChild<QLabel *>(QStringLiteral("libraryNoteColorDot")))
         dot->setPixmap(colorDotPixmap(note.color, note.customColor));
+#endif
 }
 
 void LibraryWindow::rebuildFolderTree()
@@ -447,6 +478,18 @@ void LibraryWindow::applyFolderFilter()
 
 void LibraryWindow::setVisibleNotes(const QList<Note> &notes)
 {
+#ifdef DNOTE_WEB_UI
+    QJsonArray rows;
+    for (const Note &note : notes) {
+        const auto color = Theme::notePalette(note.color, note.customColor).paper;
+        rows.append(QJsonObject{{"id", note.id}, {"title", note.displayTitle()},
+                                {"text", note.plainText}, {"folder", normalizeNoteLocation(note.location)},
+                                {"updated", (note.updatedAt.isValid() ? note.updatedAt : note.createdAt).toMSecsSinceEpoch()},
+                                {"color", color.name()}, {"stored", note.inLibrary}});
+    }
+    m_page = {{"page", "library"}, {"rows", rows}};
+    emit m_web->message(QStringLiteral("refresh"), m_page);
+#else
     clearRows();
     m_countLabel->setText(QStringLiteral("%1 张").arg(notes.size()));
     if (notes.isEmpty()) {
@@ -467,6 +510,7 @@ void LibraryWindow::setVisibleNotes(const QList<Note> &notes)
         m_rowsLayout->addWidget(line);
     }
     m_rowsLayout->addStretch(1);
+#endif
 }
 
 void LibraryWindow::clearRows()
@@ -545,7 +589,7 @@ void LibraryWindow::paintEvent(QPaintEvent *)
         painter.drawRoundedRect(card.adjusted(-i, -i + 3, i, i + 3),
                                 Theme::CornerRadius + i, Theme::CornerRadius + i);
     }
-    painter.setBrush(QColor(250, 250, 249));
+    painter.setBrush(QColor(246, 247, 250));
     painter.setPen(QPen(QColor(0, 0, 0, 28), 1));
     painter.drawRoundedRect(card, Theme::CornerRadius, Theme::CornerRadius);
 }

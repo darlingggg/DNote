@@ -3,6 +3,7 @@
 #include "model/Note.h"
 
 #include <QHash>
+#include <QJsonArray>
 #include <QList>
 #include <QString>
 #include <QWidget>
@@ -83,6 +84,10 @@ private:
      */
     QWidget *createRow(const Note &note);
 
+#ifdef DNOTE_WEB_UI
+    class WebSurface *m_web = nullptr;
+    QJsonObject m_page{{"page", "library"}, {"rows", QJsonArray()}};
+#endif
     QList<Note> m_notes;
     QHash<QString, QWidget *> m_rowById;
     QTreeWidget *m_folderTree = nullptr;
