@@ -44,6 +44,8 @@ QString normalizeNoteLocation(const QString &raw)
 
 QString Note::displayTitle() const
 {
+    if (!title.trimmed().isEmpty())
+        return title.trimmed();
     const QStringList lines = plainText.split(QLatin1Char('\n'));
     for (const QString &line : lines) {
         const QString trimmed = line.trimmed();
@@ -73,6 +75,7 @@ QJsonObject Note::toJson() const
     object.insert(QStringLiteral("hidden"), hidden);
     object.insert(QStringLiteral("inLibrary"), inLibrary);
     object.insert(QStringLiteral("location"), location);
+    object.insert(QStringLiteral("title"), title);
     object.insert(QStringLiteral("dockEdge"), dockEdgeToKey(dockEdge));
     object.insert(QStringLiteral("dockScreen"), dockScreen);
     object.insert(QStringLiteral("x"), geometry.x());
@@ -121,6 +124,7 @@ Note Note::fromJson(const QJsonObject &object)
     note.inLibrary = object.contains(QStringLiteral("inLibrary"))
         ? object.value(QStringLiteral("inLibrary")).toBool(false)
         : object.value(QStringLiteral("archived")).toBool(false);
+    note.title = object.value(QStringLiteral("title")).toString();
     note.location = normalizeNoteLocation(object.value(QStringLiteral("location")).toString());
     note.dockEdge = dockEdgeFromKey(object.value(QStringLiteral("dockEdge")).toString());
     note.dockScreen = object.value(QStringLiteral("dockScreen")).toString();

@@ -56,6 +56,7 @@ private slots:
 
         Note note;
         note.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        note.title = QStringLiteral("独立标题");
         note.color = NoteColor::Pink;
         note.customColor = QStringLiteral("#3E4254");
         note.fontFamily = QStringLiteral("Noto Sans CJK SC");
@@ -87,6 +88,7 @@ private slots:
         const QList<Note> loaded = store.loadAll(&error);
         QVERIFY2(loaded.size() == 1, qPrintable(error));
         QCOMPARE(loaded.first().id, note.id);
+        QCOMPARE(loaded.first().displayTitle(), note.title);
         QCOMPARE(loaded.first().color, NoteColor::Pink);
         QCOMPARE(loaded.first().customColor, QStringLiteral("#3E4254"));
         QCOMPARE(loaded.first().fontFamily, QStringLiteral("Noto Sans CJK SC"));
@@ -110,6 +112,42 @@ private slots:
         QVERIFY2(withLibrary.size() == 1, qPrintable(error));
         QCOMPARE(withLibrary.first().inLibrary, true);
         QCOMPARE(withLibrary.first().location, QStringLiteral("学习日记/算法"));
+    }
+
+    void upgradeV4PreservesRichTextAndAddsOptionalTitle()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        NoteStore store(directory.path());
+        Note note;
+        note.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        note.contentHtml = QStringLiteral("<p><b>旧内容</b></p>");
+        note.plainText = QStringLiteral("旧内容");
+        note.location = QStringLiteral("工作/备忘");
+        note.collapsedTodos = {QStringLiteral("0")};
+        note.attachments = {QStringLiteral("sample.png")};
+        QVERIFY(store.save(note));
+        QString error;
+        {
+            SqliteConnection connection(store.databasePath(), &error);
+            QVERIFY2(connection.isOpen(), qPrintable(error));
+            QSqlQuery query(connection.db());
+            QVERIFY(query.exec(QStringLiteral("ALTER TABLE notes DROP COLUMN title")));
+            QVERIFY(query.exec(QStringLiteral("PRAGMA user_version = 4")));
+        }
+        const auto upgraded = store.loadAll(&error);
+        QVERIFY2(error.isEmpty(), qPrintable(error));
+        QCOMPARE(upgraded.size(), 1);
+        const auto &restored = upgraded.first();
+        QVERIFY(restored.title.isEmpty());
+        QCOMPARE(restored.displayTitle(), note.plainText);
+        QCOMPARE(restored.contentHtml, note.contentHtml);
+        QCOMPARE(restored.location, note.location);
+        QCOMPARE(restored.attachments, note.attachments);
+        QCOMPARE(restored.collapsedTodos, note.collapsedTodos);
+        note.title = QStringLiteral("单独的标题");
+        QVERIFY(store.save(note));
+        QCOMPARE(store.loadAll().first().displayTitle(), note.title);
     }
 
     void legacyJsonMapsArchivedAndNormalizesLocation()
@@ -210,7 +248,7 @@ private slots:
             QSqlQuery query(db);
             QVERIFY(query.exec(QStringLiteral("PRAGMA user_version")));
             QVERIFY(query.next());
-            QCOMPARE(query.value(0).toInt(), 4);
+            QCOMPARE(query.value(0).toInt(), 5);
             query.finish();
             QVERIFY(query.exec(QStringLiteral("SELECT COUNT(*) FROM legacy_data JOIN notes ON note_id = id")));
             QVERIFY(query.next());

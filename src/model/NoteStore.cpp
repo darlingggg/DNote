@@ -24,7 +24,7 @@
 
 namespace {
 
-constexpr int SchemaVersion = 4;
+constexpr int SchemaVersion = 5;
 
 bool isValidNoteId(const QString &id)
 {
@@ -88,7 +88,8 @@ QString schemaSql()
         "attachments_json TEXT NOT NULL,"
         "collapsed_todos_json TEXT NOT NULL,"
         "opacity REAL NOT NULL,"
-        "location TEXT NOT NULL DEFAULT ''"
+        "location TEXT NOT NULL DEFAULT '',"
+        "title TEXT NOT NULL DEFAULT ''"
         ")");
 }
 
@@ -107,7 +108,7 @@ const QString kNoteColumns = QStringLiteral(
     "id, color, custom_color, font_family, font_point_size, layout_version, "
     "pinned, hidden, in_library, dock_edge, dock_screen, x, y, width, height, "
     "created_at, updated_at, reminder_at, reminder_fired, content_html, plain_text, "
-    "attachments_json, collapsed_todos_json, opacity, location");
+    "attachments_json, collapsed_todos_json, opacity, location, title");
 
 bool execute(QSqlDatabase &db, const QString &sql, const QString &context, QString *error)
 {
@@ -149,8 +150,8 @@ bool upsertNote(QSqlDatabase &db, const Note &note, QString *error)
         "id, color, custom_color, font_family, font_point_size, layout_version, "
         "pinned, hidden, in_library, dock_edge, dock_screen, x, y, width, height, "
         "created_at, updated_at, reminder_at, reminder_fired, content_html, plain_text, "
-        "attachments_json, collapsed_todos_json, opacity, location"
-        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+        "attachments_json, collapsed_todos_json, opacity, location, title"
+        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
         "ON CONFLICT(id) DO UPDATE SET "
         "color = excluded.color, custom_color = excluded.custom_color, "
         "font_family = excluded.font_family, font_point_size = excluded.font_point_size, "
@@ -163,7 +164,7 @@ bool upsertNote(QSqlDatabase &db, const Note &note, QString *error)
         "content_html = excluded.content_html, plain_text = excluded.plain_text, "
         "attachments_json = excluded.attachments_json, "
         "collapsed_todos_json = excluded.collapsed_todos_json, opacity = excluded.opacity, "
-        "location = excluded.location"));
+        "location = excluded.location, title = excluded.title"));
     query.addBindValue(object.value(QStringLiteral("id")).toString());
     query.addBindValue(object.value(QStringLiteral("color")).toInt());
     query.addBindValue(object.value(QStringLiteral("customColor")).toString());
@@ -189,6 +190,7 @@ bool upsertNote(QSqlDatabase &db, const Note &note, QString *error)
     query.addBindValue(QString::fromUtf8(compactArrayJson(object.value(QStringLiteral("collapsedTodos")))));
     query.addBindValue(object.value(QStringLiteral("opacity")).toDouble());
     query.addBindValue(object.value(QStringLiteral("location")).toString());
+    query.addBindValue(object.value(QStringLiteral("title")).toString());
     if (!query.exec()) {
         setError(error, QStringLiteral("保存便签失败: %1").arg(query.lastError().text()));
         return false;
@@ -224,6 +226,7 @@ bool readNoteRow(QSqlQuery &query, Note *note)
     object.insert(QStringLiteral("collapsedTodos"), parseJsonArray(query.value(22)));
     object.insert(QStringLiteral("opacity"), query.value(23).toDouble());
     object.insert(QStringLiteral("location"), query.value(24).toString());
+    object.insert(QStringLiteral("title"), query.value(25).toString());
     *note = Note::fromJson(object);
     if (!isValidNoteId(note->id)) {
         qWarning() << "DNote: ignoring note with invalid id" << note->id;
@@ -404,7 +407,7 @@ bool ensureSchema(const NoteStore &store, QSqlDatabase &db, QString *error)
         }
         return true;
     }
-    if (version >= 1 && version <= 3) {
+    if (version >= 1 && version < SchemaVersion) {
         QSqlQuery tableCheck(db);
         tableCheck.prepare(QStringLiteral(
             "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?"));
@@ -427,11 +430,16 @@ bool ensureSchema(const NoteStore &store, QSqlDatabase &db, QString *error)
                                .arg(db.lastError().text()));
             return false;
         }
-        if (!migrateNotesToLibrarySchema(db, error)) {
+        bool hasTitle = false;
+        if (!migrateNotesToLibrarySchema(db, error)
+            || !notesHasColumn(db, QStringLiteral("title"), &hasTitle, error)
+            || (!hasTitle && !execute(db,
+                    QStringLiteral("ALTER TABLE notes ADD COLUMN title TEXT NOT NULL DEFAULT ''"),
+                    QStringLiteral("无法添加便签标题列"), error))) {
             db.rollback();
             return false;
         }
-        if (!execute(db, QStringLiteral("PRAGMA user_version = 4"),
+        if (!execute(db, QStringLiteral("PRAGMA user_version = 5"),
                      QStringLiteral("无法写入数据库版本"), error)) {
             db.rollback();
             return false;
@@ -480,7 +488,7 @@ bool ensureSchema(const NoteStore &store, QSqlDatabase &db, QString *error)
             return false;
         }
     }
-    if (!execute(db, QStringLiteral("PRAGMA user_version = 4"),
+    if (!execute(db, QStringLiteral("PRAGMA user_version = 5"),
                  QStringLiteral("无法写入数据库版本"), error)) {
         db.rollback();
         return false;

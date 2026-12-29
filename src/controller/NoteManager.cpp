@@ -47,6 +47,7 @@ namespace {
 // bring back a previous lifecycle state.
 void applyNoteSnapshot(Note &stored, const Note &snapshot)
 {
+    stored.title = snapshot.title;
     stored.color = snapshot.color;
     stored.customColor = snapshot.customColor;
     stored.fontFamily = snapshot.fontFamily;
@@ -68,7 +69,7 @@ void applyNoteSnapshot(Note &stored, const Note &snapshot)
 // when deciding whether storing the note in the library should delete it.
 bool hasEmptyStoreContent(const Note &note)
 {
-    if (!note.plainText.trimmed().isEmpty())
+    if (!note.title.trimmed().isEmpty() || !note.plainText.trimmed().isEmpty())
         return false;
     const QString html = note.contentHtml.toLower();
     return !html.contains(QStringLiteral("<img")) && !html.contains(QStringLiteral("<table"))
@@ -251,7 +252,7 @@ int NoteManager::libraryCount() const
 
 bool NoteManager::requiresDeleteConfirmation(const Note &note)
 {
-    if (!note.plainText.trimmed().isEmpty() || !note.attachments.isEmpty())
+    if (!note.title.trimmed().isEmpty() || !note.plainText.trimmed().isEmpty() || !note.attachments.isEmpty())
         return true;
     const QString html = note.contentHtml.toLower();
     return html.contains(QStringLiteral("<img")) || html.contains(QStringLiteral("<table"))

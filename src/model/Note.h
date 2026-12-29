@@ -67,6 +67,7 @@ struct Note {
     QDateTime updatedAt;        ///< Last modification time.
     QDateTime reminderAt;       ///< Reminder time; invalid when unset.
     bool reminderFired = false; ///< Whether the reminder already fired.
+    QString title;                       ///< Optional title, independent of the body.
     QString contentHtml;        ///< Rich text document stored as HTML.
     QString plainText;          ///< Plain-text mirror used for titles/search.
     QStringList attachments;    ///< Absolute paths of managed attachments.
@@ -81,7 +82,7 @@ struct Note {
     bool isValid() const { return !id.isEmpty(); }
 
     /**
-     * @brief Returns the first non-empty line, used in the library and reminders.
+     * @brief Returns the title or first non-empty line, used in the library and reminders.
      */
     QString displayTitle() const;
 
