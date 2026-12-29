@@ -14,7 +14,7 @@ ReminderPopup::ReminderPopup(QWidget *parent)
     : QWidget(parent, Qt::Popup | Qt::FramelessWindowHint)
 {
     setAttribute(Qt::WA_TranslucentBackground);
-    setFixedSize(360, 204);
+    setFixedSize(364, 192);
 
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(18, 16, 18, 16);
@@ -27,8 +27,8 @@ ReminderPopup::ReminderPopup(QWidget *parent)
         auto *button = new QPushButton(presets.at(i), this);
         button->setCursor(Qt::PointingHandCursor);
         button->setStyleSheet(QStringLiteral(
-            "QPushButton { border: none; background: rgba(0,0,0,0.05); border-radius: 8px; padding: 7px 9px; color: #2B2B2B; }"
-            "QPushButton:hover { background: rgba(0,0,0,0.09); }"));
+            "QPushButton { border: none; background: #E5EEFF; border-radius: 10px; padding: 9px 7px; color: #0866CF; font-size: 13px; }"
+            "QPushButton:hover { background: #D2E4FF; }"));
         connect(button, &QPushButton::clicked, this, [this, i] {
             const QDateTime now = QDateTime::currentDateTime();
             if (i == 0)
@@ -55,14 +55,14 @@ ReminderPopup::ReminderPopup(QWidget *parent)
     m_dateTimeEdit->setDisplayFormat(QStringLiteral("yyyy/MM/dd HH:mm"));
     m_dateTimeEdit->setCalendarPopup(true);
     m_dateTimeEdit->setStyleSheet(QStringLiteral(
-        "QDateTimeEdit { border: 1px solid rgba(0,0,0,0.12); border-radius: 8px; padding: 6px 10px; background: rgba(255,255,255,0.45); color: #2B2B2B; }"
+        "QDateTimeEdit { border: 1px solid #E2E4EB; border-radius: 10px; padding: 9px 10px; background: white; color: #1C1C1E; }"
         "QDateTimeEdit::drop-down { border: none; width: 18px; }"));
     inputRow->addWidget(m_dateTimeEdit, 1);
     auto *setButton = new QPushButton(QStringLiteral("设置"), this);
     setButton->setCursor(Qt::PointingHandCursor);
     setButton->setStyleSheet(QStringLiteral(
-        "QPushButton { border: none; background: rgba(0,0,0,0.08); border-radius: 8px; padding: 7px 16px; color: #2B2B2B; font-weight: 600; }"
-        "QPushButton:hover { background: rgba(0,0,0,0.13); }"));
+        "QPushButton { border: none; background: #0879EF; border-radius: 15px; padding: 8px 18px; color: white; font-weight: 600; }"
+        "QPushButton:hover { background: #0069D5; }"));
     connect(setButton, &QPushButton::clicked, this, [this] {
         QDateTime target = m_dateTimeEdit->dateTime();
         // A time in the past would fire immediately; keep at least one minute.
@@ -78,7 +78,7 @@ ReminderPopup::ReminderPopup(QWidget *parent)
     auto *clearButton = new QPushButton(QStringLiteral("清除提醒"), this);
     clearButton->setCursor(Qt::PointingHandCursor);
     clearButton->setStyleSheet(QStringLiteral(
-        "QPushButton { border: none; background: transparent; color: #8A8A8A; padding: 4px 0; text-align: left; }"
+        "QPushButton { border: none; background: transparent; color: #C4312B; padding: 4px 0; text-align: left; }"
         "QPushButton:hover { color: #2B2B2B; }"));
     connect(clearButton, &QPushButton::clicked, this, [this] {
         emit reminderCleared();
@@ -118,6 +118,6 @@ void ReminderPopup::paintEvent(QPaintEvent *)
     painter.setRenderHint(QPainter::Antialiasing);
     const QRectF rect = this->rect().adjusted(1, 1, -1, -1);
     painter.setPen(QPen(QColor(0, 0, 0, 30), 1));
-    painter.setBrush(QColor(255, 253, 247, 248));
-    painter.drawRoundedRect(rect, 12, 12);
+    painter.setBrush(QColor(246, 247, 251, 252));
+    painter.drawRoundedRect(rect, 18, 18);
 }
