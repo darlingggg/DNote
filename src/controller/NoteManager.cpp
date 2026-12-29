@@ -93,6 +93,16 @@ NoteManager::~NoteManager()
         delete m_transferDialog;
         m_transferDialog = nullptr;
     }
+    // Top-level widgets have no QObject parent. In particular, every web page
+    // must be gone before QApplication tears down the WebEngine profile.
+    for (NoteWindow *window : m_windows) {
+        window->suspendSaving();
+        delete window;
+    }
+    m_windows.clear();
+    delete m_libraryWindow;
+    delete m_preferencesWindow;
+    delete m_toast;
     for (DockRail *rail : m_dockRails) {
         rail->hide();
         delete rail;
@@ -1400,10 +1410,11 @@ void NoteManager::quit()
     m_quitting = true;
     for (NoteWindow *window : m_windows) {
         window->setAllowClose(true);
-        window->flushSave();
-        window->close();
+        window->close(); // closeEvent flushes the final snapshot.
+        window->suspendSaving();
     }
-    m_windows.clear();
+    // Keep ownership until destruction, including when quit() runs inside
+    // a signal handler and the event loop will no longer run deferred deletes.
     for (DockRail *rail : m_dockRails) {
         rail->hide();
         rail->deleteLater();

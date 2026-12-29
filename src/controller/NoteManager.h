@@ -31,7 +31,7 @@ public:
     NoteManager(NoteStore *store, Settings *settings, QObject *parent = nullptr);
 
     /**
-     * @brief Releases dock rails that outlive the manager.
+     * @brief Releases top-level windows before the application and its web profile exit.
      */
     ~NoteManager() override;
 
