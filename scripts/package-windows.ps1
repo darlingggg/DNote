@@ -81,7 +81,7 @@ if (-not $SkipTests) {
 
 $savedQpa = $env:QT_QPA_PLATFORM
 try {
-    $env:QT_QPA_PLATFORM = "offscreen"
+    $env:QT_QPA_PLATFORM = "windows"
     $smoke = (& $builtExe --smoke-test 2>&1 | Out-String).Trim()
     if ($LASTEXITCODE -ne 0 -or $smoke -notmatch "SMOKE OK") {
         throw "Build smoke test failed: $smoke"
@@ -136,27 +136,16 @@ $crt = Get-ChildItem -LiteralPath (Join-Path $vcRoot "Redist\MSVC") -Directory |
 if (-not $crt) { throw "MSVC 2022 x64 redistributable DLLs missing under $vcRoot." }
 Get-ChildItem -LiteralPath $crt -Filter "*.dll" -File | Copy-Item -Destination $packageDir
 
-# Qt may copy all Chromium locales even when --translations is specified.
-$locales = Join-Path $packageDir "translations\qtwebengine_locales"
-Get-ChildItem -LiteralPath $locales -File -Filter "*.pak" |
-    Where-Object { $_.BaseName -notin @("en-US", "en-GB", "zh-CN", "zh-TW") } |
-    Remove-Item
 Get-ChildItem -LiteralPath (Join-Path $packageDir "translations") -File -Filter "qt_*.qm" |
     Where-Object { $_.BaseName -notin @("qt_en", "qt_zh_CN", "qt_zh_TW") } |
     Remove-Item
 Get-ChildItem -LiteralPath (Join-Path $packageDir "sqldrivers") -File -Filter "*.dll" |
     Where-Object { $_.Name -ne "qsqlite.dll" } | Remove-Item
-# The embedded offline pages do not expose Chromium DevTools.
-$devtools = Join-Path $packageDir "resources\qtwebengine_devtools_resources.pak"
-if (Test-Path -LiteralPath $devtools) { Remove-Item -LiteralPath $devtools }
 
-# Keep the offscreen platform plugin available for headless smoke checks and
-# make plugin lookup deterministic regardless of the caller's environment.
-$offscreenSource = Join-Path $qtPrefixFull "plugins\platforms\qoffscreen.dll"
-$platformDir = Join-Path $packageDir "platforms"
-if (Test-Path $offscreenSource) {
-    New-Item -ItemType Directory -Path $platformDir -Force | Out-Null
-    Copy-Item $offscreenSource (Join-Path $platformDir "qoffscreen.dll")
+# The system WebView2 runtime supplies the browser. Fail packaging if a
+# stale build or a plugin pulls Qt WebEngine back into the portable folder.
+if (Get-ChildItem -LiteralPath $packageDir -Recurse -File -Filter "*WebEngine*") {
+    throw "Unexpected Qt WebEngine dependency in the system WebView build."
 }
 @"
 [Paths]
@@ -169,16 +158,8 @@ $requiredFiles = @(
     (Join-Path $packageDir "msvcp140.dll"),
     (Join-Path $packageDir "vcruntime140.dll"),
     (Join-Path $packageDir "vcruntime140_1.dll"),
-    (Join-Path $locales "en-US.pak"),
-    (Join-Path $locales "zh-CN.pak"),
     (Join-Path $packageDir "platforms\qwindows.dll"),
     (Join-Path $packageDir "imageformats\qwebp.dll"),
-    (Join-Path $packageDir "Qt6WebEngineWidgets.dll"),
-    (Join-Path $packageDir "Qt6WebEngineCore.dll"),
-    (Join-Path $packageDir "Qt6WebChannel.dll"),
-    (Join-Path $packageDir "QtWebEngineProcess.exe"),
-    (Join-Path $packageDir "resources\qtwebengine_resources.pak"),
-    (Join-Path $packageDir "resources\icudtl.dat"),
     (Join-Path $packageDir "sqldrivers\qsqlite.dll")
 )
 foreach ($required in $requiredFiles) {
@@ -191,7 +172,7 @@ foreach ($required in $requiredFiles) {
 $savedPath = $env:PATH
 try {
     $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
-    $env:QT_QPA_PLATFORM = "offscreen"
+    $env:QT_QPA_PLATFORM = "windows"
     $packageSmoke = (& $targetExe --smoke-test 2>&1 | Out-String).Trim()
     if ($LASTEXITCODE -ne 0 -or $packageSmoke -notmatch "SMOKE OK") {
         throw "Packaged smoke test failed: $packageSmoke"

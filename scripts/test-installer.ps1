@@ -11,7 +11,7 @@ $install = Join-Path $testRoot "Program"
 $env:LOCALAPPDATA = Join-Path $testRoot "Local"
 $env:APPDATA = Join-Path $testRoot "Roaming"
 $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
-$env:QT_QPA_PLATFORM = "offscreen"
+$env:QT_QPA_PLATFORM = "windows"
 
 function Invoke-SetupCheck([string]$File, [string[]]$Options) {
     $process = Start-Process -FilePath $File -ArgumentList $Options -WindowStyle Hidden -Wait -PassThru

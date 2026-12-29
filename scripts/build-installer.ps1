@@ -12,7 +12,7 @@ if ($package.Name -notmatch '^DNote-(\d+\.\d+\.\d+)-windows-x64$') {
 $version = $Matches[1]
 $compiler = (Get-Command $MakeNsis -CommandType Application -ErrorAction Stop).Source
 $output = Join-Path $package.Parent.FullName ($package.Name + "-setup.exe")
-foreach ($file in @("DNote.exe", "QtWebEngineProcess.exe", "qt.conf", "sqldrivers\qsqlite.dll")) {
+foreach ($file in @("DNote.exe", "platforms\qwindows.dll", "qt.conf", "sqldrivers\qsqlite.dll")) {
     if (-not (Test-Path -LiteralPath (Join-Path $package.FullName $file) -PathType Leaf)) {
         throw "Incomplete portable directory: missing $file"
     }
