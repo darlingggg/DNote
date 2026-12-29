@@ -128,11 +128,25 @@ public:
             callback({});
     }
 
-    void reload() override { if (browser) browser->Reload(); }
+    void reload() override
+    {
+        setPageReady(false);
+        if (browser) browser->Reload();
+    }
+    void syncSurface() override
+    {
+        if (!controller) return;
+        ComPtr<ICoreWebView2Controller2> colored;
+        if (SUCCEEDED(controller.As(&colored))) {
+            const auto color = palette().color(QPalette::Window);
+            colored->put_DefaultBackgroundColor({255, BYTE(color.red()), BYTE(color.green()), BYTE(color.blue())});
+        }
+        controller->put_IsVisible(isVisible() && isPageReady());
+    }
     void focusPage() override
     {
         setFocus();
-        if (controller && isVisible())
+        if (controller && isVisible() && isPageReady())
             controller->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
     }
 
@@ -141,8 +155,7 @@ protected:
     void showEvent(QShowEvent *) override
     {
         updateBounds();
-        if (controller)
-            controller->put_IsVisible(TRUE);
+        syncSurface();
     }
     void hideEvent(QHideEvent *) override
     {
@@ -202,6 +215,7 @@ private:
     HRESULT initialize(ICoreWebView2Controller *value)
     {
         controller = value;
+        syncSurface();
         HRESULT hr = controller->get_CoreWebView2(&browser);
         if (FAILED(hr))
             return hr;
@@ -252,7 +266,7 @@ private:
                 }).Get(), &token);
         if (FAILED(hr)) return hr;
         updateBounds();
-        controller->put_IsVisible(isVisible());
+        syncSurface();
         return browser->Navigate(L"https://dnote.invalid/index.html");
     }
 

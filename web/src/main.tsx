@@ -119,6 +119,7 @@ function StickyNote({ initial }: { initial: Note }) {
       else if (name === 'actions') setMenu(current => current === 'actions' ? null : 'actions')
     }
     window.addEventListener('hostmessage', receive)
+    host.command('mounted')
     return () => window.removeEventListener('hostmessage', receive)
   }, [editor])
 

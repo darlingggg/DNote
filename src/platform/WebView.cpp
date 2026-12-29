@@ -9,8 +9,25 @@ namespace Platform {
 WebView::WebView(QWidget *parent) : QWidget(parent)
 {
     setAttribute(Qt::WA_DontCreateNativeAncestors);
+    setAutoFillBackground(true);
     setAttribute(Qt::WA_NativeWindow);
     setFocusPolicy(Qt::StrongFocus);
+}
+
+void WebView::setBackground(const QColor &color)
+{
+    auto colors = palette();
+    colors.setColor(QPalette::Window, color);
+    setPalette(colors);
+    syncSurface();
+}
+
+void WebView::setPageReady(bool value)
+{
+    ready = value;
+    syncSurface();
+    if (ready && hasFocus() && isActiveWindow())
+        focusPage();
 }
 
 QByteArray WebView::resource(const QString &path, QByteArray &mime)

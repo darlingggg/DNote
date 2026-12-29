@@ -159,7 +159,7 @@ QString shortcutRejectMessage(const QKeySequence &sequence)
 PreferencesWindow::PreferencesWindow(QWidget *parent)
     : QWidget(parent, Qt::Window | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint)
 {
-#ifndef DNOTE_WEB_UI
+#if !defined(DNOTE_WEB_UI) || !defined(Q_OS_WIN)
     setAttribute(Qt::WA_TranslucentBackground);
 #endif
     setWindowTitle(QStringLiteral("偏好设置"));

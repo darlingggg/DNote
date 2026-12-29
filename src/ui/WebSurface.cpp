@@ -11,7 +11,10 @@
 WebSurface::WebSurface(QWidget *parent)
     : QObject(parent), view(Platform::WebView::create(parent))
 {
+    view->setBackground(QColor(246, 247, 250));
+#ifdef Q_OS_WIN
     parent->window()->installEventFilter(this);
+#endif
     connect(view, &Platform::WebView::received, this, &WebSurface::receive, Qt::QueuedConnection);
     connect(view, &Platform::WebView::failed, this, [this](const QString &reason) {
         qWarning().noquote() << reason;
@@ -55,6 +58,10 @@ void WebSurface::receive(const QByteArray &bytes)
     const auto command = request.value("command").toString();
     if (!handle || command.isEmpty() || !request.value("args").isObject())
         return;
+    if (command == "mounted") {
+        view->setPageReady(true);
+        return;
+    }
     // A command can close a window or open a native modal dialog.
     QPointer<WebSurface> guard(this);
     const auto result = handle(command, request.value("args").toObject());

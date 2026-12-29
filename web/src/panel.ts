@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { host } from './host'
 
 export function usePanel<T>(initial: T) {
   const [state, setState] = useState(initial)
@@ -8,6 +9,7 @@ export function usePanel<T>(initial: T) {
       if (name === 'refresh') setState(data)
     }
     window.addEventListener('hostmessage', receive)
+    host.command('mounted')
     return () => window.removeEventListener('hostmessage', receive)
   }, [])
   return state

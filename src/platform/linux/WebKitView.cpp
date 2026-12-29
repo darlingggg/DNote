@@ -90,11 +90,24 @@ public:
             nullptr, nullptr, done ? &GtkView::evaluated : nullptr, done);
     }
 
-    void reload() override { if (browser) webkit_web_view_reload(browser); }
+    void reload() override
+    {
+        setPageReady(false);
+        if (browser) webkit_web_view_reload(browser);
+    }
+
+    void syncSurface() override
+    {
+        if (!browser) return;
+        const auto color = palette().color(QPalette::Window);
+        const GdkRGBA background{color.redF(), color.greenF(), color.blueF(), 1};
+        webkit_web_view_set_background_color(browser, &background);
+        updateBounds();
+    }
     void focusPage() override
     {
         setFocus();
-        if (!browser || !isVisible())
+        if (!browser || !isVisible() || !isPageReady() || !gtk_widget_get_window(plug))
             return;
         gtk_widget_grab_focus(GTK_WIDGET(browser));
         gdk_window_focus(gtk_widget_get_window(plug), GDK_CURRENT_TIME);
@@ -171,8 +184,10 @@ private:
             GtkAllocation allocation{0, 0, w, h};
             gtk_widget_size_allocate(plug, &allocation);
             gdk_window_move_resize(native, 0, 0, w, h);
-            if (isVisible())
+            if (isVisible() && isPageReady())
                 gdk_window_show(native);
+            else
+                gdk_window_hide(native);
         }
     }
 
@@ -198,7 +213,7 @@ private:
         gtk_container_add(GTK_CONTAINER(plug), GTK_WIDGET(browser));
         if (isVisible())
             gtk_widget_show_all(plug);
-        updateBounds();
+        syncSurface();
         webkit_web_view_load_uri(browser, entry);
     }
 

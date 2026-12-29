@@ -45,7 +45,7 @@ NoteWindow::NoteWindow(const Note &note, QWidget *parent)
     , m_note(note)
 {
     setWindowTitle(QStringLiteral("DNote"));
-#ifndef DNOTE_WEB_UI
+#if !defined(DNOTE_WEB_UI) || !defined(Q_OS_WIN)
     setAttribute(Qt::WA_TranslucentBackground);
 #endif
     setMouseTracking(true);
@@ -456,6 +456,7 @@ void NoteWindow::applyColor()
 {
     m_topBar->setNoteColor(m_note.color, m_note.customColor);
 #ifdef DNOTE_WEB_UI
+    m_web->view->setBackground(Theme::notePalette(m_note.color, m_note.customColor).paper);
     syncWebState();
 #else
     m_toolBar->setNoteColor(m_note.color, m_note.customColor);

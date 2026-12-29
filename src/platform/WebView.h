@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QWidget>
+#include <QColor>
 #include <functional>
 
 namespace Platform {
@@ -17,6 +18,9 @@ public:
     static QVariant decode(const QByteArray &json);
 
     virtual void evaluate(const QString &source, Callback callback = {}) = 0;
+    void setBackground(const QColor &color);
+    void setPageReady(bool ready);
+    bool isPageReady() const { return ready; }
     virtual void reload() = 0;
     virtual void focusPage() = 0;
 
@@ -26,6 +30,10 @@ signals:
 
 protected:
     explicit WebView(QWidget *parent);
+    virtual void syncSurface() = 0;
+
+private:
+    bool ready = false;
 };
 
 } // namespace Platform
