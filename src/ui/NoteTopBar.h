@@ -8,6 +8,7 @@
 class ColorDot;
 class IconButton;
 class QLabel;
+class QLineEdit;
 
 /**
  * @brief Top bar with drag handle, color dots and note actions.
@@ -43,7 +44,10 @@ public:
      */
     void setNoteOpacity(qreal opacity);
 
+    void setTitle(const QString &title);
+
 signals:
+    void titleEdited(const QString &title);
     /**
      * @brief Emitted when a color dot is clicked.
      */
@@ -130,6 +134,7 @@ private:
     Theme::NotePalette m_palette = Theme::notePalette(NoteColor::Yellow);
     qreal m_opacity = 1.0;
     bool m_dragging = false;
+    QLineEdit *m_title = nullptr;
     QLabel *m_grip = nullptr;
     QList<ColorDot *> m_dots;
     IconButton *m_pin = nullptr;

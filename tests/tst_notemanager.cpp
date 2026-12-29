@@ -819,7 +819,7 @@ private slots:
         // desktop hidden flag into the library note.
         QToolButton *hideButton = nullptr;
         for (QToolButton *button : window->findChildren<QToolButton *>()) {
-            if (button->toolTip() == QStringLiteral("暂时收起")) {
+            if (button->toolTip() == QStringLiteral("暂时隐藏")) {
                 hideButton = button;
                 break;
             }
@@ -985,7 +985,7 @@ private slots:
         const QDateTime updatedBefore = store.loadAll().first().updatedAt;
         auto collapseButtonFor = [](NoteWindow *noteWindow) -> QToolButton * {
             for (QToolButton *button : noteWindow->findChildren<QToolButton *>()) {
-                if (button->toolTip() == QStringLiteral("收起"))
+                if (button->toolTip() == QStringLiteral("收纳到边缘条"))
                     return button;
             }
             return nullptr;
@@ -1471,17 +1471,17 @@ private slots:
         const QColor ink = Theme::notePalette(NoteColor::Yellow).ink;
         bar.setPinned(true);
         QCOMPARE(pin->toolTip(), QStringLiteral("取消置顶"));
-        const QImage pinned = pin->icon().pixmap(22, 22).toImage().convertToFormat(QImage::Format_ARGB32);
-        const QImage expectedPin = IconFactory::make(IconType::Pin, ink, 22)
-                                       .pixmap(22, 22)
+        const QImage pinned = pin->icon().pixmap(16, 16).toImage().convertToFormat(QImage::Format_ARGB32);
+        const QImage expectedPin = IconFactory::make(IconType::Pin, ink, 16)
+                                       .pixmap(16, 16)
                                        .toImage()
                                        .convertToFormat(QImage::Format_ARGB32);
         QCOMPARE(pinned, expectedPin);
         bar.setPinned(false);
         QCOMPARE(pin->toolTip(), QStringLiteral("置顶"));
-        const QImage unpinned = pin->icon().pixmap(22, 22).toImage().convertToFormat(QImage::Format_ARGB32);
-        const QImage expectedPinOff = IconFactory::make(IconType::PinOff, ink, 22)
-                                          .pixmap(22, 22)
+        const QImage unpinned = pin->icon().pixmap(16, 16).toImage().convertToFormat(QImage::Format_ARGB32);
+        const QImage expectedPinOff = IconFactory::make(IconType::PinOff, ink, 16)
+                                          .pixmap(16, 16)
                                           .toImage()
                                           .convertToFormat(QImage::Format_ARGB32);
         QCOMPARE(unpinned, expectedPinOff);
@@ -1632,7 +1632,7 @@ private slots:
         QApplication::processEvents();
         QCOMPARE(copiedSpy.count(), 1);
         QCOMPARE(QApplication::clipboard()->text(), QStringLiteral("# 标题\n\n正文"));
-        const QString toastText = QStringLiteral("已复制markdown格式到粘贴板");
+        const QString toastText = QStringLiteral("已复制为 Markdown");
         Toast *toast = nullptr;
         for (QWidget *widget : QApplication::topLevelWidgets()) {
             auto *candidate = qobject_cast<Toast *>(widget);

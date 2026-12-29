@@ -124,7 +124,7 @@ void NoteManager::load()
                 "<p>让重要的事，始终留在眼前。</p>"
                 "<h2>常用操作</h2>"
                 "<ul>"
-                "<li>顶栏：拖动、换色、新建、置顶、提醒、隐藏、入库</li>"
+                "<li>顶栏：拖动、新建、置顶、入库，更多操作可换色、提醒、隐藏或收纳</li>"
                 "<li>托盘菜单：显示/隐藏全部、便签库、偏好设置、退出</li>"
                 "<li>全局快捷键：Alt+1 新建，Alt+2 显示全部，Alt+3 隐藏全部</li>"
                 "</ul>"
@@ -132,16 +132,16 @@ void NoteManager::load()
                 "<ul>"
                 "<li>直接输入，内容会自动保存</li>"
                 "<li>Ctrl+B / Ctrl+I / Ctrl+U 加粗、斜体、下划线</li>"
-                "<li>底部工具栏可切换标题、列表、待办、链接和图片</li>"
+                "<li>格式工具栏可切换标题、列表、待办、链接和图片</li>"
                 "</ul>"
                 "<p>完成后点顶栏 ✓ 入库，4 秒内可以撤销。</p>");
             note.plainText = QStringLiteral(
                 "欢迎使用 DNote\n"
                 "让重要的事，始终留在眼前。\n"
-                "常用操作：顶栏拖动、换色、新建、置顶、提醒、隐藏、入库。\n"
+                "常用操作：顶栏拖动、新建、置顶、入库，更多操作可换色、提醒、隐藏或收纳。\n"
                 "托盘菜单：显示/隐藏全部、便签库、偏好设置、退出。\n"
                 "全局快捷键：Alt+1 新建，Alt+2 显示全部，Alt+3 隐藏全部。\n"
-                "编辑：直接输入自动保存；Ctrl+B/I/U 加粗、斜体、下划线；底部工具栏可切换标题、列表、待办、链接和图片。\n"
+                "编辑：直接输入自动保存；Ctrl+B/I/U 加粗、斜体、下划线；格式工具栏可切换标题、列表、待办、链接和图片。\n"
                 "完成后点顶栏 ✓ 入库，4 秒内可以撤销。");
         }
         note.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
@@ -370,7 +370,7 @@ NoteWindow *NoteManager::createWindow(Note &note)
         const QRect anchor = window->geometry().adjusted(
             Theme::ShadowMargin, Theme::ShadowMargin,
             -Theme::ShadowMargin, -Theme::ShadowMargin);
-        m_toast->showMessage(QStringLiteral("已复制markdown格式到粘贴板"), QString(), anchor);
+        m_toast->showMessage(QStringLiteral("已复制为 Markdown"), QString(), anchor);
     });
     connect(window, &NoteWindow::newNoteRequested, this, [this] { showNewNoteDialog(); });
     connect(window, &NoteWindow::reminderChanged, this, [this](const QString &id, const QDateTime &dateTime) {

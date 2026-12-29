@@ -44,7 +44,7 @@ constexpr int NoteMinWidth = 440;       ///< Minimum content width.
 constexpr int NoteMinHeight = 380;      ///< Minimum content height.
 constexpr int ShadowMargin = 14;        ///< Transparent shadow border.
 constexpr int CornerRadius = 16;        ///< Card corner radius.
-constexpr int TopBarHeight = 60;        ///< Note top bar height.
+constexpr int TopBarHeight = 40;        ///< Note top bar height.
 constexpr int ToolBarHeight = 50;       ///< Editor toolbar height.
 
 /**
