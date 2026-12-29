@@ -444,13 +444,20 @@ DockEdge DockRail::edgeAt(const QPoint &globalPosition, const QRect &available, 
 DockEdge DockRail::edgeAt(const QRect &window, const QPoint &globalPosition,
                           const QRect &available, int margin)
 {
-    int left = std::abs(globalPosition.x() - available.left());
-    int right = std::abs(available.right() - globalPosition.x());
-    int top = std::abs(globalPosition.y() - available.top());
-    if (window.isValid() && available.intersects(window)) {
-        left = std::min(left, std::abs(window.left() - available.left()));
-        right = std::min(right, std::abs(available.right() - window.right()));
-        top = std::min(top, std::abs(window.top() - available.top()));
+    int left = std::max(0, globalPosition.x() - available.left());
+    int right = std::max(0, available.right() - globalPosition.x());
+    int top = std::max(0, globalPosition.y() - available.top());
+    if (available.intersects(window)) {
+        if (top <= margin)
+            return DockEdge::Top;
+        left = std::min(left, std::max(0, window.left() - available.left()));
+        right = std::min(right, std::max(0, available.right() - window.right()));
+        // At a corner the side wins unless the pointer itself reaches the top.
+        if (left <= margin && right <= margin)
+            return globalPosition.x() < available.center().x() ? DockEdge::Left : DockEdge::Right;
+        if (left <= margin || right <= margin)
+            return left <= margin ? DockEdge::Left : DockEdge::Right;
+        top = std::min(top, std::max(0, window.top() - available.top()));
     }
 
     int best = margin + 1;

@@ -37,6 +37,12 @@ private slots:
                  DockEdge::Top);
         QCOMPARE(DockRail::edgeAt(QRect(400, 300, 380, 240), cursorInside, available),
                  DockEdge::None);
+        QCOMPARE(DockRail::edgeAt(QRect(-80, 250, 380, 240), cursorInside, available),
+                 DockEdge::Left);
+        QCOMPARE(DockRail::edgeAt(QRect(990, 0, 380, 240), QPoint(1050, 80), available),
+                 DockEdge::Right);
+        QCOMPARE(DockRail::edgeAt(QRect(990, 0, 380, 240), QPoint(1050, 55), available),
+                 DockEdge::Top);
         // A window on another screen must not dock just because the cursor is
         // near this screen's edge.
         QCOMPARE(DockRail::edgeAt(QRect(2000, 300, 380, 240), cursorInside, available),

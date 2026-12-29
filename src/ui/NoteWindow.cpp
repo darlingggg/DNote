@@ -14,7 +14,6 @@
 #include <QClipboard>
 #include <QCloseEvent>
 #include <QColorDialog>
-#include <QCursor>
 #include <QDateTime>
 #include <QEnterEvent>
 #include <QFileDialog>
@@ -200,19 +199,25 @@ void NoteWindow::connectSignals()
         m_dragOffset = globalPosition - frameGeometry().topLeft();
     });
     connect(m_topBar, &NoteTopBar::dragMoved, this, [this](const QPoint &globalPosition) {
-        if (m_dragging) {
-            m_dragMoved = true;
-            move(globalPosition - m_dragOffset);
-        }
+        const QPoint target = globalPosition - m_dragOffset;
+        if (!m_dragging || (!m_dragMoved && (target - pos()).manhattanLength() < 4))
+            return;
+        m_dragMoved = true;
+        m_geometryTimer.stop();
+        move(target);
     });
-    connect(m_topBar, &NoteTopBar::dragFinished, this, [this] {
+    connect(m_topBar, &NoteTopBar::dragFinished, this, [this](const QPoint &globalPosition) {
         m_dragging = false;
-        snapToEdges();
-        m_note.geometry.moveTopLeft(geometry().topLeft());
-        m_geometryTimer.start();
-        if (m_dragMoved)
-            emit dragFinished(m_note.id, QCursor::pos());
+        if (!m_dragMoved)
+            return;
         m_dragMoved = false;
+        move(globalPosition - m_dragOffset);
+        // Decide docking before the wider alignment threshold snaps the window.
+        emit dragFinished(m_note.id, globalPosition);
+        if (isVisible()) {
+            snapToEdges(globalPosition);
+            m_geometryTimer.start();
+        }
     });
 
 #ifndef DNOTE_WEB_UI
@@ -699,7 +704,7 @@ void NoteWindow::moveEvent(QMoveEvent *event)
 {
     QWidget::moveEvent(event);
     m_note.geometry.moveTopLeft(geometry().topLeft());
-    if (isVisible())
+    if (isVisible() && !m_dragging)
         m_geometryTimer.start();
 }
 
@@ -942,9 +947,9 @@ void NoteWindow::showMoreMenu()
 
 #endif
 
-void NoteWindow::snapToEdges()
+void NoteWindow::snapToEdges(const QPoint &globalPosition)
 {
-    QScreen *screen = QGuiApplication::screenAt(QCursor::pos());
+    QScreen *screen = QGuiApplication::screenAt(globalPosition);
     if (!screen)
         screen = QGuiApplication::screenAt(frameGeometry().center());
     if (!screen)

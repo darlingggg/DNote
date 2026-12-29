@@ -245,7 +245,7 @@ void NoteTopBar::mouseReleaseEvent(QMouseEvent *event)
         m_dragging = false;
         releaseMouse();
         setCursor(Qt::OpenHandCursor);
-        emit dragFinished();
+        emit dragFinished(event->globalPosition().toPoint());
         event->accept();
         return;
     }

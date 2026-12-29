@@ -259,7 +259,7 @@ private:
     /**
      * @brief Snaps the visible card to screen edges after dragging.
      */
-    void snapToEdges();
+    void snapToEdges(const QPoint &globalPosition);
 
     /**
      * @brief Keeps the top bar visible and shows/hides editing chrome.

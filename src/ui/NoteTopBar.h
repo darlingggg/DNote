@@ -106,7 +106,7 @@ signals:
     /**
      * @brief Ends a window drag.
      */
-    void dragFinished();
+    void dragFinished(const QPoint &globalPosition);
 
 protected:
     /**
