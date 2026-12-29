@@ -264,8 +264,9 @@ private slots:
         auto *view = window.findChild<Platform::WebView *>();
         auto *more = window.findChild<QToolButton *>(QStringLiteral("noteActions"));
         QVERIFY(more);
-        QTRY_VERIFY_WITH_TIMEOUT(ready(view), 15000);
+        // The native title bar can be clicked before React finishes mounting.
         more->click();
+        QTRY_VERIFY_WITH_TIMEOUT(ready(view), 15000);
         QTRY_VERIFY(run(view, QStringLiteral("!!document.querySelector('.note-sheet')")).toBool());
         run(view, QStringLiteral("document.querySelectorAll('.paper-dot')[1].click()"));
         QTRY_COMPARE(window.snapshot().color, NoteColor::Mint);
@@ -281,6 +282,32 @@ private slots:
         QTRY_VERIFY(run(view, QStringLiteral("!!document.querySelector('.sheet-quick')")).toBool());
         run(view, QStringLiteral("document.querySelectorAll('.sheet-quick button')[1].click()"));
         QTRY_COMPARE(collapse.size(), 1);
+    }
+
+    void windowIsolation()
+    {
+        Note a, b;
+        a.id = QStringLiteral("first");
+        b.id = QStringLiteral("second");
+        a.contentHtml = QStringLiteral("<p>Alpha</p>");
+        b.contentHtml = QStringLiteral("<p>Bravo</p>");
+        auto first = std::make_unique<NoteWindow>(a);
+        NoteWindow second(b);
+        first->show();
+        second.show();
+        auto *left = first->findChild<Platform::WebView *>();
+        auto *right = second.findChild<Platform::WebView *>();
+        QTRY_VERIFY_WITH_TIMEOUT(ready(left) && ready(right), 15000);
+        QCOMPARE(run(left, QStringLiteral("document.querySelector('.tiptap').textContent")).toString(),
+                 QStringLiteral("Alpha"));
+        QCOMPARE(run(right, QStringLiteral("document.querySelector('.tiptap').textContent")).toString(),
+                 QStringLiteral("Bravo"));
+        first.reset();
+        second.findChild<QToolButton *>(QStringLiteral("noteActions"))->click();
+        QTRY_VERIFY(run(right, QStringLiteral("!!document.querySelector('.note-sheet')")).toBool());
+        run(right, QStringLiteral("document.querySelectorAll('.paper-dot')[2].click()"));
+        QTRY_COMPARE(second.snapshot().color, NoteColor::Blue);
+        QCOMPARE(second.snapshot().contentHtml, b.contentHtml);
     }
 
     void panels()

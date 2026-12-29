@@ -7,6 +7,7 @@
 #include <QLabel>
 #include <QPointer>
 #include <QVBoxLayout>
+#include <utility>
 
 WebSurface::WebSurface(QWidget *parent)
     : QObject(parent), view(Platform::WebView::create(parent))
@@ -27,7 +28,17 @@ WebSurface::WebSurface(QWidget *parent)
         view->layout()->addWidget(label);
     });
     connect(this, &WebSurface::message, this, [this](const QString &name, const QJsonObject &data) {
-        send({{"event", name}, {"data", data}});
+        const QJsonObject payload{{"event", name}, {"data", data}};
+        if (view->isPageReady()) {
+            send(payload);
+            return;
+        }
+        // Native controls are already interactive while the browser starts.
+        // Keep actions in order but retain only the latest panel/note state.
+        if (name == "refresh" || name == "state" || name == "status") {
+            pending.removeIf([&name](const QJsonObject &item) { return item.value("event") == name; });
+        }
+        pending.append(payload);
     });
 }
 
@@ -60,6 +71,9 @@ void WebSurface::receive(const QByteArray &bytes)
         return;
     if (command == "mounted") {
         view->setPageReady(true);
+        for (const auto &payload : std::as_const(pending))
+            send(payload);
+        pending.clear();
         return;
     }
     // A command can close a window or open a native modal dialog.
