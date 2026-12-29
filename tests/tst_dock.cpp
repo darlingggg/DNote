@@ -204,6 +204,42 @@ private slots:
                  QRect(313, 792, 208, 58));
     }
 
+    void taskProgressAcrossFormats()
+    {
+        Note note;
+        note.contentHtml = QStringLiteral(R"(<p data-checked="true">☑ 已完成</p>
+            <p data-checked="false">☐ <b>复核</b> A &amp; B</p>)");
+        DockTasks tasks = DockTasks::fromNote(note);
+        QCOMPARE(tasks.total, 2);
+        QCOMPARE(tasks.done, 1);
+        QCOMPARE(tasks.next, QStringLiteral("复核 A & B"));
+        DockPreview card;
+        card.setContent(QStringLiteral("发布清单"), QColor("#D8F6E5"), DockEdge::Left, tasks);
+        card.setProgress(1);
+        QCOMPARE(card.height(), 82);
+        const QImage image = card.grab().toImage();
+        QVERIFY(image.pixelColor(54, 40).green() > image.pixelColor(54, 40).red() + 60);
+        if (qEnvironmentVariableIsSet("DNOTE_PREVIEW"))
+            QVERIFY(image.save(QStringLiteral("dock-preview.png")));
+        card.setContent(QStringLiteral("正文"), QColor("#D8F6E5"), DockEdge::Left);
+        QCOMPARE(card.height(), 58);
+
+        note.contentHtml = QStringLiteral(R"(<ul><li data-type="taskItem" data-checked="false"><label>
+            <input type="checkbox"><span></span></label><div><p>整理资料</p><ul>
+            <li data-checked="true"><div><p>已归档</p></div></li></ul></div></li></ul>)");
+        tasks = DockTasks::fromNote(note);
+        QCOMPARE(tasks.total, 2);
+        QCOMPARE(tasks.done, 1);
+        QCOMPARE(tasks.next, QStringLiteral("整理资料"));
+
+        note.contentHtml.clear();
+        note.plainText = QStringLiteral("清单\n☑ 取件\n  ☐ 签字\n☐ 归档");
+        tasks = DockTasks::fromNote(note);
+        QCOMPARE(tasks.total, 3);
+        QCOMPARE(tasks.done, 1);
+        QCOMPARE(tasks.next, QStringLiteral("签字"));
+    }
+
     void previewContentNormalizesTextAndFallsBack()
     {
         DockPreview preview;

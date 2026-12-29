@@ -1231,6 +1231,7 @@ void NoteManager::rebuildDockRails()
         DockTab tab;
         tab.id = note.id;
         tab.title = note.displayTitle();
+        tab.tasks = DockTasks::fromNote(note);
         QString preview = note.plainText.simplified();
         if (preview.size() > 500)
             preview = preview.left(500);

@@ -13,7 +13,9 @@
 #include <QPainterPath>
 #include <QPropertyAnimation>
 #include <QRadialGradient>
+#include <QRegularExpression>
 #include <QScreen>
+#include <QTextDocumentFragment>
 #include <QShowEvent>
 #include <QTextLayout>
 #include <QTextLine>
@@ -33,6 +35,7 @@ constexpr int TabRound = 6;
 // Win branch dock preview geometry and styling.
 constexpr int PreviewWidth = 208;
 constexpr int PreviewHeight = 58;
+constexpr int TaskPreviewHeight = 82;
 constexpr int PreviewGap = 8;
 constexpr int PreviewRadius = 10;
 constexpr int PreviewHoverDelay = 210;
@@ -43,7 +46,6 @@ constexpr int PreviewMaxTextLength = 400;
 constexpr qreal CardLeft = 4;
 constexpr qreal CardTop = 3;
 constexpr qreal CardWidth = 200;
-constexpr qreal CardHeight = 50;
 constexpr qreal TextLeft = CardLeft + 23;
 constexpr qreal TextWidth = CardWidth - 33;
 constexpr qreal TextLineHeight = 16.8;
@@ -142,6 +144,49 @@ void paintLiquidGlassCapsule(QPainter &painter, const QRectF &frame, DockEdge ed
 
 } // namespace
 
+DockTasks DockTasks::fromNote(const Note &note)
+{
+    DockTasks tasks;
+    // Web snapshots use marked paragraphs or keep nested task list HTML.
+    // Only parse the first open item's label as rich text.
+    if (note.contentHtml.contains(QStringLiteral("data-checked"))) {
+        static const QRegularExpression item(QStringLiteral(
+            R"(<(?:li|p)\b[^>]*\bdata-checked=["'](true|false)["'][^>]*>)"));
+        auto matches = item.globalMatch(note.contentHtml);
+        while (matches.hasNext()) {
+            const auto match = matches.next();
+            ++tasks.total;
+            if (match.capturedView(1) == QStringLiteral("true")) {
+                ++tasks.done;
+            } else if (tasks.next.isEmpty()) {
+                const auto start = match.capturedEnd();
+                const auto end = note.contentHtml.indexOf(QStringLiteral("</p>"), start);
+                const auto label = note.contentHtml.mid(start, end < 0 ? 500 : end - start);
+                tasks.next = QTextDocumentFragment::fromHtml(label).toPlainText().simplified();
+                if (tasks.next.startsWith(QChar(0x2610)))
+                    tasks.next = tasks.next.mid(1).trimmed();
+            }
+        }
+        if (tasks.total)
+            return tasks;
+    }
+
+    // Older native notes have the checkbox in their plain text.
+    for (auto line : QStringView(note.plainText).tokenize(QLatin1Char('\n'))) {
+        line = line.trimmed();
+        if (line.startsWith(QStringLiteral("☑ "))) {
+            ++tasks.done;
+        } else if (line.startsWith(QStringLiteral("☐ "))) {
+            if (tasks.next.isEmpty())
+                tasks.next = line.mid(2).trimmed().toString();
+        } else {
+            continue;
+        }
+        ++tasks.total;
+    }
+    return tasks;
+}
+
 DockPreview::DockPreview(QWidget *parent)
     : QWidget(parent)
 {
@@ -176,8 +221,11 @@ void DockPreview::setProgress(qreal progress)
     update();
 }
 
-void DockPreview::setContent(const QString &preview, const QColor &paper, DockEdge edge)
+void DockPreview::setContent(const QString &preview, const QColor &paper, DockEdge edge,
+                             const DockTasks &tasks)
 {
+    m_tasks = tasks;
+    setFixedSize(PreviewWidth, tasks.total ? TaskPreviewHeight : PreviewHeight);
     QString normalized = preview.simplified();
     if (normalized.size() > PreviewMaxTextLength) {
         int cut = PreviewMaxTextLength;
@@ -284,7 +332,7 @@ void DockPreview::paintEvent(QPaintEvent *)
     const qreal progress = std::clamp(m_progress, 0.0, 1.0);
     painter.setOpacity(progress);
 
-    const QRectF card(CardLeft, CardTop, CardWidth, CardHeight);
+    const QRectF card(CardLeft, CardTop, CardWidth, height() - 8);
     const QRectF clipBase = card.adjusted(-5, -5, 5, 5).intersected(QRectF(rect()));
     QRectF reveal = clipBase;
     switch (m_edge) {
@@ -328,6 +376,29 @@ void DockPreview::paintEvent(QPaintEvent *)
 
     painter.setFont(m_font);
     painter.setPen(QColor(0x29, 0x2d, 0x36));
+    if (m_tasks.total) {
+        QFont title = m_font;
+        title.setWeight(QFont::DemiBold);
+        painter.setFont(title);
+        painter.drawText(QRectF(TextLeft, 10, TextWidth, 18), Qt::AlignVCenter,
+                         QFontMetrics(title).elidedText(previewText(), Qt::ElideRight, TextWidth));
+        painter.setFont(m_font);
+        const QString count = QStringLiteral("%1/%2").arg(m_tasks.done).arg(m_tasks.total);
+        const QFontMetrics metrics(m_font);
+        const qreal width = TextWidth - metrics.horizontalAdvance(count) - 10;
+        painter.drawText(QRectF(TextLeft, 31, TextWidth, 18), Qt::AlignVCenter | Qt::AlignRight, count);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(QColor(20, 40, 55, 30));
+        painter.drawRoundedRect(QRectF(TextLeft, 38, width, 5), 2.5, 2.5);
+        painter.setBrush(QColor(36, 157, 102));
+        painter.drawRoundedRect(QRectF(TextLeft, 38, width * m_tasks.done / m_tasks.total, 5), 2.5, 2.5);
+        painter.setPen(QColor(72, 79, 88));
+        const QString next = m_tasks.done == m_tasks.total ? QStringLiteral("待办已全部完成")
+                           : m_tasks.next.isEmpty() ? QStringLiteral("未命名待办") : m_tasks.next;
+        painter.drawText(QRectF(TextLeft, 51, TextWidth, 18), Qt::AlignVCenter,
+                         metrics.elidedText(next, Qt::ElideRight, TextWidth));
+        return;
+    }
     const QFontMetricsF metrics(m_font);
     qreal y = card.top() + 7.0
         + (card.height() - 14.0 - m_lines.size() * TextLineHeight) / 2.0;
@@ -415,9 +486,9 @@ QRect DockRail::railGeometry(const QRect &available, DockEdge edge, int count)
 }
 
 QRect DockRail::previewGeometry(const QRect &railRect, const QRect &tabRect,
-                                DockEdge edge, const QRect &available)
+                                DockEdge edge, const QRect &available, bool withTasks)
 {
-    const QSize size(PreviewWidth, PreviewHeight);
+    const QSize size(PreviewWidth, withTasks ? TaskPreviewHeight : PreviewHeight);
     const QPoint center = tabRect.center();
     int x = railRect.left();
     int y = railRect.top();
@@ -516,6 +587,24 @@ void DockRail::paintEvent(QPaintEvent *)
         painter.setPen(QPen(QColor(0, 0, 0, 40), m_hoverIndex == i ? 1.4 : 1.0));
         painter.setBrush(paper);
         painter.drawRoundedRect(rect, TabRound, TabRound);
+        if (tab.tasks.total) {
+            const bool horizontal = m_edge == DockEdge::Top;
+            QRectF track(0, 0, horizontal ? 16 : 3, horizontal ? 3 : 16);
+            track.moveCenter(QRectF(rect).center());
+            QColor ink = tab.ink;
+            ink.setAlpha(45);
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(ink);
+            painter.drawRoundedRect(track, 1.5, 1.5);
+            const qreal fraction = qreal(tab.tasks.done) / tab.tasks.total;
+            if (horizontal)
+                track.setWidth(track.width() * fraction);
+            else
+                track.setTop(track.bottom() - track.height() * fraction);
+            ink.setAlpha(185);
+            painter.setBrush(ink);
+            painter.drawRoundedRect(track, 1.5, 1.5);
+        }
     }
 }
 
@@ -694,9 +783,9 @@ void DockRail::showPreviewForHover()
         screen = QGuiApplication::primaryScreen();
     const QRect available = screen ? screen->availableGeometry() : railRect;
 
-    const QString text = tab.preview.isEmpty() ? tab.title : tab.preview;
-    preview->setContent(text, tab.paper, m_edge);
-    preview->setGeometry(previewGeometry(railRect, globalTab, m_edge, available));
+    const QString text = tab.tasks.total || tab.preview.isEmpty() ? tab.title : tab.preview;
+    preview->setContent(text, tab.paper, m_edge, tab.tasks);
+    preview->setGeometry(previewGeometry(railRect, globalTab, m_edge, available, tab.tasks.total > 0));
     preview->animateIn();
     preview->raise();
 }

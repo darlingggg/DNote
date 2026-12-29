@@ -17,6 +17,14 @@ class QPropertyAnimation;
 class QShowEvent;
 class QTimer;
 
+struct DockTasks {
+    int done = 0;
+    int total = 0;
+    QString next;
+
+    static DockTasks fromNote(const Note &note);
+};
+
 /**
  * @brief One tab on a dock rail.
  */
@@ -26,6 +34,7 @@ struct DockTab {
     QString preview; ///< Full plain-text preview shown in the hover card.
     QColor paper;    ///< Tab background.
     QColor ink;      ///< Accent color.
+    DockTasks tasks;
 };
 
 /**
@@ -57,7 +66,8 @@ public:
     /**
      * @brief Sets the text, paper color and rail edge of the preview.
      */
-    void setContent(const QString &preview, const QColor &paper, DockEdge edge);
+    void setContent(const QString &preview, const QColor &paper, DockEdge edge,
+                    const DockTasks &tasks = {});
 
     /**
      * @brief Returns the display text, falling back to 空白便签.
@@ -106,6 +116,7 @@ private:
      */
     void rebuildLines();
 
+    DockTasks m_tasks;
     QString m_text;
     QColor m_paper;
     DockEdge m_edge = DockEdge::None;
@@ -169,7 +180,7 @@ public:
      * @param available Screen work area in global coordinates.
      */
     static QRect previewGeometry(const QRect &railRect, const QRect &tabRect,
-                                 DockEdge edge, const QRect &available);
+                                 DockEdge edge, const QRect &available, bool withTasks = false);
 
     /**
      * @brief Returns the edge a global point is close to, or None.
