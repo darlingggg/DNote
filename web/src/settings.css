@@ -1,0 +1,30 @@
+.settings { position: relative; display: block; overflow: hidden; }
+.settings-index, .settings-detail { transition: transform .32s var(--push); }
+.settings-detail { position: absolute; inset: 0; padding: 3px; overflow: auto; background: #f6f7fa; touch-action: pan-y; }
+.detail-title { display: grid; place-items: center; position: relative; height: 40px; margin-bottom: 9px; }
+.settings .detail-title .back { position: absolute; left: 0; gap: 0; padding-left: 0; font-size: 14px; }
+.back svg { width: 21px; height: 21px; }
+.settings-index button, .settings section > * { width: 100%; display: flex; align-items: center; gap: 14px; padding: 0 18px; height: 87px; text-align: left; }
+.settings-index button + button, .settings section > * + * { border-top: 1px solid #edeef2; }
+.settings-index button:hover { background: #f4f7fc; }
+.settings-index button > svg { margin-left: auto; color: #9198a6; }
+.settings-index small { display: block; margin-top: 5px; }
+.settings strong { font-size: 14px; font-weight: 600; }
+.settings-icon { display: grid; place-items: center; width: 37px; height: 37px; border-radius: 11px; background: linear-gradient(#7793ae,#526884); box-shadow: inset 0 1px 2px #ffffff70, 0 2px 4px #25324214; color: white; }
+.settings-icon svg { width: 21px; height: 21px; }
+.settings-index button:nth-child(2) .settings-icon { background: linear-gradient(#9685ef,#665ac3); }
+.settings-index button:last-child .settings-icon { background: linear-gradient(#54aaf6,#226cd5); }
+.settings .back, .settings .system-button { display: flex; gap: 5px; align-items: center; border-radius: 8px; padding: 7px 10px; color: var(--accent); }
+.settings .system-button { background: #eaf1fd; font-size: 12px; max-width: 54%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.settings .back:hover, .settings .system-button:hover { background: #dfebfd; }
+.settings section > * { height: 62px; gap: 8px; }
+.settings section strong { flex: 1; font-size: 13px; font-weight: 500; }
+.settings section svg { color: #747c88; }
+.settings p { margin: 12px 6px 17px; }
+.settings label, .settings input { cursor: pointer; }
+.settings input { appearance: none; flex: none; width: 43px; height: 26px; background: #d1d1d6; border-radius: 20px; padding: 2px; transition: background .18s; }
+.settings input:checked { background: #32c765; }
+.settings input::after { content: ''; display: block; background: white; box-shadow: 0 1px 3px #0003; border-radius: 50%; width: 22px; height: 22px; transition: transform .24s var(--spring), width .16s; }
+.settings input:checked::after { transform: translateX(17px); }
+.settings input:active::after { width: 26px; }
+.settings input:active:checked::after { transform: translateX(13px); }
