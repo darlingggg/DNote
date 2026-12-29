@@ -5813,6 +5813,53 @@ void NoteEditor::contextMenuEvent(QContextMenuEvent *event)
     menu.exec(event->globalPos());
 }
 
+QMimeData *NoteEditor::createMimeDataFromSelection() const
+{
+    // Qt lazily renders its private selection object even after setText().
+    // Materialize the formats once so all consumers see the same payload.
+    QScopedPointer<QMimeData> original(QTextEdit::createMimeDataFromSelection());
+    auto *data = new QMimeData;
+    for (const QString &type : original->formats())
+        data->setData(type, original->data(type));
+    const QTextCursor selection = textCursor();
+    if (!selection.hasComplexSelection()) {
+        QStringList lines;
+        for (QTextBlock block = document()->findBlock(selection.selectionStart());
+             block.isValid() && block.position() <= selection.selectionEnd(); block = block.next()) {
+            const int start = std::max(0, selection.selectionStart() - block.position());
+            const int end = std::min(int(block.text().size()), selection.selectionEnd() - block.position());
+            QString line = block.text().mid(start, end - start);
+            // HTML editors represent an empty paragraph with one placeholder BR.
+            if (block.text() == QString(QChar::LineSeparator))
+                line.clear();
+            lines.append(line.replace(QChar::LineSeparator, QLatin1Char('\n'))
+                             .replace(QChar::Nbsp, QLatin1Char(' ')));
+        }
+        data->setText(lines.join(QLatin1Char('\n')));
+    }
+    if (data->hasHtml()) {
+        QString html = data->html();
+        // Scope layout changes to block styles. Code and other text stay literal.
+        static const QRegularExpression blocks(QStringLiteral(R"re(<(?:p|h[1-6]|li|pre) style="[^"]*")re"));
+        static const QRegularExpression layout(
+            QStringLiteral(R"((?:margin-(?:top|bottom)|line-height|-qt-line-height-type):[^;"]*;)"));
+        auto matches = blocks.globalMatch(html);
+        QString compact;
+        qsizetype offset = 0;
+        while (matches.hasNext()) {
+            const auto match = matches.next();
+            compact += html.mid(offset, match.capturedStart() - offset);
+            QString tag = match.captured();
+            tag.remove(layout);
+            tag.insert(tag.size() - 1, QStringLiteral("margin-top:0;margin-bottom:0;"));
+            compact += tag;
+            offset = match.capturedEnd();
+        }
+        data->setHtml(compact + html.mid(offset));
+    }
+    return data;
+}
+
 void NoteEditor::insertFromMimeData(const QMimeData *source)
 {
     if (source->hasImage()) {

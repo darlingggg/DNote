@@ -480,6 +480,7 @@ protected:
      * @brief Routes pasted images and image files to the controller.
      */
     void insertFromMimeData(const QMimeData *source) override;
+    QMimeData *createMimeDataFromSelection() const override;
 
     /**
      * @brief Accepts image and URL drops.

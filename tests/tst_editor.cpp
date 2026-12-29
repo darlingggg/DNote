@@ -89,6 +89,21 @@ class TestNoteEditor : public QObject
 {
     Q_OBJECT
 private slots:
+    void copyPreservesIntentionalLineBreaks()
+    {
+        NoteEditor editor;
+        editor.loadHtml(QStringLiteral("<p>开头<b>一</b></p><p>二<br/>三</p><p><br/></p><p>四结尾</p>"));
+        QTextCursor cursor(editor.document());
+        cursor.setPosition(2);
+        cursor.setPosition(editor.document()->characterCount() - 3, QTextCursor::KeepAnchor);
+        editor.setTextCursor(cursor);
+        editor.copy();
+        const auto *mime = QApplication::clipboard()->mimeData();
+        QCOMPARE(mime->text(), QStringLiteral("一\n二\n三\n\n四"));
+        QVERIFY(mime->html().contains(QStringLiteral("font-weight:700")));
+        QVERIFY(mime->html().contains(QStringLiteral("margin-bottom:0;")));
+    }
+
     void loadAndRoundTrip()
     {
         NoteEditor editor;
