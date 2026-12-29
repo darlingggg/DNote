@@ -101,6 +101,7 @@ target_link_libraries(dnote_model PUBLIC dnote_util Qt6::Core Qt6::Gui Qt6::Sql)
 add_library(dnote_widgets STATIC
     src/controller/MarkdownTransfer.cpp
     src/ui/ColorDot.cpp
+    src/ui/DeleteZone.cpp
     src/ui/DockRail.cpp
     src/ui/ExportSelectionDialog.cpp
     src/ui/IconButton.cpp

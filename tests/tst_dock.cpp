@@ -1,6 +1,7 @@
 #include <QtTest>
 
 #include "DockRail.h"
+#include "DeleteZone.h"
 
 #include <QApplication>
 #include <QImage>
@@ -12,6 +13,24 @@ class TestDock : public QObject
 {
     Q_OBJECT
 private slots:
+    void bottomDeleteZoneUsesPaperAndWorkArea()
+    {
+        const QRect screen(-1600, 60, 1600, 900);
+        QRect paper(-1000, 659, 400, 300);
+        auto placement = DeleteZone::placement(paper, screen);
+        QCOMPARE(placement.zone, QRect(-1280, 784, 960, 176));
+        QVERIFY(!placement.hovered);
+        paper.translate(0, 1);
+        placement = DeleteZone::placement(paper, screen);
+        QVERIFY(placement.hovered);
+        paper.translate(241, 90);
+        placement = DeleteZone::placement(paper, screen);
+        QVERIFY(!placement.hovered);
+        QCOMPARE(placement.position, QPoint(-759, 660));
+        QVERIFY(!DeleteZone::placement(paper, {}).hovered);
+        QVERIFY(!DeleteZone::placement(QRect(0, 0, 600, 800), QRect(0, 0, 600, 400)).hovered);
+    }
+
     void edgeHitTest()
     {
         const QRect available(100, 50, 1000, 800);
