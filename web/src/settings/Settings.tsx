@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import { Archive, ChevronLeft, ChevronRight, Database, FolderOpen, Keyboard, PanelRightClose, RotateCcw,
   SlidersHorizontal, StickyNote, Type } from 'lucide-react'
-import { useHorizontalDrag } from './shared/gestures'
-import { host } from './bridge/host'
-import { usePanel } from './shared/panel'
-import { ToolButton } from './shared/ui'
+import { useHorizontalDrag } from '../shared/gestures'
+import { host } from '../bridge/host'
+import { usePanel } from '../shared/panel'
+import { ToolButton } from '../shared/ui'
+import './settings.css'
 
 export interface SettingsData { page: 'settings'; font: string; dock: boolean; counts: string; active: number; stored: number }
 

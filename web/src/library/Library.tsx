@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Archive, ChevronDown, ChevronRight, Folder, FolderOpen, Inbox, Layers, Search, StickyNote, Trash2, X } from 'lucide-react'
-import { usePanel } from './shared/panel'
-import { host } from './bridge/host'
-import { useHorizontalDrag } from './shared/gestures'
-import { ToolButton } from './shared/ui'
+import { usePanel } from '../shared/panel'
+import { host } from '../bridge/host'
+import { useHorizontalDrag } from '../shared/gestures'
+import { ToolButton } from '../shared/ui'
+import './library.css'
 
 type Row = { id: string; title: string; text: string; color: string; folder: string; updated: number; stored: boolean }
 export interface LibraryData { page: 'library'; rows: Row[] }

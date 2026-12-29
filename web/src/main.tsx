@@ -11,14 +11,11 @@ import { MotionLayer } from './shared/motion'
 import { clipboard, importPictures, openDocument, saveImage, snapshot, type DocumentData } from './document'
 import { findInNote } from './find'
 import { host } from './bridge/host'
-import { Library, type LibraryData } from './library'
-import { Settings, type SettingsData } from './settings'
-import { NoteActions, type NoteState } from './note-actions'
 import './style.css'
 import './note-actions.css'
-import './shared/panel.css'
-import './library.css'
-import './settings.css'
+import { Library, type LibraryData } from './library/Library'
+import { Settings, type SettingsData } from './settings/Settings'
+import { NoteActions, type NoteState } from './note-actions'
 
 type Note = DocumentData & NoteState
 type LinkForm = { href: string; text: string; from: number; to: number }

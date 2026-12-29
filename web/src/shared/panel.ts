@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { host } from '../bridge/host'
+import './panel.css'
 
 export function usePanel<T>(initial: T) {
   const [state, setState] = useState(initial)
