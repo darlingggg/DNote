@@ -106,56 +106,49 @@ Copy-Item (Join-Path $root "README.md") (Join-Path $packageDir "README.md")
 Copy-Item (Join-Path $root "docs\README.md") (Join-Path $packageDir "docs\README.md")
 Copy-Item (Join-Path $root "docs\licenses") (Join-Path $packageDir "docs\licenses") -Recurse
 
-$deployArgs = @(
-    "--release",
-    "--no-system-d3d-compiler",
-    "--compiler-runtime",
-    $targetExe
-)
-
-# windeployqt --compiler-runtime needs VCINSTALLDIR to locate the CRT; derive
-# it from vswhere when the script was not started from a VS developer shell.
-$vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
-$vsPath = $null
-if (Test-Path $vswhere) {
-    $vsPath = (& $vswhere -latest -products * -property installationPath |
-        Select-Object -First 1)
-    if ($vsPath) {
-        $vsPath = $vsPath.Trim()
-    }
+# Deploy the app-local CRT below. Extracting a ZIP would never run vc_redist.
+$deployArgs = @("--release", "--no-system-d3d-compiler", "--no-compiler-runtime")
+$deployHelp = & $windeployqt --help | Out-String
+if ($deployHelp.Contains("--no-system-dxc-compiler")) {
+    $deployArgs += "--no-system-dxc-compiler"
 }
-$savedVcInstallDir = $env:VCINSTALLDIR
-try {
-    if (-not $env:VCINSTALLDIR -and $vsPath) {
-        $env:VCINSTALLDIR = Join-Path $vsPath "VC\"
-    }
-    Invoke-Native $windeployqt $deployArgs
-} finally {
-    $env:VCINSTALLDIR = $savedVcInstallDir
+if ($deployHelp.Contains("--skip-plugin-types")) {
+    $deployArgs += @("--skip-plugin-types", "position,qmltooling")
 }
+$deployArgs += $targetExe
+Invoke-Native $windeployqt $deployArgs
 
-# Fall back to copying the MSVC CRT directly when windeployqt could not find
-# it (for example, when vswhere is unavailable).
-$needsRuntime = -not (Test-Path (Join-Path $packageDir "vcruntime140.dll"))
-if ($needsRuntime -and $vsPath) {
-    $redistRoot = Join-Path $vsPath "VC\Redist\MSVC"
-    if (Test-Path $redistRoot) {
-        $crtSource = Get-ChildItem $redistRoot -Directory |
-            Where-Object {
-                Test-Path (Join-Path $_.FullName "x64\Microsoft.VC143.CRT")
-            } |
-            Sort-Object Name -Descending |
+$vcRoot = $env:VCINSTALLDIR
+if (-not $vcRoot) {
+    $vswhere = Join-Path ([Environment]::GetFolderPath("ProgramFilesX86")) "Microsoft Visual Studio\Installer\vswhere.exe"
+    if (Test-Path $vswhere) {
+        $vsPath = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath |
             Select-Object -First 1
-        if ($crtSource) {
-            $crtDir = Join-Path $crtSource.FullName "x64\Microsoft.VC143.CRT"
-            Get-ChildItem $crtDir -Filter "*.dll" |
-                Copy-Item -Destination $packageDir -Force
-        }
+        if ($vsPath) { $vcRoot = Join-Path $vsPath "VC" }
     }
 }
-if (-not (Test-Path (Join-Path $packageDir "vcruntime140.dll"))) {
-    Write-Warning "MSVC runtime DLLs were not found; the target machine needs the Visual C++ Redistributable."
-}
+if (-not $vcRoot) { throw "Cannot locate MSVC. Run from the VS 2022 x64 developer shell." }
+$crt = Get-ChildItem -LiteralPath (Join-Path $vcRoot "Redist\MSVC") -Directory |
+    Where-Object { $_.Name -match '^\d+\.\d+\.\d+$' } |
+    Sort-Object { [version]$_.Name } -Descending |
+    ForEach-Object { Join-Path $_.FullName "x64\Microsoft.VC143.CRT" } |
+    Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+if (-not $crt) { throw "MSVC 2022 x64 redistributable DLLs missing under $vcRoot." }
+Get-ChildItem -LiteralPath $crt -Filter "*.dll" -File | Copy-Item -Destination $packageDir
+
+# Qt may copy all Chromium locales even when --translations is specified.
+$locales = Join-Path $packageDir "translations\qtwebengine_locales"
+Get-ChildItem -LiteralPath $locales -File -Filter "*.pak" |
+    Where-Object { $_.BaseName -notin @("en-US", "en-GB", "zh-CN", "zh-TW") } |
+    Remove-Item
+Get-ChildItem -LiteralPath (Join-Path $packageDir "translations") -File -Filter "qt_*.qm" |
+    Where-Object { $_.BaseName -notin @("qt_en", "qt_zh_CN", "qt_zh_TW") } |
+    Remove-Item
+Get-ChildItem -LiteralPath (Join-Path $packageDir "sqldrivers") -File -Filter "*.dll" |
+    Where-Object { $_.Name -ne "qsqlite.dll" } | Remove-Item
+# The embedded offline pages do not expose Chromium DevTools.
+$devtools = Join-Path $packageDir "resources\qtwebengine_devtools_resources.pak"
+if (Test-Path -LiteralPath $devtools) { Remove-Item -LiteralPath $devtools }
 
 # Keep the offscreen platform plugin available for headless smoke checks and
 # make plugin lookup deterministic regardless of the caller's environment.
@@ -173,6 +166,11 @@ Plugins = .
 
 $requiredFiles = @(
     $targetExe,
+    (Join-Path $packageDir "msvcp140.dll"),
+    (Join-Path $packageDir "vcruntime140.dll"),
+    (Join-Path $packageDir "vcruntime140_1.dll"),
+    (Join-Path $locales "en-US.pak"),
+    (Join-Path $locales "zh-CN.pak"),
     (Join-Path $packageDir "platforms\qwindows.dll"),
     (Join-Path $packageDir "imageformats\qwebp.dll"),
     (Join-Path $packageDir "Qt6WebEngineWidgets.dll"),
