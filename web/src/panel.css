@@ -1,4 +1,4 @@
-.panel { --muted: #737987; --line: #e3e5ec; --accent: var(--ios-blue); display: flex; height: 100%; padding: 3px; color: #21252d; user-select: none; }
+.panel { background: #f6f7fa; --muted: #737987; --line: #e3e5ec; --accent: var(--ios-blue); display: flex; height: 100%; padding: 3px; color: #21252d; user-select: none; }
 .panel button { background: transparent; border: 0; padding: 0; transition: background .14s ease, color .14s ease; }
 .panel button:focus-visible { outline-offset: -2px; }
 .panel small, .panel p, .entry time { font-size: 12px; color: var(--muted); }

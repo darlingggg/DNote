@@ -15,6 +15,7 @@ import { NodeSelection, PluginKey } from '@tiptap/pm/state'
 import { Suggestion } from '@tiptap/suggestion'
 import { TableKit } from '@tiptap/extension-table'
 import TextAlign from '@tiptap/extension-text-align'
+import { Find } from './find'
 import { host } from './host'
 import { managedImage } from './document'
 
@@ -68,6 +69,7 @@ export const slashKey = new PluginKey<{ active: boolean; query: string; range: {
 
 export function extensions(editLink: () => void, openInsert: () => void) {
   return [
+    Find,
     StarterKit.configure({
       heading: { levels: [...headingLevels] },
       codeBlock: false,

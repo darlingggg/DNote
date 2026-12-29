@@ -9,6 +9,7 @@ import { FormatBar } from './format'
 import { ToolButton, Tooltips } from './ui'
 import { MotionLayer } from './motion'
 import { clipboard, importPictures, openDocument, saveImage, snapshot, type DocumentData } from './document'
+import { findInNote } from './find'
 import { host } from './host'
 import { Library, type LibraryData } from './library'
 import { Settings, type SettingsData } from './settings'
@@ -129,7 +130,7 @@ function StickyNote({ initial }: { initial: Note }) {
       else if (e.key === 'Escape') {
         if (link) setLink(null)
         else if (menu) { setMenu(null); if (editor?.isEditable) editor.commands.focus() }
-        else if (find !== null) { setFind(null); host.command('find') }
+        else if (find !== null) { setFind(null); findInNote(editor, '') }
         else if (editor && slashKey.getState(editor.state)?.active) exitSuggestion(editor.view, slashKey)
         else host.command('collapse')
       } else return
@@ -192,11 +193,11 @@ function StickyNote({ initial }: { initial: Note }) {
     <MotionLayer>{menu === 'actions' && <NoteActions note={note} close={() => setMenu(null)} copy={copyMarkdown} />}</MotionLayer>
     {find !== null && <div className="find">
       <input autoFocus placeholder="查找当前便签" aria-label="查找当前便签" value={find}
-        onChange={e => { setFind(e.target.value); host.command('find', e.target.value) }}
-        onKeyDown={e => { if (e.key === 'Enter') host.command(e.shiftKey ? 'previous' : 'find', find) }} />
-      <ToolButton label="上一处" onClick={() => host.command('previous', find)}><ChevronUp /></ToolButton>
-      <ToolButton label="下一处" onClick={() => host.command('find', find)}><ChevronDown /></ToolButton>
-      <ToolButton label="关闭查找" onClick={() => { setFind(null); host.command('find') }}><X /></ToolButton>
+        onChange={e => { setFind(e.target.value); findInNote(editor, e.target.value) }}
+        onKeyDown={e => { if (e.key === 'Enter') findInNote(editor, find, e.shiftKey ? -1 : 1) }} />
+      <ToolButton label="上一处" onClick={() => findInNote(editor, find, -1)}><ChevronUp /></ToolButton>
+      <ToolButton label="下一处" onClick={() => findInNote(editor, find, 1)}><ChevronDown /></ToolButton>
+      <ToolButton label="关闭查找" onClick={() => { setFind(null); findInNote(editor, '') }}><X /></ToolButton>
     </div>}
     <div className="note-body" style={{ fontFamily: family }}
       onPointerDown={() => {

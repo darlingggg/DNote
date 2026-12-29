@@ -15,7 +15,6 @@
 #include <QFileInfo>
 #include <QImageReader>
 #include <QJsonArray>
-#include <QWebEngineView>
 
 QJsonObject NoteWindow::webState() const
 {
@@ -121,9 +120,6 @@ QJsonObject NoteWindow::webRequest(const QString &command, const QJsonObject &ar
     } else if (command == "markdown") {
         QApplication::clipboard()->setText(value);
         emit markdownCopied();
-    } else if (command == "find" || command == "previous") {
-        m_web->view->findText(value, command == "previous" ? QWebEnginePage::FindBackward
-                                                           : QWebEnginePage::FindFlags());
     } else if (command == "link") {
         const QUrl url(value, QUrl::StrictMode);
         if (url.isValid() && (url.scheme() == "https" || url.scheme() == "http" || url.scheme() == "mailto"))
