@@ -128,6 +128,22 @@ powershell -ExecutionPolicy Bypass -File .\scripts\package-windows.ps1 -QtPrefix
 
 目录中包含 `DNote.exe`、Qt DLL、`platforms/qwindows.dll`、`sqldrivers/qsqlite.dll`、Qt WebEngine DLL、`QtWebEngineProcess.exe`、`resources/`、`translations/qtwebengine_locales/`、`docs/README.md`、`README.md` 和 `docs/licenses/`。解压后可直接运行 `DNote.exe`，无需安装 Qt。加 `-SkipTests` 可跳过 `ctest`（仍会执行 smoke 检查）。
 
+### Windows 离线安装包
+
+便携包和安装包共用同一份 Release 目录。脚本随应用提供 MSVC 2022 运行库 DLL，保留中文和英文界面资源、QSQLITE、图片插件和 WebEngine 运行时。其他语言使用英文回退。发布包省去独立的 VC++ 安装程序、Chromium 开发工具资源及未使用的插件。构建时需要安装 MSVC 2022 x64 可再发行 DLL。
+
+安装 NSIS 3 并将 `makensis.exe` 加入 PATH。用上一步的便携目录执行以下命令，若目录或版本改变请相应替换。也可在第一条脚本命令中用 `-MakeNsis` 指定编译器路径。
+
+```powershell
+$package = "dist\DNote-0.6.52-windows-x64"
+powershell -NoProfile -File .\scripts\build-installer.ps1 -PackageDir $package
+powershell -NoProfile -File .\scripts\test-installer.ps1 -PackageDir $package
+```
+
+输出文件为便携目录同级的 `DNote-<版本>-windows-x64-setup.exe`，采用 LZMA 整体压缩。默认安装到当前用户的 `%LOCALAPPDATA%\Programs\DNotePure`，添加开始菜单入口并支持在 Windows 设置中卸载。安装或卸载前请先退出正在运行的应用。卸载保留本地便签、附件与偏好设置。
+
+验证脚本在临时目录执行静默安装，跳过开始菜单和卸载注册，逐个校验文件哈希，离线运行冒烟测试，再验证卸载仅删除安装文件。
+
 ## 数据位置
 
 ### Linux

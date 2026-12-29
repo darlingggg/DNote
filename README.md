@@ -26,4 +26,4 @@ cmake --build build-win --config Debug
 .\build-win\Debug\DNote.exe
 ```
 
-功能说明、测试、Linux deb 打包、Windows 便携包、数据位置和平台差异见 [docs/README.md](docs/README.md)。
+功能说明、测试、Linux deb 打包、Windows 便携包与 NSIS 离线安装包、数据位置和平台差异见 [docs/README.md](docs/README.md)。
