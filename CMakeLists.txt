@@ -16,16 +16,21 @@ configure_file(
     @ONLY
 )
 
+option(DNOTE_WEB_UI "Embed the offline React UI with Qt WebEngine" ON)
 set(DNOTE_QT_COMPONENTS Widgets Gui Core Network Sql Svg Test)
+if(DNOTE_WEB_UI)
+    list(APPEND DNOTE_QT_COMPONENTS WebEngineWidgets WebChannel)
+endif()
 if(UNIX AND NOT APPLE)
     list(APPEND DNOTE_QT_COMPONENTS DBus)
     find_package(X11 REQUIRED)
+    set(DNOTE_QT_MIN 6.4.2)
 elseif(WIN32)
-    # Windows has no X11/D-Bus; desktop integration uses Win32 and Qt APIs.
+    set(DNOTE_QT_MIN 6.5)
 else()
     message(FATAL_ERROR "DNote currently supports Linux X11 and Windows only")
 endif()
-find_package(Qt6 6.5 REQUIRED COMPONENTS ${DNOTE_QT_COMPONENTS})
+find_package(Qt6 ${DNOTE_QT_MIN} REQUIRED COMPONENTS ${DNOTE_QT_COMPONENTS})
 
 set(DNOTE_INCLUDE_DIRS
     ${CMAKE_CURRENT_SOURCE_DIR}/src
@@ -94,47 +99,52 @@ add_library(dnote_model STATIC
 target_include_directories(dnote_model PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(dnote_model PUBLIC dnote_util Qt6::Core Qt6::Gui Qt6::Sql)
 
-add_executable(DNote
-    resources/dnote.qrc
-    src/main.cpp
-    src/app/AppController.cpp
-    src/app/SingleInstance.cpp
-    src/app/SmokeTest.cpp
-    src/app/TrayController.cpp
+# Sharing this target also keeps Markdown import/export and the native editor
+# tests on exactly the same rich-text implementation.
+add_library(dnote_widgets STATIC
     src/controller/MarkdownTransfer.cpp
-    src/controller/NoteManager.cpp
-    src/ui/LibraryWindow.cpp
     src/ui/ColorDot.cpp
     src/ui/DockRail.cpp
-    src/ui/EditorToolBar.cpp
     src/ui/ExportSelectionDialog.cpp
     src/ui/IconButton.cpp
     src/ui/IconFactory.cpp
     src/ui/NewNoteLocationDialog.cpp
     src/ui/NoteEditor.cpp
-    src/ui/NoteTopBar.cpp
-    src/ui/NoteWindow.cpp
     src/ui/OverlayWindow.cpp
-    src/ui/PreferencesWindow.cpp
     src/ui/ReminderPopup.cpp
     src/ui/SlashMenu.cpp
     src/ui/Theme.cpp
     src/ui/Toast.cpp
     src/ui/TransferProgressDialog.cpp
 )
-target_link_libraries(DNote PRIVATE
-    dnote_platform
-    dnote_model
-    Qt6::Widgets
-    Qt6::Gui
-    Qt6::Core
-    Qt6::Network
-    Qt6::Svg
+target_include_directories(dnote_widgets PUBLIC ${DNOTE_INCLUDE_DIRS})
+target_link_libraries(dnote_widgets PUBLIC dnote_platform dnote_model Qt6::Svg)
+
+set(DNOTE_WINDOW_SOURCES
+    resources/dnote.qrc
+    src/controller/NoteManager.cpp
+    src/ui/LibraryWindow.cpp
+    src/ui/NoteWindow.cpp
+    src/ui/NoteTopBar.cpp
+    src/ui/PreferencesWindow.cpp
 )
-target_include_directories(DNote PRIVATE
-    ${DNOTE_INCLUDE_DIRS}
-    ${CMAKE_CURRENT_BINARY_DIR}/generated
+add_library(dnote_desktop OBJECT ${DNOTE_WINDOW_SOURCES})
+target_link_libraries(dnote_desktop PUBLIC dnote_widgets)
+if(DNOTE_WEB_UI)
+    include(cmake/WebUI.cmake)
+else()
+    target_sources(dnote_desktop PRIVATE src/ui/EditorToolBar.cpp)
+endif()
+
+add_executable(DNote
+    src/main.cpp
+    src/app/AppController.cpp
+    src/app/SingleInstance.cpp
+    src/app/SmokeTest.cpp
+    src/app/TrayController.cpp
 )
+target_link_libraries(DNote PRIVATE dnote_desktop Qt6::Network)
+target_include_directories(DNote PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/generated)
 if(WIN32)
     # Ship a GUI-subsystem executable so double-clicking DNote does not open a
     # console window; main.cpp reattaches to a parent terminal for CLI usage.
@@ -143,6 +153,14 @@ if(WIN32)
 endif()
 
 enable_testing()
+
+if(DNOTE_WEB_UI)
+    add_executable(tst_webui tests/tst_webui.cpp)
+    target_link_libraries(tst_webui PRIVATE dnote_desktop Qt6::Test)
+    add_test(NAME tst_webui COMMAND tst_webui)
+    set_tests_properties(tst_webui PROPERTIES TIMEOUT 60 ENVIRONMENT
+        "QT_QPA_PLATFORM=offscreen;QTWEBENGINE_CHROMIUM_FLAGS=--disable-gpu")
+endif()
 
 add_executable(tst_notestore tests/tst_notestore.cpp)
 target_link_libraries(tst_notestore PRIVATE dnote_model Qt6::Test)
@@ -164,30 +182,13 @@ target_link_libraries(tst_reminder PRIVATE dnote_model Qt6::Test)
 target_include_directories(tst_reminder PRIVATE ${DNOTE_INCLUDE_DIRS})
 add_test(NAME tst_reminder COMMAND tst_reminder)
 
-add_executable(tst_transfer tests/tst_transfer.cpp
-    resources/dnote.qrc
-    src/controller/MarkdownTransfer.cpp
-    src/ui/ExportSelectionDialog.cpp
-    src/ui/IconFactory.cpp
-    src/ui/NoteEditor.cpp
-    src/ui/SlashMenu.cpp
-    src/ui/Theme.cpp
-    src/ui/TransferProgressDialog.cpp
-)
-target_link_libraries(tst_transfer PRIVATE dnote_model Qt6::Widgets Qt6::Svg Qt6::Test)
-target_include_directories(tst_transfer PRIVATE ${DNOTE_INCLUDE_DIRS})
+add_executable(tst_transfer tests/tst_transfer.cpp resources/dnote.qrc)
+target_link_libraries(tst_transfer PRIVATE dnote_widgets Qt6::Test)
 add_test(NAME tst_transfer COMMAND tst_transfer)
 set_tests_properties(tst_transfer PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
-add_executable(tst_editor tests/tst_editor.cpp
-    resources/dnote.qrc
-    src/ui/IconFactory.cpp
-    src/ui/NoteEditor.cpp
-    src/ui/SlashMenu.cpp
-    src/ui/Theme.cpp
-)
-target_link_libraries(tst_editor PRIVATE dnote_model Qt6::Widgets Qt6::Svg Qt6::Test)
-target_include_directories(tst_editor PRIVATE ${DNOTE_INCLUDE_DIRS})
+add_executable(tst_editor tests/tst_editor.cpp resources/dnote.qrc)
+target_link_libraries(tst_editor PRIVATE dnote_widgets Qt6::Test)
 add_test(NAME tst_editor COMMAND tst_editor)
 set_tests_properties(tst_editor PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
@@ -198,37 +199,15 @@ target_link_libraries(tst_singleinstance PRIVATE Qt6::Core Qt6::Network Qt6::Tes
 target_include_directories(tst_singleinstance PRIVATE ${DNOTE_INCLUDE_DIRS})
 add_test(NAME tst_singleinstance COMMAND tst_singleinstance)
 
-add_executable(tst_notemanager tests/tst_notemanager.cpp
-    resources/dnote.qrc
-    src/controller/MarkdownTransfer.cpp
-    src/controller/NoteManager.cpp
-    src/ui/LibraryWindow.cpp
-    src/ui/ColorDot.cpp
-    src/ui/DockRail.cpp
-    src/ui/EditorToolBar.cpp
-    src/ui/ExportSelectionDialog.cpp
-    src/ui/IconButton.cpp
-    src/ui/IconFactory.cpp
-    src/ui/NewNoteLocationDialog.cpp
-    src/ui/NoteEditor.cpp
-    src/ui/NoteTopBar.cpp
-    src/ui/NoteWindow.cpp
-    src/ui/OverlayWindow.cpp
-    src/ui/PreferencesWindow.cpp
-    src/ui/ReminderPopup.cpp
-    src/ui/SlashMenu.cpp
-    src/ui/Theme.cpp
-    src/ui/Toast.cpp
-    src/ui/TransferProgressDialog.cpp
-)
-target_link_libraries(tst_notemanager PRIVATE
-    dnote_platform
-    dnote_model
-    Qt6::Widgets
-    Qt6::Svg
-    Qt6::Test
-)
-target_include_directories(tst_notemanager PRIVATE ${DNOTE_INCLUDE_DIRS})
+add_executable(tst_notemanager tests/tst_notemanager.cpp)
+# These tests exercise the legacy QWidget controls directly. The React
+# integration tests above link the production desktop including NoteManager.
+if(DNOTE_WEB_UI)
+    target_sources(tst_notemanager PRIVATE ${DNOTE_WINDOW_SOURCES} src/ui/EditorToolBar.cpp)
+    target_link_libraries(tst_notemanager PRIVATE dnote_widgets Qt6::Test)
+else()
+    target_link_libraries(tst_notemanager PRIVATE dnote_desktop Qt6::Test)
+endif()
 add_test(NAME tst_notemanager COMMAND tst_notemanager)
 set_tests_properties(tst_notemanager PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
@@ -245,19 +224,8 @@ if(UNIX AND NOT APPLE)
     set_tests_properties(tst_tray PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endif()
 
-add_executable(tst_dock tests/tst_dock.cpp
-    resources/dnote.qrc
-    src/ui/DockRail.cpp
-    src/ui/OverlayWindow.cpp
-    src/ui/Theme.cpp
-)
-target_link_libraries(tst_dock PRIVATE
-    dnote_platform
-    dnote_model
-    Qt6::Widgets
-    Qt6::Test
-)
-target_include_directories(tst_dock PRIVATE ${DNOTE_INCLUDE_DIRS})
+add_executable(tst_dock tests/tst_dock.cpp resources/dnote.qrc)
+target_link_libraries(tst_dock PRIVATE dnote_widgets Qt6::Test)
 add_test(NAME tst_dock COMMAND tst_dock)
 set_tests_properties(tst_dock PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
@@ -280,7 +248,10 @@ if(UNIX AND NOT APPLE)
     set(CPACK_DEBIAN_PACKAGE_SECTION "utils")
     set(CPACK_DEBIAN_PACKAGE_PRIORITY "optional")
     set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
-    set(CPACK_DEBIAN_PACKAGE_DEPENDS "libqt6sql6-sqlite")
+    set(CPACK_DEBIAN_PACKAGE_DEPENDS "libqt6sql6-sqlite, qt6-qpa-plugins, qt6-image-formats-plugins")
+    if(DNOTE_WEB_UI)
+        string(APPEND CPACK_DEBIAN_PACKAGE_DEPENDS ", libqt6webenginecore6-bin, libqt6webengine6-data")
+    endif()
     set(CPACK_DEBIAN_FILE_NAME DEB-DEFAULT)
     set(CPACK_PACKAGING_INSTALL_PREFIX "/usr")
     set(CPACK_GENERATOR "DEB")
