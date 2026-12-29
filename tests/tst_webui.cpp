@@ -1,6 +1,8 @@
 #include "NoteWindow.h"
 #include "NoteTopBar.h"
 #include "DockRail.h"
+#include "DeleteZone.h"
+#include <QMessageBox>
 #include "LibraryWindow.h"
 #include "PreferencesWindow.h"
 #include "NoteEditor.h"
@@ -182,6 +184,91 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(ready(reloaded), 10000);
         QCOMPARE(run(reloaded, QStringLiteral("document.querySelector('.tiptap').textContent")).toString(),
                  QStringLiteral("开头中文输入结尾"));
+    }
+
+    void dragToDeleteAndCancel()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        NoteStore store(directory.path());
+        Settings settings(directory.filePath(QStringLiteral("DNote.conf")));
+        settings.setFirstRun(false);
+        settings.setDockAtEdges(false);
+        Note note;
+        note.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        note.plainText = QStringLiteral("保留这张便签");
+        note.contentHtml = QStringLiteral("<p>保留这张便签</p>");
+        QVERIFY(store.save(note));
+        NoteManager manager(&store, &settings);
+        manager.load();
+        NoteWindow *window = nullptr;
+        for (auto *widget : QApplication::topLevelWidgets()) {
+            auto *candidate = qobject_cast<NoteWindow *>(widget);
+            if (candidate && candidate->note().id == note.id && candidate->isVisible())
+                window = candidate;
+        }
+        QVERIFY(window);
+        auto *view = window->findChild<Platform::WebView *>();
+        auto *bar = window->findChild<NoteTopBar *>();
+        QVERIFY(view && bar);
+        QTRY_VERIFY_WITH_TIMEOUT(ready(view), 15000);
+        const QPoint origin = window->pos();
+        const QPoint grip = bar->mapToGlobal(QPoint(18, 16));
+        const QRect area = window->screen()->availableGeometry();
+        const QPoint target(area.center().x() - window->width() / 2 + grip.x() - origin.x(),
+                            area.bottom() - 5);
+        auto send = [bar](QEvent::Type type, QPoint global) {
+            QMouseEvent event(type, bar->mapFromGlobal(global), global,
+                              type == QEvent::MouseMove ? Qt::NoButton : Qt::LeftButton,
+                              type == QEvent::MouseButtonRelease ? Qt::NoButton : Qt::LeftButton,
+                              Qt::NoModifier);
+            QApplication::sendEvent(bar, &event);
+        };
+        send(QEvent::MouseButtonPress, grip);
+        send(QEvent::MouseMove, target);
+        auto *zone = window->findChild<DeleteZone *>();
+        QVERIFY(zone && zone->isVisible());
+        QCOMPARE(zone->geometry().bottom(), area.bottom());
+        QTest::qWait(200);
+        if (qEnvironmentVariableIsSet("DNOTE_PREVIEW"))
+            QVERIFY(zone->grab().save(QStringLiteral("delete-zone.png")));
+        QTest::keyClick(bar, Qt::Key_Escape);
+        QVERIFY(!zone->isVisible());
+        QCOMPARE(window->pos(), origin);
+        QCOMPARE(manager.notes().size(), 1);
+
+        send(QEvent::MouseButtonPress, grip);
+        send(QEvent::MouseMove, target);
+        send(QEvent::MouseMove, grip);
+        send(QEvent::MouseButtonRelease, grip);
+        QVERIFY(!zone->isVisible());
+        QCOMPARE(manager.notes().size(), 1);
+
+        for (auto choice : {QMessageBox::No, QMessageBox::Yes}) {
+            send(QEvent::MouseButtonPress, bar->mapToGlobal(QPoint(18, 16)));
+            send(QEvent::MouseMove, target);
+            QVERIFY(zone->isVisible());
+            bool prompted = false;
+            QTimer answer;
+            connect(&answer, &QTimer::timeout, this, [&] {
+                auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+                if (!box)
+                    return;
+                prompted = true;
+                box->button(choice)->click();
+            });
+            answer.start(30);
+            send(QEvent::MouseButtonRelease, target);
+            answer.stop();
+            QVERIFY(prompted);
+            if (choice == QMessageBox::No) {
+                QCOMPARE(store.loadAll().first().plainText, note.plainText);
+                QVERIFY(window->isVisible());
+                QCOMPARE(window->pos(), origin);
+            }
+        }
+        QVERIFY(manager.notes().isEmpty());
+        QVERIFY(store.loadAll().isEmpty());
     }
 
     void dragPreviewAndExpandOnEachEdge()

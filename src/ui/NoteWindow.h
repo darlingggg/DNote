@@ -8,6 +8,7 @@
 
 #include <functional>
 
+class DeleteZone;
 class WebSurface;
 class EditorToolBar;
 class NoteEditor;
@@ -143,6 +144,7 @@ signals:
      * @param globalPosition Cursor position in global coordinates.
      */
     void dragFinished(const QString &id, const QPoint &globalPosition);
+    void deleteRequested(const QString &id);
 
     /**
      * @brief Reports that the note was copied to the clipboard as Markdown.
@@ -320,6 +322,8 @@ private:
     bool m_dragging = false;
     bool m_dragMoved = false;
     QPoint m_dragOffset;
+    QPoint m_dragOrigin;
+    DeleteZone *m_deleteZone = nullptr;
     bool m_resizing = false;
     Qt::Edges m_resizeEdges;
     QPoint m_resizeStart;

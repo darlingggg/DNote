@@ -265,7 +265,8 @@ bool NoteManager::requiresDeleteConfirmation(const Note &note)
     if (!note.title.trimmed().isEmpty() || !note.plainText.trimmed().isEmpty() || !note.attachments.isEmpty())
         return true;
     const QString html = note.contentHtml.toLower();
-    return html.contains(QStringLiteral("<img")) || html.contains(QStringLiteral("<table"))
+    return html.contains(QStringLiteral("data-checked=\"true\"")) || html.contains(QChar(0x2611))
+        || html.contains(QStringLiteral("<img")) || html.contains(QStringLiteral("<table"))
         || html.contains(QStringLiteral("<hr"));
 }
 
@@ -364,6 +365,9 @@ NoteWindow *NoteManager::createWindow(Note &note)
     connect(window, &NoteWindow::storeRequested, this, &NoteManager::onStoreRequested);
     connect(window, &NoteWindow::collapseRequested, this, &NoteManager::collapseNote);
     connect(window, &NoteWindow::dragFinished, this, &NoteManager::onDragFinished);
+    connect(window, &NoteWindow::deleteRequested, this, [this, window](const QString &id) {
+        confirmDelete(id, window);
+    });
     connect(window, &NoteWindow::markdownCopied, this, [this, window] {
         if (!m_toast)
             return;

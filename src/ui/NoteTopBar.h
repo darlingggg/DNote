@@ -107,8 +107,11 @@ signals:
      * @brief Ends a window drag.
      */
     void dragFinished(const QPoint &globalPosition);
+    void dragCancelled();
 
 protected:
+    bool event(QEvent *event) override;
+    void keyPressEvent(QKeyEvent *event) override;
     /**
      * @brief Paints the rounded top-bar background and separator.
      */
@@ -130,6 +133,7 @@ protected:
     void mouseReleaseEvent(QMouseEvent *event) override;
 
 private:
+    void endDrag();
     NoteColor m_color = NoteColor::Yellow;
     Theme::NotePalette m_palette = Theme::notePalette(NoteColor::Yellow);
     qreal m_opacity = 1.0;

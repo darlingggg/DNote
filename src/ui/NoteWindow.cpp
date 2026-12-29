@@ -1,4 +1,5 @@
 #include "NoteWindow.h"
+#include "DeleteZone.h"
 
 #ifdef DNOTE_WEB_UI
 #include "WebSurface.h"
@@ -196,26 +197,53 @@ void NoteWindow::connectSignals()
     connect(m_topBar, &NoteTopBar::dragStarted, this, [this](const QPoint &globalPosition) {
         m_dragging = true;
         m_dragMoved = false;
-        m_dragOffset = globalPosition - frameGeometry().topLeft();
+        m_dragOrigin = frameGeometry().topLeft();
+        m_dragOffset = globalPosition - m_dragOrigin;
     });
-    connect(m_topBar, &NoteTopBar::dragMoved, this, [this](const QPoint &globalPosition) {
-        const QPoint target = globalPosition - m_dragOffset;
-        if (!m_dragging || (!m_dragMoved && (target - pos()).manhattanLength() < 4))
+    const auto placement = [this](const QPoint &global) {
+        const int inset = Theme::ShadowMargin;
+        const QRect paper = QRect(global - m_dragOffset, size()).adjusted(inset, inset, -inset, -inset);
+        const auto *screen = QGuiApplication::screenAt(global);
+        auto drop = DeleteZone::placement(paper, screen ? screen->availableGeometry() : QRect());
+        drop.position -= QPoint(inset, inset);
+        return drop;
+    };
+    connect(m_topBar, &NoteTopBar::dragMoved, this, [this, placement](const QPoint &global) {
+        if (!m_dragMoved && (global - m_dragOffset - m_dragOrigin).manhattanLength() < 4)
             return;
         m_dragMoved = true;
         m_geometryTimer.stop();
-        move(target);
+        if (!m_deleteZone)
+            m_deleteZone = new DeleteZone(this);
+        const auto drop = placement(global);
+        move(drop.position);
+        m_deleteZone->present(drop);
     });
-    connect(m_topBar, &NoteTopBar::dragFinished, this, [this](const QPoint &globalPosition) {
+    connect(m_topBar, &NoteTopBar::dragCancelled, this, [this] {
+        if (m_deleteZone)
+            m_deleteZone->hide();
+        if (m_dragMoved)
+            move(m_dragOrigin);
+        m_dragMoved = m_dragging = false;
+    });
+    connect(m_topBar, &NoteTopBar::dragFinished, this, [this, placement](const QPoint &global) {
         m_dragging = false;
         if (!m_dragMoved)
             return;
         m_dragMoved = false;
-        move(globalPosition - m_dragOffset);
-        // Decide docking before the wider alignment threshold snaps the window.
-        emit dragFinished(m_note.id, globalPosition);
+        const auto drop = placement(global);
+        const bool deleting = m_deleteZone->accepts(drop);
+        m_deleteZone->hide();
+        if (deleting) {
+            // Cancelled confirmations and failed deletions keep the original placement.
+            move(m_dragOrigin);
+            emit deleteRequested(m_note.id);
+            return;
+        }
+        move(drop.position);
+        emit dragFinished(m_note.id, global);
         if (isVisible()) {
-            snapToEdges(globalPosition);
+            snapToEdges(global);
             m_geometryTimer.start();
         }
     });

@@ -8,6 +8,7 @@
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QKeyEvent>
 #include <QLineEdit>
 #include <QMouseEvent>
 #include <QPainter>
@@ -216,11 +217,43 @@ void NoteTopBar::paintEvent(QPaintEvent *)
 #endif
 }
 
+void NoteTopBar::endDrag()
+{
+    m_dragging = false;
+    if (mouseGrabber() == this)
+        releaseMouse();
+    if (keyboardGrabber() == this)
+        releaseKeyboard();
+    setCursor(Qt::OpenHandCursor);
+}
+
+bool NoteTopBar::event(QEvent *event)
+{
+    if (m_dragging && (event->type() == QEvent::Hide || event->type() == QEvent::UngrabMouse
+                       || event->type() == QEvent::WindowDeactivate)) {
+        endDrag();
+        emit dragCancelled();
+    }
+    return QWidget::event(event);
+}
+
+void NoteTopBar::keyPressEvent(QKeyEvent *event)
+{
+    if (m_dragging && event->key() == Qt::Key_Escape) {
+        endDrag();
+        emit dragCancelled();
+        event->accept();
+        return;
+    }
+    QWidget::keyPressEvent(event);
+}
+
 void NoteTopBar::mousePressEvent(QMouseEvent *event)
 {
     if (event->button() == Qt::LeftButton) {
         m_dragging = true;
         grabMouse();
+        grabKeyboard();
         setCursor(Qt::ClosedHandCursor);
         emit dragStarted(event->globalPosition().toPoint());
         event->accept();
@@ -242,9 +275,7 @@ void NoteTopBar::mouseMoveEvent(QMouseEvent *event)
 void NoteTopBar::mouseReleaseEvent(QMouseEvent *event)
 {
     if (m_dragging && event->button() == Qt::LeftButton) {
-        m_dragging = false;
-        releaseMouse();
-        setCursor(Qt::OpenHandCursor);
+        endDrag();
         emit dragFinished(event->globalPosition().toPoint());
         event->accept();
         return;
