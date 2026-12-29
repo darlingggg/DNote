@@ -97,6 +97,67 @@ private slots:
                  QStringLiteral("开头中文输入结尾"));
     }
 
+    void collapseRestoresPendingWebEdit()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        NoteStore store(directory.path());
+        Settings settings(directory.filePath(QStringLiteral("DNote.conf")));
+        settings.setFirstRun(false);
+        Note note;
+        note.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        note.pinned = false;
+        note.contentHtml = QStringLiteral("<p>原文</p>");
+        note.plainText = QStringLiteral("原文");
+        QVERIFY(store.save(note));
+        auto manager = std::make_unique<NoteManager>(&store, &settings);
+        manager->load();
+        const auto visibleNote = [&]() -> NoteWindow * {
+            for (auto *widget : QApplication::topLevelWidgets()) {
+                auto *window = qobject_cast<NoteWindow *>(widget);
+                if (window && window->isVisible() && window->note().id == note.id)
+                    return window;
+            }
+            return nullptr;
+        };
+        NoteWindow *window = visibleNote();
+        QVERIFY(window);
+        window->setEditing(true);
+        auto *view = window->findChild<QWebEngineView *>();
+        QVERIFY(view);
+        QTRY_VERIFY(ready(view));
+        view->setFocus();
+        QTest::keyClick(view->focusProxy(), Qt::Key_F, Qt::ControlModifier);
+        QTRY_VERIFY(run(view, QStringLiteral("!!document.querySelector('.find input')")).toBool());
+        QTest::keyClick(view->focusProxy(), Qt::Key_Escape);
+        QTRY_VERIFY(run(view, QStringLiteral("!document.querySelector('.find input')")).toBool());
+        QCOMPARE(visibleNote(), window);
+        run(view, QStringLiteral(R"JS(
+            document.querySelector('.tiptap').focus()
+            document.execCommand('selectAll')
+            document.execCommand('insertText', false, '收纳前的修改')
+        )JS"));
+        const auto pending = QStringLiteral("收纳前的修改");
+        QTRY_COMPARE(window->snapshot().plainText, pending);
+        QTest::keyClick(view->focusProxy(), Qt::Key_Escape);
+        QTRY_VERIFY(!visibleNote());
+        QCOMPARE(manager->notes().first().plainText, pending);
+        QVERIFY(manager->notes().first().dockEdge != DockEdge::None);
+        QTest::qWait(600);
+        QCOMPARE(store.loadAll().first().plainText, note.plainText);
+        manager->expandDockedNote(note.id);
+        window = visibleNote();
+        QVERIFY(window);
+        view = window->findChild<QWebEngineView *>();
+        QTRY_VERIFY(ready(view));
+        QCOMPARE(run(view, QStringLiteral("document.querySelector('.tiptap').textContent")).toString(), pending);
+        window->flushSave();
+        QCOMPARE(store.loadAll().first().plainText, pending);
+        QPointer<QWebEngineView> pageOwner(view);
+        manager.reset();
+        QVERIFY(pageOwner.isNull());
+    }
+
     void copyTableAndCut()
     {
         Note note;
@@ -122,6 +183,92 @@ private slots:
         QTRY_VERIFY(window.snapshot().contentHtml.contains(QStringLiteral("甲")));
     }
 
+    void pasteMixedImageAndSave_data()
+    {
+        QTest::addColumn<QByteArray>("format");
+        QTest::newRow("png") << QByteArray("png");
+        QTest::newRow("webp") << QByteArray("webp");
+    }
+
+    void pasteMixedImageAndSave()
+    {
+        QFETCH(QByteArray, format);
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        NoteStore store(directory.path());
+        Note note;
+        note.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        NoteWindow window(note);
+        window.setAttachmentFileSaver([&](const QString &path) {
+            return store.addAttachment(note.id, path);
+        });
+        window.setEditing(true);
+        window.show();
+        auto *view = window.findChild<QWebEngineView *>();
+        QTRY_VERIFY(ready(view));
+        QImage image(16, 8, QImage::Format_RGB32);
+        image.fill(Qt::red);
+        QBuffer encoded;
+        QVERIFY(encoded.open(QIODevice::WriteOnly));
+        QVERIFY2(image.save(&encoded, format.constData()), "Check the Qt Image Formats plugins");
+        const QString data = QString::fromLatin1(encoded.data().toBase64());
+        QSignalSpy saved(&window, &NoteWindow::saveRequested);
+        run(view, QStringLiteral(R"JS(
+            const body = document.querySelector('.tiptap')
+            body.focus()
+            const transfer = new DataTransfer()
+            transfer.setData('text/html', '<p>图前</p><img src="data:image/%2;base64,%1"><p>图后</p>')
+            body.dispatchEvent(new ClipboardEvent('paste', {clipboardData:transfer, bubbles:true, cancelable:true}))
+        )JS").arg(data, QString::fromLatin1(format)));
+        QTRY_COMPARE(window.snapshot().attachments.size(), 1);
+        QTRY_VERIFY(window.snapshot().plainText.contains(QStringLiteral("图后")));
+        const auto edited = window.snapshot();
+        QVERIFY(edited.plainText.startsWith(QStringLiteral("图前")));
+        QCOMPARE(NoteStore::referencedImages(edited.contentHtml), edited.attachments);
+        QVERIFY(!edited.contentHtml.contains("base64"));
+        QVERIFY(QFile::exists(edited.attachments.front()));
+        saved.clear();
+        QTest::keyClick(view->focusProxy(), Qt::Key_S, Qt::ControlModifier);
+        QTRY_VERIFY_WITH_TIMEOUT(!saved.isEmpty(), 350);
+        QVERIFY(store.save(window.snapshot()));
+        const auto notes = store.loadAll();
+        QCOMPARE(notes.size(), 1);
+        NoteWindow restored(notes.first());
+        restored.show();
+        auto *reloaded = restored.findChild<QWebEngineView *>();
+        QTRY_VERIFY(ready(reloaded));
+        QTRY_COMPARE(run(reloaded, QStringLiteral("document.querySelector('.tiptap img')?.naturalWidth")).toInt(), 16);
+    }
+
+    void legacyTasksAndImage()
+    {
+        QTemporaryDir directory;
+        NoteStore store(directory.path());
+        Note note;
+        note.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        QImage image(10, 10, QImage::Format_RGB32);
+        image.fill(Qt::blue);
+        const auto path = store.addImageAttachment(note.id, image);
+        QVERIFY(!path.isEmpty());
+        note.attachments.append(path);
+        note.contentHtml = QStringLiteral("<p>☑ 购物</p><p style='margin-left:42px'>☐ 书</p>"
+                                          "<p><img src='%1'></p>").arg(QUrl::fromLocalFile(path).toString());
+        NoteWindow window(note);
+        window.setEditing(true);
+        window.show();
+        auto *view = window.findChild<QWebEngineView *>();
+        QTRY_VERIFY_WITH_TIMEOUT(ready(view), 10000);
+        QCOMPARE(run(view, QStringLiteral("document.querySelectorAll('li li input').length")).toInt(), 1);
+        QTRY_COMPARE(run(view, QStringLiteral("document.querySelector('.tiptap img')?.naturalWidth")).toInt(), 10);
+        run(view, QStringLiteral("document.querySelector('li li input').click()"));
+        QTRY_VERIFY(window.snapshot().contentHtml.contains("data-checked"));
+        QCOMPARE(NoteStore::referencedImages(window.snapshot().contentHtml), note.attachments);
+        NoteEditor legacy;
+        legacy.loadHtml(window.snapshot().contentHtml);
+        QVERIFY2(legacy.noteMarkdown().contains(QStringLiteral("- [x] 购物")), qPrintable(legacy.noteMarkdown()));
+        QVERIFY(!window.snapshot().contentHtml.contains("blob:"));
+        QVERIFY(!window.snapshot().contentHtml.contains("base64"));
+    }
 };
 
 int main(int argc, char **argv)
