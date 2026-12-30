@@ -60,7 +60,6 @@ std::unique_ptr<SqliteConnection> openDatabase(const QString &databasePath, QStr
 }
 
 constexpr auto kFtsMetaKey = "memory_fts_version";
-constexpr auto kFtsVersion = "4";
 
 QString safeLeftText(const QString &text, int limit)
 {
@@ -116,7 +115,7 @@ bool ensureFtsIndex(QSqlDatabase &db)
     meta.prepare(QStringLiteral("SELECT value FROM store_meta WHERE key = ?"));
     meta.addBindValue(QString::fromLatin1(kFtsMetaKey));
     if (meta.exec() && meta.next())
-        needsRebuild = meta.value(0).toString() != QLatin1String(kFtsVersion);
+        needsRebuild = meta.value(0).toString() != QLatin1String(kMemoryFtsVersion);
     meta.finish();
     if (!needsRebuild) {
         QSqlQuery ftsCountQuery(db);
@@ -180,7 +179,7 @@ bool ensureFtsIndex(QSqlDatabase &db)
     updateMeta.prepare(QStringLiteral(
         "INSERT OR REPLACE INTO store_meta (key, value) VALUES (?, ?)"));
     updateMeta.addBindValue(QString::fromLatin1(kFtsMetaKey));
-    updateMeta.addBindValue(QString::fromLatin1(kFtsVersion));
+    updateMeta.addBindValue(QString::fromLatin1(kMemoryFtsVersion));
     if (!updateMeta.exec() || !db.commit()) {
         db.rollback();
         return false;

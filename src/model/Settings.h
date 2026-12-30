@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QDateTime>
 #include <QKeySequence>
 #include <QSettings>
 #include <QString>
@@ -82,6 +83,16 @@ public:
     void setRecallShortcut(const QKeySequence &sequence);
 
     /**
+     * @brief Returns the global shortcut that wakes the feature center window.
+     */
+    QKeySequence featureCenterShortcut() const;
+
+    /**
+     * @brief Stores the global shortcut that wakes the feature center window.
+     */
+    void setFeatureCenterShortcut(const QKeySequence &sequence);
+
+    /**
      * @brief Restores all shortcuts to their factory defaults.
      */
     void restoreShortcutDefaults();
@@ -125,6 +136,56 @@ public:
      * @brief Stores whether automatic note memory extraction is enabled.
      */
     void setMemoryEnabled(bool enabled);
+
+    /**
+     * @brief Returns whether startup update checks are enabled.
+     */
+    bool autoCheckUpdates() const;
+
+    /**
+     * @brief Stores whether startup update checks are enabled.
+     */
+    void setAutoCheckUpdates(bool enabled);
+
+    /**
+     * @brief Returns the update manifest channel, default "stable".
+     */
+    QString updateChannel() const;
+
+    /**
+     * @brief Stores the update manifest channel.
+     */
+    void setUpdateChannel(const QString &channel);
+
+    /**
+     * @brief Returns the NoteServer base URL used for update checks.
+     */
+    QString updateServerUrl() const;
+
+    /**
+     * @brief Stores the NoteServer base URL used for update checks.
+     */
+    void setUpdateServerUrl(const QString &url);
+
+    /**
+     * @brief Returns the version the user asked to skip during automatic checks.
+     */
+    QString skippedUpdateVersion() const;
+
+    /**
+     * @brief Stores the skipped update version; empty clears the key.
+     */
+    void setSkippedUpdateVersion(const QString &version);
+
+    /**
+     * @brief Returns the last successful update check time.
+     */
+    QDateTime lastUpdateCheck() const;
+
+    /**
+     * @brief Stores the last successful update check time.
+     */
+    void setLastUpdateCheck(const QDateTime &time);
 
     /**
      * @brief Flushes pending settings changes.

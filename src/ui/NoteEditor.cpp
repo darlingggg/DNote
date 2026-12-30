@@ -5252,6 +5252,8 @@ void NoteEditor::keyPressEvent(QKeyEvent *event)
         }
     }
     const int oldCharCount = document()->characterCount();
+    const bool enterKey = event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter;
+    const int scrollBeforeEnter = enterKey ? verticalScrollBar()->value() : -1;
     // Opening an undo block while the base class moves the cursor makes
     // QTextEdit's Up/Down miss wrapped line positions, so only keys that edit
     // text are grouped. Modified Enter/Return still runs the block-continuation
@@ -5413,10 +5415,12 @@ void NoteEditor::keyPressEvent(QKeyEvent *event)
     normalizeInlineCodeSpaces();
     if (groupsEdits)
         keyGroup.endEditBlock();
-    if (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter) {
+    if (enterKey) {
         // QTextEdit processes Enter while the outer undo edit block is still
-        // open and can reset the scrollbar; make the new caret line visible
-        // again once the block is closed and layout is up to date.
+        // open and resets the scrollbar to the top. Restore the pre-Enter
+        // scroll position so a mid-document line does not jump the view, then
+        // only scroll when the new caret line is outside the viewport.
+        verticalScrollBar()->setValue(scrollBeforeEnter);
         ensureCursorVisible();
     }
 }
@@ -5427,8 +5431,21 @@ void NoteEditor::inputMethodEvent(QInputMethodEvent *event)
         event->ignore();
         return;
     }
+    const bool hasPreedit = !event->preeditString().isEmpty();
+    const bool hasCommit = !event->commitString().isEmpty();
+    const QTextCursor cursor = textCursor();
+    // Pure preedit updates (for example Chinese pinyin before committing)
+    // only update the composition text in place. Let QTextEdit handle them
+    // directly so each keystroke does not open edit blocks and trigger extra
+    // normalization/repaints, which makes the editor flicker on Windows IME.
+    if (hasPreedit && !hasCommit && !cursor.hasSelection()
+        && m_anchorEditHref.isEmpty()
+        && !currentCharFormat().hasProperty(InlineCodeSeparatorProperty)) {
+        QTextEdit::inputMethodEvent(event);
+        return;
+    }
     clearInlineCodeSeparatorFormat();
-    const QTextBlock beforeBlock = textCursor().block();
+    const QTextBlock beforeBlock = cursor.block();
     const bool wasTodo = isTodoBlock(beforeBlock);
     const bool beforeRule = beforeBlock.text() == horizontalRuleText();
     const bool hadSelection = textCursor().hasSelection();

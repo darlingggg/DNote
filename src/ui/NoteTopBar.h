@@ -65,11 +65,6 @@ signals:
     void reminderRequested();
 
     /**
-     * @brief Emitted when the hide button is clicked.
-     */
-    void hideRequested();
-
-    /**
      * @brief Emitted when the store-in-library button is clicked.
      */
     void storeRequested();

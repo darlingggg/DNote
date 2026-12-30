@@ -1516,13 +1516,18 @@ private slots:
         end = editor.textCursor();
         end.movePosition(QTextCursor::End);
         editor.setTextCursor(end);
-        QInputMethodEvent preedit(QStringLiteral("zhongwen"), {});
+        QInputMethodEvent preedit(QStringLiteral("zhong"), {});
         QApplication::sendEvent(&editor, &preedit);
+        QCOMPARE(editor.toPlainText(), QStringLiteral("abc"));
+        QInputMethodEvent longerPreedit(QStringLiteral("zhongwen"), {});
+        QApplication::sendEvent(&editor, &longerPreedit);
         QCOMPARE(editor.toPlainText(), QStringLiteral("abc"));
         commitImeText(&editor, QStringLiteral("中文"));
         QCOMPARE(editor.toPlainText(), QStringLiteral("abc 中文"));
         editor.undo();
         QCOMPARE(editor.toPlainText(), QStringLiteral("abc"));
+        editor.redo();
+        QCOMPARE(editor.toPlainText(), QStringLiteral("abc 中文"));
 
         // Supplementary-plane Han characters are surrogate pairs in UTF-16.
         editor.setPlainText(QStringLiteral("abc"));
@@ -2583,20 +2588,48 @@ private slots:
         QScrollBar *bar = editor.verticalScrollBar();
         QVERIFY(bar->maximum() > 0);
         QTextCursor middle(editor.document()->findBlockByNumber(20));
+        middle.movePosition(QTextCursor::EndOfBlock);
         editor.setTextCursor(middle);
         editor.ensureCursorVisible();
         QApplication::processEvents();
         QVERIFY(bar->value() > 0);
+        // Leave a visible line below the caret so a jump to the viewport
+        // bottom is detectable.
+        const int lineHeight = editor.cursorRect().height();
+        bar->setValue(std::min(bar->maximum(), bar->value() + lineHeight * 2));
+        QApplication::processEvents();
+        QVERIFY(editor.viewport()->rect().contains(editor.cursorRect().center()));
+        const int scrollBefore = bar->value();
+        QVERIFY(editor.cursorRect().bottom() + lineHeight < editor.viewport()->height());
 
         QTest::keyClick(&editor, Qt::Key_Return);
         QApplication::processEvents();
-        QVERIFY2(bar->value() > 0, qPrintable(QString::number(bar->value())));
+        QCOMPARE(bar->value(), scrollBefore);
         QVERIFY(editor.viewport()->rect().contains(editor.cursorRect().center()));
 
         // Second Enter on the new empty plain paragraph uses the manual block path.
+        bar->setValue(std::min(bar->maximum(), bar->value() + lineHeight * 2));
+        QApplication::processEvents();
+        QVERIFY(editor.viewport()->rect().contains(editor.cursorRect().center()));
+        const int scrollBeforeSecond = bar->value();
         QTest::keyClick(&editor, Qt::Key_Return);
         QApplication::processEvents();
-        QVERIFY(bar->value() > 0);
+        QCOMPARE(bar->value(), scrollBeforeSecond);
+        QVERIFY(editor.viewport()->rect().contains(editor.cursorRect().center()));
+
+        // Enter on the last visible line may scroll, but only by the new line.
+        QTextCursor lastVisible(editor.document()->findBlockByNumber(
+            editor.cursorForPosition(
+                QPoint(4, editor.viewport()->height() - 2)).block().blockNumber()));
+        lastVisible.movePosition(QTextCursor::EndOfBlock);
+        editor.setTextCursor(lastVisible);
+        editor.ensureCursorVisible();
+        QApplication::processEvents();
+        const int scrollBeforeBottom = bar->value();
+        QTest::keyClick(&editor, Qt::Key_Return);
+        QApplication::processEvents();
+        QVERIFY(bar->value() > scrollBeforeBottom);
+        QVERIFY(bar->value() - scrollBeforeBottom <= lineHeight * 2);
         QVERIFY(editor.viewport()->rect().contains(editor.cursorRect().center()));
 
         QTextCursor end(editor.document());

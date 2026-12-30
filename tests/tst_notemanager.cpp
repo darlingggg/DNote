@@ -1,6 +1,7 @@
 #include <QtTest>
 
 #include "EditorToolBar.h"
+#include "DNoteVersion.h"
 #include "DockRail.h"
 #include "AiResultPopup.h"
 #include "IconButton.h"
@@ -21,15 +22,19 @@
 #include "controller/AiController.h"
 #include "memory/MemoryExtractor.h"
 #include "memory/MemoryStore.h"
+#include "fakecloud.h"
 #include "mockhttpserver.h"
+#include "update/UpdateService.h"
 
 #include <QApplication>
 #include <QCheckBox>
 #include <QClipboard>
 #include <QComboBox>
+#include <QCryptographicHash>
 #include <QDateTime>
 #include <QDir>
 #include <QDirIterator>
+#include <QElapsedTimer>
 #include <QEvent>
 #include <QFile>
 #include <QFileInfo>
@@ -48,6 +53,8 @@
 #include <QPointer>
 #include <QPushButton>
 #include <QScreen>
+#include <QScrollArea>
+#include <QStackedWidget>
 #include <QSet>
 #include <QSignalSpy>
 #include <QTemporaryDir>
@@ -61,6 +68,8 @@
 #include <QUuid>
 
 #include <functional>
+
+using namespace fakecloud;
 
 namespace {
 
@@ -159,6 +168,20 @@ private slots:
                 if (window->isVisible() && window->note().id == id)
                     return window;
             }
+        }
+        return nullptr;
+    }
+
+    static LibraryWindow *visibleEmbeddedLibrary()
+    {
+        for (QWidget *widget : QApplication::topLevelWidgets()) {
+            auto *preferences = qobject_cast<PreferencesWindow *>(widget);
+            if (!preferences || !preferences->isVisible())
+                continue;
+            auto *library = preferences->findChild<LibraryWindow *>(
+                QStringLiteral("embeddedLibrary"));
+            if (library && library->isVisible())
+                return library;
         }
         return nullptr;
     }
@@ -760,14 +783,7 @@ private slots:
         QVERIFY(!visibleWindowFor(libraryNote.id));
 
         manager.showLibrary();
-        LibraryWindow *libraryWindow = nullptr;
-        for (QWidget *widget : QApplication::topLevelWidgets()) {
-            if (auto *candidate = qobject_cast<LibraryWindow *>(widget);
-                candidate && candidate->isVisible()) {
-                libraryWindow = candidate;
-                break;
-            }
-        }
+        LibraryWindow *libraryWindow = visibleEmbeddedLibrary();
         QVERIFY(libraryWindow);
         auto *viewButton =
             libraryWindow->findChild<QToolButton *>(QStringLiteral("libraryViewButton"));
@@ -825,17 +841,9 @@ private slots:
         QVERIFY(titleLabel->text().contains(QStringLiteral("renamed")));
         QVERIFY(metaLabel->text().contains(QStringLiteral("英语/语法")));
 
-        // The window's own hide button hides the view without writing a
-        // desktop hidden flag into the library note.
-        QToolButton *hideButton = nullptr;
-        for (QToolButton *button : window->findChildren<QToolButton *>()) {
-            if (button->toolTip() == QStringLiteral("暂时收起")) {
-                hideButton = button;
-                break;
-            }
-        }
-        QVERIFY(hideButton);
-        hideButton->click();
+        // Closing the view window hides it without writing a desktop hidden
+        // flag into the library note.
+        window->close();
         QApplication::processEvents();
         QVERIFY(!visibleWindowFor(libraryNote.id));
         stored = store.loadAll().first();
@@ -889,7 +897,7 @@ private slots:
         stored = store.loadAll().first();
         QCOMPARE(stored.inLibrary, true);
         QCOMPARE(stored.location, QStringLiteral("英语/语法"));
-        libraryWindow->close();
+        libraryWindow->window()->close();
     }
 
     void libraryViewEditReorganizesMemory()
@@ -1074,14 +1082,7 @@ private slots:
         NoteManager manager(&store, &settings);
         manager.load();
         manager.showLibrary();
-        LibraryWindow *libraryWindow = nullptr;
-        for (QWidget *widget : QApplication::topLevelWidgets()) {
-            if (auto *candidate = qobject_cast<LibraryWindow *>(widget);
-                candidate && candidate->isVisible()) {
-                libraryWindow = candidate;
-                break;
-            }
-        }
+        LibraryWindow *libraryWindow = visibleEmbeddedLibrary();
         QVERIFY(libraryWindow);
         auto rowFor = [libraryWindow](const QString &id) -> QWidget * {
             for (QWidget *row : libraryWindow->findChildren<QWidget *>(
@@ -1203,7 +1204,7 @@ private slots:
         QVERIFY(stored.plainText.contains(QStringLiteral("esc-saved")));
         QCOMPARE(stored.inLibrary, true);
         QCOMPARE(stored.location, QStringLiteral("英语/语法"));
-        libraryWindow->close();
+        libraryWindow->window()->close();
     }
 
     void capsuleExpansionPersistsPendingGeometryAndQuitCleansAttachments()
@@ -1287,14 +1288,7 @@ private slots:
         const QString defaultId = manager.notes().first().id;
 
         manager.showLibrary();
-        LibraryWindow *libraryWindow = nullptr;
-        for (QWidget *widget : QApplication::topLevelWidgets()) {
-            if (auto *candidate = qobject_cast<LibraryWindow *>(widget);
-                candidate && candidate->isVisible()) {
-                libraryWindow = candidate;
-                break;
-            }
-        }
+        LibraryWindow *libraryWindow = visibleEmbeddedLibrary();
         QVERIFY(libraryWindow);
         auto rowFor = [libraryWindow](const QString &id) -> QWidget * {
             for (QWidget *row : libraryWindow->findChildren<QWidget *>(
@@ -1358,7 +1352,7 @@ private slots:
                 QCOMPARE(note.location, QStringLiteral("英语"));
             }
         }
-        libraryWindow->close();
+        libraryWindow->window()->close();
         manager.deleteNotePermanently(activeNote.id);
         manager.deleteNotePermanently(defaultId);
         QApplication::processEvents();
@@ -1393,14 +1387,7 @@ private slots:
         QVERIFY(visibleWindowFor(visibleNote.id));
         QVERIFY(!visibleWindowFor(hiddenNote.id));
         manager.showLibrary();
-        LibraryWindow *libraryWindow = nullptr;
-        for (QWidget *widget : QApplication::topLevelWidgets()) {
-            if (auto *candidate = qobject_cast<LibraryWindow *>(widget);
-                candidate && candidate->isVisible()) {
-                libraryWindow = candidate;
-                break;
-            }
-        }
+        LibraryWindow *libraryWindow = visibleEmbeddedLibrary();
         QVERIFY(libraryWindow);
         manager.viewLibraryNote(hiddenNote.id);
         QApplication::processEvents();
@@ -1417,7 +1404,7 @@ private slots:
                 QCOMPARE(note.location, QStringLiteral("英语"));
             }
         }
-        libraryWindow->close();
+        libraryWindow->window()->close();
         manager.deleteNotePermanently(hiddenNote.id);
         manager.deleteNotePermanently(visibleNote.id);
         QApplication::processEvents();
@@ -2028,6 +2015,8 @@ private slots:
         popup.placeNear(QPoint(600, 400), QRect(0, 0, 1200, 800));
         popup.show();
         QApplication::processEvents();
+        QCOMPARE(popup.width(), 720);
+        QCOMPARE(popup.height(), 405);
 
         auto sendMouse = [](QWidget *widget, QEvent::Type type, const QPoint &local,
                             const QPoint &global, Qt::MouseButton button,
@@ -2090,7 +2079,7 @@ private slots:
         const QRect beforeTopLeft = popup.geometry();
         const QPoint topLeftLocal(2, 2);
         const QPoint topLeftGlobal = popup.mapToGlobal(topLeftLocal);
-        const QPoint topLeftDelta(-30, -20);
+        const QPoint topLeftDelta(-4, -6);
         sendMouse(&popup, QEvent::MouseButtonPress, topLeftLocal, topLeftGlobal,
                   Qt::LeftButton, Qt::LeftButton);
         sendMouse(&popup, QEvent::MouseMove, topLeftLocal + topLeftDelta,
@@ -2909,12 +2898,18 @@ private slots:
             QStringLiteral("aiTranslateShortcutEdit"));
         auto *newEdit = preferences.findChild<QKeySequenceEdit *>(
             QStringLiteral("newShortcutEdit"));
+        auto *featureCenterEdit = preferences.findChild<QKeySequenceEdit *>(
+            QStringLiteral("featureCenterShortcutEdit"));
         QVERIFY(recallEdit);
         QVERIFY(translateEdit);
         QVERIFY(newEdit);
+        QVERIFY(featureCenterEdit);
         QCOMPARE(recallEdit->keySequence(), QKeySequence(QStringLiteral("Ctrl+I")));
+        QCOMPARE(featureCenterEdit->keySequence(), QKeySequence(QStringLiteral("Alt+6")));
 
         QSignalSpy recallSpy(&preferences, &PreferencesWindow::recallShortcutChanged);
+        QSignalSpy featureCenterSpy(&preferences,
+                                    &PreferencesWindow::featureCenterShortcutChanged);
         QSignalSpy aiSpy(&preferences, &PreferencesWindow::aiShortcutsChanged);
 
         recallEdit->setKeySequence(QKeySequence(QStringLiteral("Alt+1")));
@@ -2940,6 +2935,27 @@ private slots:
         QCOMPARE(newEdit->keySequence(), QKeySequence(QStringLiteral("Alt+1")));
         newEdit->setKeySequence(QKeySequence(QStringLiteral("Space")));
         QCOMPARE(newEdit->keySequence(), QKeySequence(QStringLiteral("Alt+1")));
+        featureCenterEdit->setKeySequence(QKeySequence(QStringLiteral("Alt+1")));
+        QCOMPARE(featureCenterEdit->keySequence(), QKeySequence(QStringLiteral("Alt+6")));
+        QCOMPARE(featureCenterSpy.count(), 0);
+        featureCenterEdit->setKeySequence(QKeySequence(QStringLiteral("Ctrl+I")));
+        QCOMPARE(featureCenterEdit->keySequence(), QKeySequence(QStringLiteral("Alt+6")));
+        featureCenterEdit->setKeySequence(QKeySequence(QStringLiteral("Alt+4")));
+        QCOMPARE(featureCenterEdit->keySequence(), QKeySequence(QStringLiteral("Alt+6")));
+        featureCenterEdit->setKeySequence(QKeySequence(QStringLiteral("A")));
+        QCOMPARE(featureCenterEdit->keySequence(), QKeySequence(QStringLiteral("Alt+6")));
+        recallEdit->setKeySequence(QKeySequence(QStringLiteral("Alt+6")));
+        QCOMPARE(recallEdit->keySequence(), QKeySequence(QStringLiteral("Ctrl+I")));
+        QCOMPARE(recallSpy.count(), 0);
+        newEdit->setKeySequence(QKeySequence(QStringLiteral("Alt+6")));
+        QCOMPARE(newEdit->keySequence(), QKeySequence(QStringLiteral("Alt+1")));
+        featureCenterEdit->setKeySequence(QKeySequence(QStringLiteral("Ctrl+Shift+F")));
+        QCOMPARE(featureCenterSpy.count(), 1);
+        QCOMPARE(featureCenterSpy.takeFirst().at(0).value<QKeySequence>(),
+                 QKeySequence(QStringLiteral("Ctrl+Shift+F")));
+        recallEdit->setKeySequence(QKeySequence(QStringLiteral("Ctrl+Shift+F")));
+        QCOMPARE(recallEdit->keySequence(), QKeySequence(QStringLiteral("Ctrl+I")));
+        QCOMPARE(recallSpy.count(), 0);
 
         recallEdit->setKeySequence(QKeySequence(QStringLiteral("Ctrl+J")));
         QCOMPARE(recallSpy.count(), 1);
@@ -2972,6 +2988,7 @@ private slots:
         QVERIFY(restore);
         restore->click();
         QCOMPARE(recallEdit->keySequence(), QKeySequence(QStringLiteral("Ctrl+I")));
+        QCOMPARE(featureCenterEdit->keySequence(), QKeySequence(QStringLiteral("Alt+6")));
     }
 
     void recallWindowAnswersAndRestoresLibraryNote()
@@ -3338,14 +3355,7 @@ private slots:
         QVERIFY(viewButton->isVisible());
         viewButton->click();
         QApplication::processEvents();
-        LibraryWindow *libraryWindow = nullptr;
-        for (QWidget *widget : QApplication::topLevelWidgets()) {
-            if (auto *candidate = qobject_cast<LibraryWindow *>(widget);
-                candidate && candidate->isVisible()) {
-                libraryWindow = candidate;
-                break;
-            }
-        }
+        LibraryWindow *libraryWindow = visibleEmbeddedLibrary();
         QVERIFY(libraryWindow);
         auto *tree = libraryWindow->findChild<QTreeWidget *>(QStringLiteral("libraryFolderTree"));
         QVERIFY(tree);
@@ -3360,7 +3370,7 @@ private slots:
         }
         QVERIFY(hasEnglish);
         QVERIFY(hasDiary);
-        libraryWindow->close();
+        libraryWindow->window()->close();
     }
 
     void newNoteLocationDialogCompletesAndValidatesPaths()
@@ -3720,6 +3730,485 @@ private slots:
             QCOMPARE(note.location, QString());
         }
         QVERIFY(foundLibrary);
+    }
+
+    void preferencesCloudControlsAndSignals()
+    {
+        PreferencesWindow preferences;
+        auto *serverEdit = preferences.findChild<QLineEdit *>(QStringLiteral("cloudServerEdit"));
+        auto *userEdit = preferences.findChild<QLineEdit *>(QStringLiteral("cloudUserEdit"));
+        auto *passwordEdit =
+            preferences.findChild<QLineEdit *>(QStringLiteral("cloudPasswordEdit"));
+        auto *statusLabel =
+            preferences.findChild<QLabel *>(QStringLiteral("cloudStatusLabel"));
+        auto *login = preferences.findChild<QPushButton *>(QStringLiteral("cloudLoginButton"));
+        auto *registerButton =
+            preferences.findChild<QPushButton *>(QStringLiteral("cloudRegisterButton"));
+        auto *logout = preferences.findChild<QPushButton *>(QStringLiteral("cloudLogoutButton"));
+        auto *upload = preferences.findChild<QPushButton *>(QStringLiteral("cloudUploadButton"));
+        auto *restore = preferences.findChild<QPushButton *>(QStringLiteral("cloudRestoreButton"));
+        auto *cancel = preferences.findChild<QPushButton *>(QStringLiteral("cloudCancelButton"));
+        QVERIFY(serverEdit && userEdit && passwordEdit && statusLabel);
+        QVERIFY(login && registerButton && logout && upload && restore && cancel);
+        QCOMPARE(passwordEdit->echoMode(), QLineEdit::Password);
+        QCOMPARE(serverEdit->text(), QStringLiteral("https://8.141.113.19"));
+
+        preferences.setCloudSessionState(QStringLiteral("https://8.141.113.19"),
+                                         QStringLiteral("alice"), false,
+                                         QStringLiteral("未登录"));
+        QCOMPARE(serverEdit->text(), QStringLiteral("https://8.141.113.19"));
+        QCOMPARE(userEdit->text(), QStringLiteral("alice"));
+        QCOMPARE(statusLabel->text(), QStringLiteral("未登录"));
+        QVERIFY(login->isEnabled());
+        QVERIFY(registerButton->isEnabled());
+        QVERIFY(!logout->isEnabled());
+        QVERIFY(!upload->isEnabled());
+        QVERIFY(!restore->isEnabled());
+        QVERIFY(!cancel->isEnabled());
+
+        preferences.setCloudBusy(true);
+        QVERIFY(!serverEdit->isEnabled());
+        QVERIFY(!userEdit->isEnabled());
+        QVERIFY(!passwordEdit->isEnabled());
+        QVERIFY(!login->isEnabled());
+        QVERIFY(!registerButton->isEnabled());
+        QVERIFY(cancel->isEnabled());
+        preferences.setCloudCancelEnabled(false);
+        QVERIFY(!cancel->isEnabled());
+        preferences.setCloudCancelEnabled(true);
+        QVERIFY(cancel->isEnabled());
+        preferences.setCloudBusy(false);
+
+        preferences.setCloudSessionState(QStringLiteral("https://8.141.113.19"),
+                                         QStringLiteral("alice"), true,
+                                         QStringLiteral("已登录"));
+        QVERIFY(login->isEnabled());
+        QVERIFY(logout->isEnabled());
+        QVERIFY(upload->isEnabled());
+        QVERIFY(restore->isEnabled());
+        QVERIFY(!cancel->isEnabled());
+
+        passwordEdit->setText(QStringLiteral("secret-pass-1"));
+        QSignalSpy loginSpy(&preferences, &PreferencesWindow::cloudLoginRequested);
+        login->click();
+        QCOMPARE(loginSpy.count(), 1);
+        QCOMPARE(loginSpy.takeFirst().at(0).toString(), QStringLiteral("https://8.141.113.19"));
+        preferences.clearCloudPassword();
+        QVERIFY(passwordEdit->text().isEmpty());
+
+        passwordEdit->setText(QStringLiteral("secret-pass-1"));
+        QSignalSpy registerSpy(&preferences, &PreferencesWindow::cloudRegisterRequested);
+        registerButton->click();
+        QCOMPARE(registerSpy.count(), 1);
+        QCOMPARE(registerSpy.takeFirst().at(2).toString(), QStringLiteral("secret-pass-1"));
+
+        QSignalSpy logoutSpy(&preferences, &PreferencesWindow::cloudLogoutRequested);
+        QSignalSpy uploadSpy(&preferences, &PreferencesWindow::cloudUploadRequested);
+        QSignalSpy restoreSpy(&preferences, &PreferencesWindow::cloudRestoreRequested);
+        logout->click();
+        upload->click();
+        restore->click();
+        QCOMPARE(logoutSpy.count(), 1);
+        QCOMPARE(uploadSpy.count(), 1);
+        QCOMPARE(restoreSpy.count(), 1);
+    }
+
+    void featureCenterActionsAndNavigation()
+    {
+        PreferencesWindow preferences;
+        QCOMPARE(preferences.windowTitle(), QStringLiteral("功能中心"));
+        auto *stack = preferences.findChild<QStackedWidget *>(QStringLiteral("featurePages"));
+        QVERIFY(stack);
+        QCOMPARE(stack->count(), 9);
+        for (int i = 0; i < stack->count(); ++i) {
+            auto *nav = preferences.findChild<QPushButton *>(
+                QStringLiteral("featureNavButton%1").arg(i));
+            QVERIFY(nav);
+            QVERIFY(nav->isCheckable());
+            nav->click();
+            QCOMPARE(stack->currentIndex(), i);
+        }
+
+        auto checkAction = [&preferences](const QString &objectName, auto signal) {
+            auto *button = preferences.findChild<QPushButton *>(objectName);
+            QVERIFY2(button, qPrintable(objectName));
+            QSignalSpy spy(&preferences, signal);
+            button->click();
+            QCOMPARE(spy.count(), 1);
+        };
+        checkAction(QStringLiteral("actionNewNoteButton"), &PreferencesWindow::newNoteRequested);
+        checkAction(QStringLiteral("actionShowAllButton"), &PreferencesWindow::showAllRequested);
+        checkAction(QStringLiteral("actionHideAllButton"), &PreferencesWindow::hideAllRequested);
+        checkAction(QStringLiteral("actionLibraryButton"), &PreferencesWindow::libraryRequested);
+        checkAction(QStringLiteral("actionRecallButton"), &PreferencesWindow::recallRequested);
+        checkAction(QStringLiteral("actionImportMarkdownButton"),
+                    &PreferencesWindow::importMarkdownRequested);
+        checkAction(QStringLiteral("actionImportFolderButton"),
+                    &PreferencesWindow::importLibraryFolderRequested);
+        checkAction(QStringLiteral("actionExportMarkdownButton"),
+                    &PreferencesWindow::exportMarkdownRequested);
+        checkAction(QStringLiteral("quitButton"), &PreferencesWindow::quitRequested);
+    }
+
+    void escapeClosesFeatureCenter()
+    {
+        PreferencesWindow preferences;
+        QSignalSpy visibilitySpy(&preferences, &PreferencesWindow::visibilityChanged);
+        preferences.show();
+        QApplication::processEvents();
+        QVERIFY(preferences.isVisible());
+        QTest::keyClick(&preferences, Qt::Key_Escape);
+        QApplication::processEvents();
+        QVERIFY(!preferences.isVisible());
+        QCOMPARE(visibilitySpy.count(), 2);
+
+        // Escape from a child input must also close the feature center.
+        preferences.show();
+        QApplication::processEvents();
+        auto *edit = preferences.findChild<QLineEdit *>(QStringLiteral("cloudServerEdit"));
+        QVERIFY(edit);
+        edit->setFocus();
+        QTest::keyClick(edit, Qt::Key_Escape);
+        QApplication::processEvents();
+        QVERIFY(!preferences.isVisible());
+    }
+
+    void managerFeatureCenterShortcutAndCommand()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        NoteStore store(directory.path() + QStringLiteral("/data"));
+        Settings settings(directory.path() + QStringLiteral("/DNote.conf"));
+        settings.setFirstRun(false);
+        NoteManager manager(&store, &settings);
+        manager.load();
+        QSignalSpy shortcutSpy(&manager, &NoteManager::featureCenterShortcutChanged);
+        manager.handleCommand(QStringLiteral("preferences"));
+        QApplication::processEvents();
+
+        PreferencesWindow *preferences = nullptr;
+        for (QWidget *widget : QApplication::topLevelWidgets()) {
+            if (auto *candidate = qobject_cast<PreferencesWindow *>(widget);
+                candidate && candidate->isVisible()) {
+                preferences = candidate;
+                break;
+            }
+        }
+        QVERIFY(preferences);
+        auto *edit = preferences->findChild<QKeySequenceEdit *>(
+            QStringLiteral("featureCenterShortcutEdit"));
+        QVERIFY(edit);
+        QCOMPARE(edit->keySequence(), QKeySequence(QStringLiteral("Alt+6")));
+        edit->setKeySequence(QKeySequence(QStringLiteral("Ctrl+Shift+F")));
+        QCOMPARE(shortcutSpy.count(), 1);
+        QCOMPARE(shortcutSpy.takeFirst().at(0).value<QKeySequence>(),
+                 QKeySequence(QStringLiteral("Ctrl+Shift+F")));
+        QCOMPARE(settings.featureCenterShortcut(),
+                 QKeySequence(QStringLiteral("Ctrl+Shift+F")));
+
+        preferences->hide();
+        QApplication::processEvents();
+        manager.handleCommand(QStringLiteral("preferences"));
+        QApplication::processEvents();
+        QVERIFY(preferences->isVisible());
+    }
+
+    void managerCloudSyncUiFlow()
+    {
+        FakeCloud cloud;
+        MockHttpServer server;
+        server.responder = [&](const QByteArray &body) { return cloud.handle(server, body); };
+        QVERIFY(server.listen());
+        const QString url = QStringLiteral("http://127.0.0.1:%1").arg(server.port());
+
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        NoteStore store(directory.path() + QStringLiteral("/data"));
+        Settings settings(directory.path() + QStringLiteral("/DNote.conf"));
+        settings.setFirstRun(false);
+        Note note;
+        note.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        note.createdAt = QDateTime::currentDateTime();
+        note.updatedAt = note.createdAt;
+        note.contentHtml = QStringLiteral("<p>云端集成便签</p>");
+        note.plainText = QStringLiteral("云端集成便签");
+        QVERIFY(store.save(note));
+        const QString cloudStatePath = directory.path() + QStringLiteral("/config/cloud.json");
+        NoteManager manager(&store, &settings, nullptr, cloudStatePath);
+        manager.load();
+        manager.showPreferences();
+        QApplication::processEvents();
+
+        PreferencesWindow *preferences = nullptr;
+        for (QWidget *widget : QApplication::topLevelWidgets()) {
+            if (!widget->isVisible())
+                continue;
+            if (auto *candidate = qobject_cast<PreferencesWindow *>(widget)) {
+                preferences = candidate;
+                break;
+            }
+        }
+        QVERIFY(preferences);
+        auto *serverEdit =
+            preferences->findChild<QLineEdit *>(QStringLiteral("cloudServerEdit"));
+        auto *userEdit = preferences->findChild<QLineEdit *>(QStringLiteral("cloudUserEdit"));
+        auto *passwordEdit =
+            preferences->findChild<QLineEdit *>(QStringLiteral("cloudPasswordEdit"));
+        auto *statusLabel =
+            preferences->findChild<QLabel *>(QStringLiteral("cloudStatusLabel"));
+        auto *registerButton =
+            preferences->findChild<QPushButton *>(QStringLiteral("cloudRegisterButton"));
+        auto *upload = preferences->findChild<QPushButton *>(QStringLiteral("cloudUploadButton"));
+        auto *restore =
+            preferences->findChild<QPushButton *>(QStringLiteral("cloudRestoreButton"));
+        auto *logout = preferences->findChild<QPushButton *>(QStringLiteral("cloudLogoutButton"));
+        QVERIFY(serverEdit && userEdit && passwordEdit && statusLabel);
+        QVERIFY(registerButton && upload && restore && logout);
+
+        serverEdit->setText(url);
+        userEdit->setText(QStringLiteral("alice"));
+        passwordEdit->setText(QStringLiteral("secret-pass-1"));
+        registerButton->click();
+        QTRY_VERIFY_WITH_TIMEOUT(statusLabel->text().contains(QStringLiteral("已登录")), 5000);
+        QVERIFY(passwordEdit->text().isEmpty());
+        QVERIFY(upload->isEnabled());
+        QVERIFY(restore->isEnabled());
+        QVERIFY(logout->isEnabled());
+        QVERIFY(QFileInfo::exists(cloudStatePath));
+        {
+            QFile stateFile(cloudStatePath);
+            QVERIFY(stateFile.open(QIODevice::ReadOnly));
+            const QByteArray stateBytes = stateFile.readAll();
+            QVERIFY(!stateBytes.contains("secret-pass-1"));
+            QVERIFY(!stateBytes.contains("password"));
+#ifndef Q_OS_WIN
+            const QFile::Permissions permissions = QFile::permissions(cloudStatePath);
+            QVERIFY(permissions.testFlag(QFileDevice::ReadOwner));
+            QVERIFY(!permissions.testFlag(QFileDevice::ReadGroup));
+            QVERIFY(!permissions.testFlag(QFileDevice::ReadOther));
+#endif
+        }
+
+        upload->click();
+        QTRY_VERIFY_WITH_TIMEOUT(
+            statusLabel->text().contains(QStringLiteral("上传完成：云端版本 1")), 10000);
+        QVERIFY(cloud.snapshots.contains(QStringLiteral("alice")));
+        QCOMPARE(cloud.revisions.value(QStringLiteral("alice")), 1);
+
+        // Simulate another device uploading revision 2, then confirm overwrite.
+        cloud.revisions.insert(QStringLiteral("alice"), 2);
+        bool conflictAnswered = false;
+        QTimer conflictTimer;
+        conflictTimer.setInterval(10);
+        QObject::connect(&conflictTimer, &QTimer::timeout, [&] {
+            auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+            if (!box)
+                return;
+            if (QAbstractButton *yes = box->button(QMessageBox::Yes)) {
+                conflictAnswered = true;
+                yes->click();
+            }
+        });
+        conflictTimer.start();
+        upload->click();
+        QTRY_VERIFY_WITH_TIMEOUT(
+            statusLabel->text().contains(QStringLiteral("上传完成：云端版本 3")), 10000);
+        conflictTimer.stop();
+        QVERIFY(conflictAnswered);
+        QCOMPARE(cloud.revisions.value(QStringLiteral("alice")), 3);
+
+        manager.createNote(NoteColor::Blue);
+        QCOMPARE(manager.notes().size(), 2);
+        bool restoreAnswered = false;
+        QTimer restoreTimer;
+        restoreTimer.setInterval(10);
+        QObject::connect(&restoreTimer, &QTimer::timeout, [&] {
+            auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+            if (!box)
+                return;
+            if (QAbstractButton *yes = box->button(QMessageBox::Yes)) {
+                restoreAnswered = true;
+                yes->click();
+            }
+        });
+        cloud.delayedStatusMs = 400;
+        restoreTimer.start();
+        restore->click();
+        QTRY_VERIFY_WITH_TIMEOUT(
+            statusLabel->text().contains(QStringLiteral("正在从云端恢复")), 2000);
+        QVERIFY(!visibleWindowFor(note.id));
+        manager.showAll();
+        manager.showLibrary();
+        manager.showRecall();
+        QVERIFY(!visibleWindowFor(note.id));
+        manager.createNote(NoteColor::Mint);
+        QCOMPARE(manager.notes().size(), 2);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            statusLabel->text().contains(QStringLiteral("恢复完成：云端版本 3")), 10000);
+        restoreTimer.stop();
+        cloud.delayedStatusMs = 0;
+        QVERIFY(restoreAnswered);
+        QCOMPARE(manager.notes().size(), 1);
+        QCOMPARE(manager.notes().first().id, note.id);
+        QVERIFY(visibleWindowFor(note.id));
+        const QStringList backups =
+            QDir(directory.path() + QStringLiteral("/data/backup"))
+                .entryList(QStringList{QStringLiteral("cloud-restore-*")}, QDir::Dirs);
+        QVERIFY(!backups.isEmpty());
+
+        logout->click();
+        QTRY_VERIFY_WITH_TIMEOUT(
+            statusLabel->text().contains(QStringLiteral("已退出登录")), 5000);
+        QVERIFY(!upload->isEnabled());
+        QVERIFY(cloud.tokens.isEmpty());
+        preferences->hide();
+    }
+
+    void managerUpdateUiFlow()
+    {
+        MockHttpServer server;
+        QVERIFY(server.listen());
+        const QString serverUrl = QStringLiteral("http://127.0.0.1:%1").arg(server.port());
+        const QByteArray packageBytes("DNote update package bytes");
+        const QString packageUrl =
+            serverUrl + QStringLiteral("/downloads/DNote-9.9.9-update.bin");
+        const QString sha256 = QString::fromLatin1(
+            QCryptographicHash::hash(packageBytes, QCryptographicHash::Sha256).toHex());
+        QJsonObject package;
+        package.insert(QStringLiteral("url"), packageUrl);
+        package.insert(QStringLiteral("size"), static_cast<double>(packageBytes.size()));
+        package.insert(QStringLiteral("sha256"), sha256);
+        QJsonObject manifest;
+        manifest.insert(QStringLiteral("version"), QStringLiteral("9.9.9"));
+        manifest.insert(QStringLiteral("channel"), QStringLiteral("stable"));
+        manifest.insert(QStringLiteral("platform"), UpdateService::currentPlatform());
+        manifest.insert(QStringLiteral("arch"), UpdateService::currentArch());
+        manifest.insert(QStringLiteral("releaseNotes"), QStringLiteral("修复若干问题"));
+        const QString deltaFileName = QStringLiteral("DNote-9.9.9-from-delta.bin");
+        QJsonObject delta;
+        delta.insert(QStringLiteral("fromVersion"), QStringLiteral(DNOTE_VERSION));
+        delta.insert(QStringLiteral("url"), serverUrl + QStringLiteral("/downloads/")
+                                                + deltaFileName);
+        delta.insert(QStringLiteral("size"), static_cast<double>(packageBytes.size()));
+        delta.insert(QStringLiteral("sha256"), sha256);
+        manifest.insert(QStringLiteral("delta"), delta);
+        manifest.insert(QStringLiteral("package"), package);
+        const QByteArray manifestBytes =
+            QJsonDocument(manifest).toJson(QJsonDocument::Compact);
+        server.responder = [&](const QByteArray &) {
+            MockResponse response;
+            if (server.lastRequestLine.contains("/api/v1/update/latest"))
+                response.body = manifestBytes;
+            else if (server.lastRequestLine.contains("/downloads/"))
+                response.body = packageBytes;
+            else
+                response.status = 404;
+            return response;
+        };
+
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        NoteStore store(directory.path() + QStringLiteral("/data"));
+        Settings settings(directory.path() + QStringLiteral("/DNote.conf"));
+        settings.setFirstRun(false);
+        settings.setUpdateServerUrl(serverUrl);
+        NoteManager manager(&store, &settings);
+        manager.load();
+        manager.showPreferences();
+        QApplication::processEvents();
+
+        PreferencesWindow *preferences = nullptr;
+        for (QWidget *widget : QApplication::topLevelWidgets()) {
+            if (!widget->isVisible())
+                continue;
+            if (auto *candidate = qobject_cast<PreferencesWindow *>(widget)) {
+                preferences = candidate;
+                break;
+            }
+        }
+        QVERIFY(preferences);
+        auto *statusLabel = preferences->findChild<QLabel *>(
+            QStringLiteral("updateStatusLabel"));
+        auto *notesLabel = preferences->findChild<QLabel *>(
+            QStringLiteral("updateNotesLabel"));
+        auto *currentLabel = preferences->findChild<QLabel *>(
+            QStringLiteral("updateCurrentVersionLabel"));
+        auto *checkButton = preferences->findChild<QPushButton *>(
+            QStringLiteral("updateCheckButton"));
+        auto *downloadButton = preferences->findChild<QPushButton *>(
+            QStringLiteral("updateDownloadButton"));
+        auto *installButton = preferences->findChild<QPushButton *>(
+            QStringLiteral("updateInstallButton"));
+        auto *skipButton = preferences->findChild<QPushButton *>(
+            QStringLiteral("updateSkipButton"));
+        auto *autoCheck = preferences->findChild<QCheckBox *>(
+            QStringLiteral("updateAutoCheckCheckbox"));
+        QVERIFY(statusLabel && notesLabel && currentLabel);
+        QVERIFY(checkButton && downloadButton && installButton && skipButton && autoCheck);
+        auto *updateNav = preferences->findChild<QPushButton *>(
+            QStringLiteral("featureNavButton8"));
+        QVERIFY(updateNav);
+        updateNav->click();
+        QVERIFY(currentLabel->text().contains(QStringLiteral("当前版本")));
+        QVERIFY(autoCheck->isChecked());
+        QVERIFY(!downloadButton->isVisible());
+        QVERIFY(!installButton->isVisible());
+
+        auto waitForStatus = [&](const QString &needle, int timeout) {
+            QElapsedTimer timer;
+            timer.start();
+            while (!statusLabel->text().contains(needle) && timer.elapsed() < timeout)
+                QTest::qWait(20);
+            if (!statusLabel->text().contains(needle)) {
+                qWarning().noquote()
+                    << "update status(hex):" << statusLabel->text().toUtf8().toHex()
+                    << "requests:" << server.requests.size()
+                    << "last:" << server.lastRequestLine;
+            }
+            return statusLabel->text().contains(needle);
+        };
+
+        checkButton->click();
+        QVERIFY2(waitForStatus(QStringLiteral("发现新版本 9.9.9"), 5000),
+                 "update check did not report the new version");
+        QVERIFY(notesLabel->isVisible());
+        QVERIFY(notesLabel->text().contains(QStringLiteral("修复若干问题")));
+        QVERIFY(downloadButton->isVisible());
+
+        downloadButton->click();
+        QVERIFY2(waitForStatus(QStringLiteral("已下载并校验"), 5000),
+                 "update download did not finish");
+        QVERIFY(installButton->isVisible());
+        QVERIFY(!downloadButton->isVisible());
+        // Do not click install in tests: it would spawn the platform installer.
+        QVERIFY(server.lastRequestLine.contains(deltaFileName.toUtf8()));
+        QVERIFY(QFileInfo::exists(QDir(QDir::tempPath())
+                                      .filePath(QStringLiteral("DNote-updates/")
+                                                + deltaFileName)));
+
+        // Skip is available while an update is offered; re-check and skip it.
+        checkButton->click();
+        QVERIFY2(waitForStatus(QStringLiteral("发现新版本 9.9.9"), 5000),
+                 "second update check did not report the new version");
+        QVERIFY(skipButton->isEnabled());
+        skipButton->click();
+        QVERIFY2(waitForStatus(QStringLiteral("已跳过版本 9.9.9"), 2000),
+                 "skip action did not update the status");
+        QCOMPARE(settings.skippedUpdateVersion(), QStringLiteral("9.9.9"));
+        QVERIFY(!installButton->isVisible());
+
+        autoCheck->setChecked(false);
+        QCOMPARE(settings.autoCheckUpdates(), false);
+
+        // Startup checks are throttled for 24 hours after a successful check.
+        const int requestsBefore = server.requests.size();
+        manager.checkForUpdatesOnStartup();
+        QTest::qWait(100);
+        QCOMPARE(server.requests.size(), requestsBefore);
+
+        QFile::remove(QDir(QDir::tempPath())
+                          .filePath(QStringLiteral("DNote-updates/") + deltaFileName));
+        preferences->hide();
     }
 };
 

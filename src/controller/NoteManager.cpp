@@ -1,5 +1,6 @@
 #include "NoteManager.h"
 
+#include "DNoteVersion.h"
 #include "AiController.h"
 #include "LibraryWindow.h"
 #include "DockRail.h"
@@ -10,6 +11,7 @@
 #include "memory/MemoryRecall.h"
 #include "memory/MemoryStore.h"
 #include "platform/Notification.h"
+#include "platform/update/UpdateInstaller.h"
 #include "NewNoteLocationDialog.h"
 #include "NoteStore.h"
 #include "NoteWindow.h"
@@ -19,6 +21,10 @@
 #include "Theme.h"
 #include "Toast.h"
 #include "TransferProgressDialog.h"
+#include "sync/CloudSyncService.h"
+#include "update/UpdatePackageVerifier.h"
+#include "update/UpdateService.h"
+#include "update/VersionComparator.h"
 #include "util/Paths.h"
 
 #include <QApplication>
@@ -82,7 +88,8 @@ bool hasEmptyStoreContent(const Note &note)
 
 } // namespace
 
-NoteManager::NoteManager(NoteStore *store, Settings *settings, QObject *parent)
+NoteManager::NoteManager(NoteStore *store, Settings *settings, QObject *parent,
+                         const QString &cloudStatePath)
     : QObject(parent)
     , m_store(store)
     , m_settings(settings)
@@ -90,7 +97,29 @@ NoteManager::NoteManager(NoteStore *store, Settings *settings, QObject *parent)
     , m_memoryStore(new MemoryStore(m_store->databasePath()))
     , m_memoryExtractor(new MemoryExtractor(m_memoryStore, this))
     , m_memoryRecall(new MemoryRecall(m_memoryStore, this))
+    , m_cloudSync(new CloudSyncService(this))
+    , m_cloudState(new CloudSyncState(cloudStatePath))
+    , m_updateService(new UpdateService(this))
+    , m_updateInstaller(createUpdateInstaller(this))
 {
+    QString cloudLoadError;
+    if (!m_cloudState->load(&m_cloudSettings, &cloudLoadError))
+        qWarning() << "DNote: cloud sync state load failed:" << cloudLoadError;
+    connect(m_cloudSync, &CloudSyncService::authFinished, this,
+            &NoteManager::onCloudAuthFinished);
+    connect(m_cloudSync, &CloudSyncService::logoutFinished, this,
+            &NoteManager::onCloudLogoutFinished);
+    connect(m_cloudSync, &CloudSyncService::uploadFinished, this,
+            &NoteManager::onCloudUploadFinished);
+    connect(m_cloudSync, &CloudSyncService::restoreFinished, this,
+            &NoteManager::onCloudRestoreFinished);
+    connect(m_cloudSync, &CloudSyncService::progressChanged, this,
+            [this](const QString &message) { setCloudStatus(message); });
+    connect(m_cloudSync, &CloudSyncService::cancelEnabledChanged, this,
+            [this](bool enabled) {
+                if (m_preferencesWindow)
+                    m_preferencesWindow->setCloudCancelEnabled(enabled);
+            });
     connect(m_memoryExtractor, &MemoryExtractor::changed, this,
             [this] { updateMemoryStatus(); });
     connect(m_memoryExtractor, &MemoryExtractor::finished, this,
@@ -105,6 +134,15 @@ NoteManager::NoteManager(NoteStore *store, Settings *settings, QObject *parent)
                 if (m_recallWindow)
                     m_recallWindow->showError(message);
             });
+    connect(m_updateService, &UpdateService::checkFinished, this,
+            &NoteManager::onUpdateCheckFinished);
+    connect(m_updateService, &UpdateService::downloadProgress, this,
+            [this](qint64 received, qint64 total) {
+                if (m_preferencesWindow)
+                    m_preferencesWindow->setUpdateDownloadProgress(received, total);
+            });
+    connect(m_updateService, &UpdateService::downloadFinished, this,
+            &NoteManager::onUpdateDownloadFinished);
 }
 
 NoteManager::~NoteManager()
@@ -120,6 +158,26 @@ NoteManager::~NoteManager()
     if (m_memoryRecall) {
         disconnect(m_memoryRecall, nullptr, this, nullptr);
         m_memoryRecall->cancel();
+    }
+    if (m_cloudSync) {
+        disconnect(m_cloudSync, nullptr, this, nullptr);
+        delete m_cloudSync;
+        m_cloudSync = nullptr;
+    }
+    if (m_updateService) {
+        disconnect(m_updateService, nullptr, this, nullptr);
+        delete m_updateService;
+        m_updateService = nullptr;
+    }
+    if (m_updateInstaller) {
+        delete m_updateInstaller;
+        m_updateInstaller = nullptr;
+    }
+    delete m_cloudState;
+    m_cloudState = nullptr;
+    if (m_preferencesWindow) {
+        delete m_preferencesWindow;
+        m_preferencesWindow = nullptr;
     }
     delete m_recallWindow;
     m_recallWindow = nullptr;
@@ -153,8 +211,8 @@ void NoteManager::load()
                 "<h2>常用操作</h2>"
                 "<ul>"
                 "<li>顶栏：拖动、换色、新建、置顶、提醒、隐藏、入库</li>"
-                "<li>托盘菜单：显示/隐藏全部、便签库、偏好设置、退出</li>"
-                "<li>全局快捷键：Alt+1 新建，Alt+2 显示全部，Alt+3 隐藏全部，Ctrl+I 回忆便签</li>"
+                "<li>托盘菜单：功能中心、关于 DNote；常用操作集中在功能中心</li>"
+                "<li>全局快捷键：Alt+1 新建，Alt+2 显示全部，Alt+3 隐藏全部，Ctrl+I 回忆便签，Alt+6 功能中心</li>"
                 "</ul>"
                 "<h2>编辑</h2>"
                 "<ul>"
@@ -167,8 +225,8 @@ void NoteManager::load()
                 "欢迎使用 DNote\n"
                 "让重要的事，始终留在眼前。\n"
                 "常用操作：顶栏拖动、换色、新建、置顶、提醒、隐藏、入库。\n"
-                "托盘菜单：显示/隐藏全部、便签库、偏好设置、退出。\n"
-                "全局快捷键：Alt+1 新建，Alt+2 显示全部，Alt+3 隐藏全部，Ctrl+I 回忆便签。\n"
+                "托盘菜单：功能中心、关于 DNote；常用操作集中在功能中心。\n"
+                "全局快捷键：Alt+1 新建，Alt+2 显示全部，Alt+3 隐藏全部，Ctrl+I 回忆便签，Alt+6 功能中心。\n"
                 "编辑：直接输入自动保存；Ctrl+B/U 加粗、下划线；底部工具栏可切换标题、列表、待办、链接和图片。\n"
                 "完成后点顶栏 ✓ 入库，4 秒内可以撤销。");
         }
@@ -321,6 +379,8 @@ QRect NoteManager::nextGeometry() const
 
 void NoteManager::createNote(NoteColor color, const QString &location)
 {
+    if (m_cloudRestoreInProgress)
+        return;
     Note note;
     note.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
     note.color = color;
@@ -338,12 +398,14 @@ void NoteManager::createNote(NoteColor color, const QString &location)
     window->setEditing(true);
     updateCounts();
     updateReminders();
-    if (m_libraryWindow && m_libraryWindow->isVisible())
-        m_libraryWindow->setNotes(libraryNotes());
+    if (m_preferencesWindow)
+        m_preferencesWindow->setLibraryNotes(libraryNotes());
 }
 
 void NoteManager::showNewNoteDialog(NoteColor color)
 {
+    if (m_cloudRestoreInProgress)
+        return;
     if (m_creatingNote)
         return;
     m_creatingNote = true;
@@ -357,6 +419,8 @@ void NoteManager::showNewNoteDialog(NoteColor color)
 
 NoteWindow *NoteManager::createWindow(Note &note)
 {
+    if (m_cloudRestoreInProgress)
+        return nullptr;
     if (NoteWindow *existing = m_windows.value(note.id)) {
         existing->show();
         existing->raise();
@@ -369,6 +433,8 @@ NoteWindow *NoteManager::createWindow(Note &note)
                            m_settings->aiExplainShortcut());
     const QString noteId = note.id;
     window->setAttachmentFileSaver([this, noteId](const QString &path) {
+        if (m_cloudRestoreInProgress)
+            return QString();
         QString error;
         const QString saved = m_store->addAttachment(noteId, path, &error);
         if (!saved.isEmpty()) {
@@ -380,6 +446,8 @@ NoteWindow *NoteManager::createWindow(Note &note)
         return saved;
     });
     window->setImageSaver([this, noteId](const QImage &image) {
+        if (m_cloudRestoreInProgress)
+            return QString();
         QString error;
         const QString saved = m_store->addImageAttachment(noteId, image, &error);
         if (!saved.isEmpty()) {
@@ -421,6 +489,8 @@ NoteWindow *NoteManager::createWindow(Note &note)
 
 void NoteManager::onSaveRequested(const Note &note)
 {
+    if (m_cloudRestoreInProgress)
+        return;
     Note *stored = findNote(note.id);
     if (!stored)
         return;
@@ -431,14 +501,16 @@ void NoteManager::onSaveRequested(const Note &note)
         qWarning() << "DNote: save failed:" << error;
     if (NoteWindow *window = m_windows.value(note.id))
         window->setSaveState(saved ? QStringLiteral("已保存") : QStringLiteral("保存失败"));
-    if (m_libraryWindow && m_libraryWindow->isVisible())
-        m_libraryWindow->updateNote(*stored);
+    if (m_preferencesWindow)
+        m_preferencesWindow->updateLibraryNote(*stored);
     updateCounts();
     updateReminders();
 }
 
 void NoteManager::onManualSaveRequested(const QString &id)
 {
+    if (m_cloudRestoreInProgress)
+        return;
     NoteWindow *window = m_windows.value(id);
     if (!window)
         return;
@@ -453,6 +525,8 @@ void NoteManager::onManualSaveRequested(const QString &id)
 
 void NoteManager::onHideRequested(const QString &id)
 {
+    if (m_cloudRestoreInProgress)
+        return;
     Note *note = findNote(id);
     if (!note)
         return;
@@ -472,6 +546,8 @@ void NoteManager::onStoreRequested(const QString &id)
 
 void NoteManager::storeNote(const QString &id)
 {
+    if (m_cloudRestoreInProgress)
+        return;
     Note *note = findNote(id);
     if (!note)
         return;
@@ -514,14 +590,16 @@ void NoteManager::storeNote(const QString &id)
     rebuildDockRails();
     updateCounts();
     updateReminders();
-    if (m_libraryWindow && m_libraryWindow->isVisible())
-        m_libraryWindow->setNotes(libraryNotes());
+    if (m_preferencesWindow)
+        m_preferencesWindow->setLibraryNotes(libraryNotes());
     if (m_toast)
         m_toast->showMessage(QStringLiteral("便签已入库"));
 }
 
 void NoteManager::viewLibraryNote(const QString &id)
 {
+    if (m_cloudRestoreInProgress)
+        return;
     Note *note = findNote(id);
     if (!note)
         return;
@@ -545,6 +623,8 @@ void NoteManager::viewLibraryNote(const QString &id)
 
 void NoteManager::restoreNote(const QString &id)
 {
+    if (m_cloudRestoreInProgress)
+        return;
     Note *note = findNote(id);
     if (!note)
         return;
@@ -557,12 +637,14 @@ void NoteManager::restoreNote(const QString &id)
     rebuildDockRails();
     updateCounts();
     updateReminders();
-    if (m_libraryWindow && m_libraryWindow->isVisible())
-        m_libraryWindow->setNotes(libraryNotes());
+    if (m_preferencesWindow)
+        m_preferencesWindow->setLibraryNotes(libraryNotes());
 }
 
 bool NoteManager::openNoteById(const QString &id)
 {
+    if (m_cloudRestoreInProgress)
+        return false;
     Note *note = findNote(id);
     if (!note)
         return false;
@@ -597,6 +679,8 @@ bool NoteManager::openNoteById(const QString &id)
 
 void NoteManager::showRecall()
 {
+    if (m_cloudRestoreInProgress)
+        return;
     if (!m_recallWindow) {
         m_recallWindow = new RecallWindow;
         connect(m_recallWindow, &RecallWindow::questionSubmitted, this,
@@ -622,6 +706,8 @@ void NoteManager::onRecallQuestion(const QString &question)
 
 void NoteManager::collapseNote(const QString &id)
 {
+    if (m_cloudRestoreInProgress)
+        return;
     Note *note = findNote(id);
     if (!note || note->dockEdge != DockEdge::None)
         return;
@@ -652,6 +738,8 @@ void NoteManager::collapseNote(const QString &id)
 
 bool NoteManager::deleteNotePermanently(const QString &id)
 {
+    if (m_cloudRestoreInProgress)
+        return false;
     Note *note = findNote(id);
     if (!note)
         return false;
@@ -673,8 +761,8 @@ bool NoteManager::deleteNotePermanently(const QString &id)
     rebuildDockRails();
     updateCounts();
     updateReminders();
-    if (m_libraryWindow && m_libraryWindow->isVisible())
-        m_libraryWindow->setNotes(libraryNotes());
+    if (m_preferencesWindow)
+        m_preferencesWindow->setLibraryNotes(libraryNotes());
     return true;
 }
 
@@ -734,6 +822,8 @@ void NoteManager::closeWindow(const QString &id, bool allowClose)
 
 void NoteManager::showAll()
 {
+    if (m_cloudRestoreInProgress)
+        return;
     for (Note &note : m_notes) {
         // Docked notes (including library notes collapsed into the capsule)
         // use the same persisted hidden flag as active desktop notes.
@@ -759,6 +849,8 @@ void NoteManager::showAll()
 
 void NoteManager::hideAll()
 {
+    if (m_cloudRestoreInProgress)
+        return;
     for (Note &note : m_notes) {
         if (!note.inLibrary || note.dockEdge != DockEdge::None) {
             if (!note.hidden) {
@@ -775,6 +867,8 @@ void NoteManager::hideAll()
 
 void NoteManager::toggleNotes()
 {
+    if (m_cloudRestoreInProgress)
+        return;
     bool anyVisible = false;
     for (NoteWindow *window : m_windows) {
         if (window->isVisible()) {
@@ -795,19 +889,15 @@ void NoteManager::toggleNotes()
 
 void NoteManager::showLibrary()
 {
-    if (!m_libraryWindow) {
-        m_libraryWindow = new LibraryWindow;
-        connect(m_libraryWindow, &LibraryWindow::viewRequested, this, [this](const QString &id) {
-            viewLibraryNote(id);
-        });
-        connect(m_libraryWindow, &LibraryWindow::deleteRequested, this, [this](const QString &id) {
-            confirmDelete(id, m_libraryWindow);
-        });
-    }
-    m_libraryWindow->setNotes(libraryNotes());
-    m_libraryWindow->show();
-    m_libraryWindow->raise();
-    m_libraryWindow->activateWindow();
+    if (m_cloudRestoreInProgress)
+        return;
+    showPreferences();
+    if (!m_preferencesWindow)
+        return;
+    m_preferencesWindow->setLibraryNotes(libraryNotes());
+    m_preferencesWindow->showLibraryPage();
+    m_preferencesWindow->raise();
+    m_preferencesWindow->activateWindow();
 }
 
 void NoteManager::showPreferences()
@@ -830,19 +920,27 @@ void NoteManager::showPreferences()
             const QKeySequence showAll(QStringLiteral("Alt+2"));
             const QKeySequence hideAll(QStringLiteral("Alt+3"));
             const QKeySequence recall(QStringLiteral("Ctrl+I"));
+            const QKeySequence featureCenter(QStringLiteral("Alt+6"));
             const QKeySequence aiTranslate(QStringLiteral("Alt+4"));
             const QKeySequence aiExplain(QStringLiteral("Alt+5"));
             m_preferencesWindow->setAiShortcuts(aiTranslate, aiExplain);
             m_preferencesWindow->setRecallShortcut(recall);
+            m_preferencesWindow->setFeatureCenterShortcut(featureCenter);
             for (NoteWindow *window : m_windows)
                 window->setAiShortcuts(aiTranslate, aiExplain);
             emit shortcutsChanged(newShortcut, showAll, hideAll);
             emit recallShortcutChanged(recall);
+            emit featureCenterShortcutChanged(featureCenter);
         });
         connect(m_preferencesWindow, &PreferencesWindow::recallShortcutChanged, this,
                 [this](const QKeySequence &shortcut) {
                     m_settings->setRecallShortcut(shortcut);
                     emit recallShortcutChanged(shortcut);
+                });
+        connect(m_preferencesWindow, &PreferencesWindow::featureCenterShortcutChanged, this,
+                [this](const QKeySequence &shortcut) {
+                    m_settings->setFeatureCenterShortcut(shortcut);
+                    emit featureCenterShortcutChanged(shortcut);
                 });
         connect(m_preferencesWindow, &PreferencesWindow::aiSelectionChanged, this,
                 [this](const QString &provider, const QString &model) {
@@ -886,6 +984,109 @@ void NoteManager::showPreferences()
                 });
         connect(m_preferencesWindow, &PreferencesWindow::organizeMemoryRequested, this,
                 &NoteManager::organizeMemories);
+        connect(m_preferencesWindow, &PreferencesWindow::cloudLoginRequested, this,
+                [this](const QString &serverUrl, const QString &username,
+                       const QString &password) {
+                    cloudLogin(serverUrl, username, password, false);
+                });
+        connect(m_preferencesWindow, &PreferencesWindow::cloudRegisterRequested, this,
+                [this](const QString &serverUrl, const QString &username,
+                       const QString &password) {
+                    cloudLogin(serverUrl, username, password, true);
+                });
+        connect(m_preferencesWindow, &PreferencesWindow::cloudLogoutRequested, this,
+                &NoteManager::cloudLogout);
+        connect(m_preferencesWindow, &PreferencesWindow::cloudUploadRequested, this,
+                [this] { cloudUpload(false); });
+        connect(m_preferencesWindow, &PreferencesWindow::cloudRestoreRequested, this,
+                &NoteManager::cloudRestore);
+        connect(m_preferencesWindow, &PreferencesWindow::cloudCancelRequested, this, [this] {
+            if (m_cloudSync)
+                m_cloudSync->cancel();
+            setCloudStatus(QStringLiteral("正在取消云端操作…"));
+        });
+        connect(m_preferencesWindow, &PreferencesWindow::newNoteRequested, this, [this] {
+            if (m_preferencesWindow)
+                m_preferencesWindow->hide();
+            showNewNoteDialog();
+        });
+        connect(m_preferencesWindow, &PreferencesWindow::showAllRequested, this, [this] {
+            if (m_preferencesWindow)
+                m_preferencesWindow->hide();
+            showAll();
+        });
+        connect(m_preferencesWindow, &PreferencesWindow::hideAllRequested, this, [this] {
+            if (m_preferencesWindow)
+                m_preferencesWindow->hide();
+            hideAll();
+        });
+        connect(m_preferencesWindow, &PreferencesWindow::libraryRequested, this, [this] {
+            if (!m_preferencesWindow)
+                return;
+            m_preferencesWindow->setLibraryNotes(libraryNotes());
+            m_preferencesWindow->showLibraryPage();
+            m_preferencesWindow->raise();
+            m_preferencesWindow->activateWindow();
+        });
+        connect(m_preferencesWindow, &PreferencesWindow::libraryViewRequested, this,
+                [this](const QString &id) { viewLibraryNote(id); });
+        connect(m_preferencesWindow, &PreferencesWindow::libraryDeleteRequested, this,
+                [this](const QString &id) { confirmDelete(id, m_preferencesWindow); });
+        connect(m_preferencesWindow, &PreferencesWindow::recallRequested, this, [this] {
+            if (m_preferencesWindow)
+                m_preferencesWindow->hide();
+            showRecall();
+        });
+        connect(m_preferencesWindow, &PreferencesWindow::importMarkdownRequested, this, [this] {
+            if (m_preferencesWindow)
+                m_preferencesWindow->hide();
+            showImportMarkdownDialog();
+        });
+        connect(m_preferencesWindow, &PreferencesWindow::importLibraryFolderRequested, this, [this] {
+            if (m_preferencesWindow)
+                m_preferencesWindow->hide();
+            showImportLibraryFolderDialog();
+        });
+        connect(m_preferencesWindow, &PreferencesWindow::exportMarkdownRequested, this, [this] {
+            if (m_preferencesWindow)
+                m_preferencesWindow->hide();
+            showExportMarkdownDialog();
+        });
+        connect(m_preferencesWindow, &PreferencesWindow::quitRequested, this, [this] {
+            if (m_preferencesWindow)
+                m_preferencesWindow->hide();
+            quit();
+        });
+        connect(m_preferencesWindow, &PreferencesWindow::checkUpdateRequested, this,
+                [this] { checkForUpdates(true); });
+        connect(m_preferencesWindow, &PreferencesWindow::downloadUpdateRequested, this,
+                &NoteManager::downloadUpdate);
+        connect(m_preferencesWindow, &PreferencesWindow::cancelUpdateDownloadRequested, this,
+                [this] {
+                    if (m_updateService)
+                        m_updateService->cancel();
+                    setUpdateStatus(QStringLiteral("正在取消下载更新…"));
+                });
+        connect(m_preferencesWindow, &PreferencesWindow::installUpdateRequested, this,
+                &NoteManager::installUpdate);
+        connect(m_preferencesWindow, &PreferencesWindow::skipUpdateVersionRequested, this,
+                [this] {
+                    if (m_availableUpdate.version.isEmpty())
+                        return;
+                    const QString skipped = m_availableUpdate.version;
+                    m_settings->setSkippedUpdateVersion(skipped);
+                    m_updateAvailable = false;
+                    m_availableUpdate = UpdateInfo();
+                    m_updatePackagePath.clear();
+                    m_updatePackageSha256.clear();
+                    setUpdateStatus(QStringLiteral("已跳过版本 %1；有新版本时会再次提示。")
+                                        .arg(skipped));
+                    updateUpdateUi();
+                });
+        connect(m_preferencesWindow, &PreferencesWindow::updateAutoCheckChanged, this,
+                [this](bool enabled) {
+                    m_settings->setAutoCheckUpdates(enabled);
+                });
     }
     m_preferencesWindow->setShortcuts(m_settings->newShortcut(),
                                       m_settings->showAllShortcut(),
@@ -893,9 +1094,11 @@ void NoteManager::showPreferences()
     m_preferencesWindow->setDockAtEdges(m_settings->dockAtEdges());
     m_preferencesWindow->setDefaultFontFamily(m_settings->defaultFontFamily());
     m_preferencesWindow->setDataCounts(activeCount(), libraryCount());
+    m_preferencesWindow->setLibraryNotes(libraryNotes());
     m_preferencesWindow->setAiShortcuts(m_settings->aiTranslateShortcut(),
                                         m_settings->aiExplainShortcut());
     m_preferencesWindow->setRecallShortcut(m_settings->recallShortcut());
+    m_preferencesWindow->setFeatureCenterShortcut(m_settings->featureCenterShortcut());
     m_preferencesWindow->setMemoryEnabled(m_settings->memoryEnabled());
     updateMemoryStatus();
 
@@ -936,14 +1139,230 @@ void NoteManager::showPreferences()
         provider.apiKey.clear();
     m_preferencesWindow->setAiProviders(uiProviders, aiSelection.provider,
                                         aiSelection.model, aiError);
+    QString cloudStatus = m_cloudStatusMessage;
+    if (cloudStatus.isEmpty()) {
+        if (m_cloudSettings.hasToken())
+            cloudStatus = QStringLiteral("已登录 %1 @ %2 · 本地记录的云端版本 %3")
+                              .arg(m_cloudSettings.username, m_cloudSettings.serverUrl)
+                              .arg(m_cloudSettings.lastRevision);
+        else if (!m_cloudSettings.serverUrl.isEmpty() || !m_cloudSettings.username.isEmpty())
+            cloudStatus = QStringLiteral("未登录，请填写密码登录或注册。");
+        else
+            cloudStatus = QStringLiteral("登录后可将便签、记忆和图片保存到云端；密码不会保存。");
+    }
+    m_preferencesWindow->setCloudSessionState(m_cloudSettings.serverUrl,
+                                              m_cloudSettings.username,
+                                              m_cloudSettings.hasToken(), cloudStatus);
+    m_preferencesWindow->setCloudBusy(m_cloudBusy);
+    m_preferencesWindow->setUpdateAutoCheck(m_settings->autoCheckUpdates());
+    m_preferencesWindow->setUpdateCurrentVersion(QStringLiteral(DNOTE_VERSION));
+    if (m_updateStatusMessage.isEmpty())
+        m_updateStatusMessage = QStringLiteral("尚未检查更新。");
+    updateUpdateUi();
     m_preferencesWindow->show();
     m_preferencesWindow->raise();
     m_preferencesWindow->activateWindow();
     updateMemoryStatus();
 }
 
+void NoteManager::setUpdateStatus(const QString &message)
+{
+    m_updateStatusMessage = message;
+    if (m_preferencesWindow)
+        m_preferencesWindow->setUpdateStatusMessage(message);
+}
+
+void NoteManager::updateUpdateUi()
+{
+    if (!m_preferencesWindow)
+        return;
+    bool canInstall = false;
+    QString installReason;
+    if (m_updateInstaller)
+        canInstall = m_updateInstaller->canSelfInstall(&installReason);
+    else
+        installReason = QStringLiteral("当前平台不支持自动安装更新。");
+    m_preferencesWindow->setUpdateStatusMessage(m_updateStatusMessage);
+    m_preferencesWindow->setUpdateAvailable(m_updateAvailable, canInstall, installReason);
+    m_preferencesWindow->setUpdateInstallReady(
+        m_updateAvailable && !m_updatePackagePath.isEmpty()
+        && !m_updateDownloading);
+    m_preferencesWindow->setUpdateBusy(m_updateChecking, m_updateDownloading,
+                                       m_updateInstalling);
+    if (!m_updateAvailable) {
+        m_preferencesWindow->setUpdateReleaseNotes(QString());
+    } else {
+        m_preferencesWindow->setUpdateReleaseNotes(m_availableUpdate.releaseNotes);
+    }
+}
+
+void NoteManager::checkForUpdates(bool manual)
+{
+    if (!m_updateService || !m_settings)
+        return;
+    if (m_updateChecking || m_updateDownloading || m_updateInstalling) {
+        if (manual)
+            setUpdateStatus(QStringLiteral("更新操作正在进行，请稍候。"));
+        return;
+    }
+    m_updateFromAutoCheck = !manual;
+    m_updateChecking = true;
+    m_updateAvailable = false;
+    m_availableUpdate = UpdateInfo();
+    m_updatePackagePath.clear();
+    m_updatePackageSha256.clear();
+    setUpdateStatus(manual ? QStringLiteral("正在检查更新…")
+                           : QStringLiteral("正在后台检查更新…"));
+    updateUpdateUi();
+    m_updateService->checkForUpdates(m_settings->updateServerUrl(),
+                                     QStringLiteral(DNOTE_VERSION),
+                                     UpdateService::currentPlatform(),
+                                     UpdateService::currentArch(),
+                                     m_settings->updateChannel());
+}
+
+void NoteManager::checkForUpdatesOnStartup()
+{
+    if (!m_settings || !m_settings->autoCheckUpdates())
+        return;
+    const QDateTime last = m_settings->lastUpdateCheck();
+    if (last.isValid()
+        && last.secsTo(QDateTime::currentDateTimeUtc()) < 24 * 60 * 60)
+        return;
+    checkForUpdates(false);
+}
+
+void NoteManager::onUpdateCheckFinished(UpdateCheckResult result, const UpdateInfo &info,
+                                        const UpdateError &error)
+{
+    m_updateChecking = false;
+    if (result == UpdateCheckResult::Error) {
+        if (m_updateFromAutoCheck) {
+            qWarning() << "DNote: automatic update check failed:" << error.code
+                       << error.message;
+            setUpdateStatus(QStringLiteral("尚未检查更新。"));
+        } else {
+            setUpdateStatus(QStringLiteral("检查更新失败：%1").arg(error.message));
+        }
+        updateUpdateUi();
+        return;
+    }
+    m_settings->setLastUpdateCheck(QDateTime::currentDateTimeUtc());
+    if (result == UpdateCheckResult::UpdateAvailable) {
+        const bool skipped = m_updateFromAutoCheck
+            && m_settings->skippedUpdateVersion() == info.version;
+        if (skipped) {
+            setUpdateStatus(QStringLiteral("已跳过版本 %1；有新版本时会再次提示。")
+                                .arg(info.version));
+            updateUpdateUi();
+            return;
+        }
+        m_availableUpdate = info;
+        m_updateAvailable = true;
+        m_updatePackagePath.clear();
+        m_updatePackageSha256.clear();
+        setUpdateStatus(QStringLiteral("发现新版本 %1").arg(info.version));
+        updateUpdateUi();
+        return;
+    }
+    m_availableUpdate = UpdateInfo();
+    m_updateAvailable = false;
+    m_updatePackagePath.clear();
+    m_updatePackageSha256.clear();
+    setUpdateStatus(QStringLiteral("当前已是最新版本 %1").arg(QStringLiteral(DNOTE_VERSION)));
+    updateUpdateUi();
+}
+
+void NoteManager::downloadUpdate()
+{
+    if (!m_updateService || !m_updateAvailable || m_updateChecking
+        || m_updateDownloading || m_updateInstalling) {
+        return;
+    }
+    m_updateDownloading = true;
+    m_updatePackagePath.clear();
+    m_updatePackageSha256.clear();
+    UpdateInfo package = m_availableUpdate;
+    bool usesDelta = false;
+    if (m_availableUpdate.hasDelta()
+        && m_availableUpdate.platform == QLatin1String("windows")
+        && VersionComparator::compare(QStringLiteral(DNOTE_VERSION),
+                                      m_availableUpdate.deltaFromVersion) == 0) {
+        package.downloadUrl = m_availableUpdate.deltaUrl;
+        package.packageSize = m_availableUpdate.deltaSize;
+        package.sha256 = m_availableUpdate.deltaSha256;
+        usesDelta = true;
+    }
+    m_updatePackageSha256 = package.sha256;
+    setUpdateStatus(usesDelta
+                        ? QStringLiteral("正在下载增量更新 %1…").arg(m_availableUpdate.version)
+                        : QStringLiteral("正在下载更新 %1…").arg(m_availableUpdate.version));
+    if (m_preferencesWindow) {
+        m_preferencesWindow->setUpdateDownloadProgress(0, package.packageSize);
+    }
+    updateUpdateUi();
+    m_updateService->downloadPackage(package);
+}
+
+void NoteManager::onUpdateDownloadFinished(const QString &filePath, const UpdateError &error)
+{
+    m_updateDownloading = false;
+    if (error.isError()) {
+        m_updatePackagePath.clear();
+        m_updatePackageSha256.clear();
+        if (error.code == QLatin1String("cancelled")) {
+            setUpdateStatus(QStringLiteral("已取消下载更新。"));
+        } else {
+            setUpdateStatus(QStringLiteral("下载更新失败：%1").arg(error.message));
+        }
+        updateUpdateUi();
+        return;
+    }
+    m_updatePackagePath = filePath;
+    setUpdateStatus(QStringLiteral("更新包 %1 已下载并校验，可以安装。")
+                        .arg(m_availableUpdate.version));
+    updateUpdateUi();
+}
+
+void NoteManager::installUpdate()
+{
+    if (!m_updateInstaller || !m_updateAvailable || m_updatePackagePath.isEmpty()
+        || m_updateChecking || m_updateDownloading || m_updateInstalling) {
+        return;
+    }
+    QString reason;
+    if (!m_updateInstaller->canSelfInstall(&reason)) {
+        setUpdateStatus(reason.isEmpty() ? QStringLiteral("当前无法自动安装更新，请手动安装。")
+                                         : reason);
+        updateUpdateUi();
+        return;
+    }
+    const QString expectedSha = m_updatePackageSha256.isEmpty() ? m_availableUpdate.sha256
+                                                                 : m_updatePackageSha256;
+    const QString actualSha = UpdatePackageVerifier::sha256OfFile(m_updatePackagePath);
+    if (actualSha.compare(expectedSha, Qt::CaseInsensitive) != 0) {
+        m_updatePackagePath.clear();
+        m_updatePackageSha256.clear();
+        setUpdateStatus(QStringLiteral("更新包校验失败，请重新下载。"));
+        updateUpdateUi();
+        return;
+    }
+    QString error;
+    if (!m_updateInstaller->installOnExit(m_updatePackagePath, m_availableUpdate, &error)) {
+        setUpdateStatus(QStringLiteral("启动更新失败：%1").arg(error));
+        updateUpdateUi();
+        return;
+    }
+    m_updateInstalling = true;
+    setUpdateStatus(QStringLiteral("正在退出并安装更新 %1…").arg(m_availableUpdate.version));
+    updateUpdateUi();
+    QTimer::singleShot(300, this, [this] { quit(); });
+}
+
 void NoteManager::showImportMarkdownDialog()
 {
+    if (m_cloudRestoreInProgress)
+        return;
     if (m_transferDialog) {
         m_transferDialog->raise();
         m_transferDialog->activateWindow();
@@ -960,6 +1379,8 @@ void NoteManager::showImportMarkdownDialog()
 
 void NoteManager::showImportLibraryFolderDialog()
 {
+    if (m_cloudRestoreInProgress)
+        return;
     if (m_transferDialog) {
         m_transferDialog->raise();
         m_transferDialog->activateWindow();
@@ -975,6 +1396,8 @@ void NoteManager::showImportLibraryFolderDialog()
 
 void NoteManager::importMarkdownFolderToLibrary(const QString &directory)
 {
+    if (m_cloudRestoreInProgress)
+        return;
     if (directory.isEmpty())
         return;
     if (m_transferDialog) {
@@ -1050,6 +1473,8 @@ void NoteManager::showExportMarkdownDialog()
 
 void NoteManager::importMarkdownFiles(const QStringList &filePaths)
 {
+    if (m_cloudRestoreInProgress)
+        return;
     if (filePaths.isEmpty())
         return;
     if (m_transferDialog) {
@@ -1103,6 +1528,8 @@ void NoteManager::exportNotesToDirectory(const QStringList &noteIds, const QStri
 
 void NoteManager::beginTransfer(TransferDirection direction, const QList<TransferJob> &jobs)
 {
+    if (m_cloudRestoreInProgress)
+        return;
     if (jobs.isEmpty())
         return;
     if (m_transferDialog) {
@@ -1174,6 +1601,10 @@ void NoteManager::onTransferTimer()
 void NoteManager::runTransferJob(int index)
 {
     m_transferPendingRow = -1;
+    if (m_cloudRestoreInProgress) {
+        m_transferCancelled = true;
+        return;
+    }
     if (index < 0 || index >= m_transferJobs.size())
         return;
     const TransferJob &job = m_transferJobs.at(index);
@@ -1235,9 +1666,8 @@ void NoteManager::finishTransfer()
         updateCounts();
         updateReminders();
     }
-    if (m_transferDirection != TransferDirection::Export && m_libraryWindow
-        && m_libraryWindow->isVisible())
-        m_libraryWindow->setNotes(libraryNotes());
+    if (m_transferDirection != TransferDirection::Export && m_preferencesWindow)
+        m_preferencesWindow->setLibraryNotes(libraryNotes());
 }
 
 void NoteManager::closeTransferDialog()
@@ -1286,13 +1716,14 @@ void NoteManager::cancelTransfer()
         updateCounts();
         updateReminders();
     }
-    if (m_transferDirection != TransferDirection::Export && m_libraryWindow
-        && m_libraryWindow->isVisible())
-        m_libraryWindow->setNotes(libraryNotes());
+    if (m_transferDirection != TransferDirection::Export && m_preferencesWindow)
+        m_preferencesWindow->setLibraryNotes(libraryNotes());
 }
 
 bool NoteManager::saveNote(Note &note)
 {
+    if (m_cloudRestoreInProgress)
+        return false;
     QString error;
     if (!m_store->save(note, &error)) {
         qWarning() << "DNote: save failed:" << error;
@@ -1427,6 +1858,8 @@ void NoteManager::rebuildDockRails()
 
 bool NoteManager::dockNote(const QString &id, DockEdge edge, const QString &screenName)
 {
+    if (m_cloudRestoreInProgress)
+        return false;
     if (edge == DockEdge::None)
         return false;
     Note *note = findNote(id);
@@ -1463,14 +1896,16 @@ bool NoteManager::dockNote(const QString &id, DockEdge edge, const QString &scre
     note->hidden = false;
     if (window)
         closeWindow(id, false);
-    if (m_libraryWindow && m_libraryWindow->isVisible())
-        m_libraryWindow->updateNote(*note);
+    if (m_preferencesWindow)
+        m_preferencesWindow->updateLibraryNote(*note);
     rebuildDockRails();
     return true;
 }
 
 void NoteManager::expandDockedNote(const QString &id)
 {
+    if (m_cloudRestoreInProgress)
+        return;
     Note *note = findNote(id);
     if (!note)
         return;
@@ -1544,6 +1979,8 @@ void NoteManager::updateReminders()
 
 void NoteManager::onReminderDue(const QString &id)
 {
+    if (m_cloudRestoreInProgress)
+        return;
     Note *note = findNote(id);
     if (!note || note->inLibrary || note->reminderFired)
         return;
@@ -1619,6 +2056,269 @@ void NoteManager::updateMemoryStatus()
     const bool organizing = m_memoryExtractor && m_memoryExtractor->isActive();
     m_preferencesWindow->setMemoryStatus(stats.extractedNotes, stats.pendingNotes,
                                          stats.lastError, organizing);
+}
+
+void NoteManager::setCloudStatus(const QString &message)
+{
+    m_cloudStatusMessage = message;
+    if (m_preferencesWindow)
+        m_preferencesWindow->setCloudStatusMessage(message);
+}
+
+void NoteManager::updateCloudUi(const QString &message)
+{
+    if (message.isEmpty())
+        return;
+    m_cloudStatusMessage = message;
+    if (!m_preferencesWindow)
+        return;
+    m_preferencesWindow->setCloudBusy(m_cloudBusy);
+    m_preferencesWindow->setCloudSessionState(m_cloudSettings.serverUrl,
+                                              m_cloudSettings.username,
+                                              m_cloudSettings.hasToken(), message);
+}
+
+void NoteManager::saveCloudSettings()
+{
+    if (!m_cloudState)
+        return;
+    QString error;
+    if (!m_cloudState->save(m_cloudSettings, &error))
+        qWarning() << "DNote: cloud settings save failed:" << error;
+}
+
+void NoteManager::cloudLogin(const QString &serverUrl, const QString &username,
+                             const QString &password, bool registerAccount)
+{
+    if (m_cloudBusy || !m_cloudSync)
+        return;
+    if (serverUrl.trimmed().isEmpty() || username.trimmed().isEmpty() || password.isEmpty()) {
+        setCloudStatus(QStringLiteral("请填写服务器地址、账号和密码。"));
+        return;
+    }
+    m_cloudBusy = true;
+    if (m_preferencesWindow)
+        m_preferencesWindow->setCloudBusy(true);
+    setCloudStatus(registerAccount ? QStringLiteral("正在注册并登录…")
+                                   : QStringLiteral("正在登录…"));
+    if (registerAccount)
+        m_cloudSync->registerAccount(serverUrl, username, password);
+    else
+        m_cloudSync->login(serverUrl, username, password);
+}
+
+void NoteManager::onCloudAuthFinished(const QString &action, bool ok,
+                                      const CloudAuthSession &session,
+                                      const CloudError &error)
+{
+    Q_UNUSED(action);
+    m_cloudBusy = false;
+    if (m_preferencesWindow) {
+        m_preferencesWindow->setCloudBusy(false);
+        m_preferencesWindow->clearCloudPassword();
+    }
+    if (!ok) {
+        setCloudStatus(QStringLiteral("登录失败：%1").arg(error.message));
+        return;
+    }
+    const bool sameAccount = m_cloudSettings.serverUrl == session.serverUrl
+        && m_cloudSettings.username == session.username;
+    const qint64 previousRevision = sameAccount ? m_cloudSettings.lastRevision : 0;
+    m_cloudSettings.serverUrl = session.serverUrl;
+    m_cloudSettings.username = session.username;
+    m_cloudSettings.token = session.token;
+    m_cloudSettings.expiresAt = session.expiresAt;
+    m_cloudSettings.userId = session.userId;
+    m_cloudSettings.lastRevision = previousRevision;
+    saveCloudSettings();
+    updateCloudUi(QStringLiteral("已登录 %1 @ %2 · 本地记录的云端版本 %3")
+                      .arg(m_cloudSettings.username, m_cloudSettings.serverUrl)
+                      .arg(m_cloudSettings.lastRevision));
+}
+
+void NoteManager::cloudLogout()
+{
+    if (m_cloudBusy || !m_cloudSync)
+        return;
+    if (!m_cloudSettings.hasToken()) {
+        setCloudStatus(QStringLiteral("当前未登录云端账号。"));
+        return;
+    }
+    m_cloudBusy = true;
+    if (m_preferencesWindow)
+        m_preferencesWindow->setCloudBusy(true);
+    setCloudStatus(QStringLiteral("正在退出登录…"));
+    m_cloudSync->logout(m_cloudSettings.serverUrl, m_cloudSettings.token);
+}
+
+void NoteManager::onCloudLogoutFinished(bool ok, const CloudError &error)
+{
+    m_cloudBusy = false;
+    if (m_preferencesWindow) {
+        m_preferencesWindow->setCloudBusy(false);
+        m_preferencesWindow->clearCloudPassword();
+    }
+    if (!ok && error.code != QLatin1String("unauthorized")) {
+        setCloudStatus(QStringLiteral("退出登录失败：%1").arg(error.message));
+        return;
+    }
+    m_cloudSettings.clearSession();
+    saveCloudSettings();
+    updateCloudUi(QStringLiteral("已退出登录。"));
+}
+
+void NoteManager::cloudUpload(bool overwrite)
+{
+    if (m_cloudBusy || !m_cloudSync)
+        return;
+    if (!m_cloudSettings.hasToken()) {
+        setCloudStatus(QStringLiteral("请先登录云端账号。"));
+        return;
+    }
+    for (NoteWindow *window : m_windows) {
+        if (window)
+            window->flushSave();
+    }
+    m_cloudBusy = true;
+    m_cloudLastUploadOverwrite = overwrite;
+    if (m_preferencesWindow)
+        m_preferencesWindow->setCloudBusy(true);
+    setCloudStatus(overwrite ? QStringLiteral("正在覆盖上传云端快照…")
+                             : QStringLiteral("正在上传云端快照…"));
+    m_cloudSync->uploadSnapshot(m_cloudSettings.serverUrl, m_cloudSettings.token,
+                                m_store->rootPath(), m_cloudSettings.lastRevision, overwrite);
+}
+
+void NoteManager::onCloudUploadFinished(bool ok, const CloudUploadResult &result,
+                                        const CloudError &error)
+{
+    m_cloudBusy = false;
+    if (m_preferencesWindow)
+        m_preferencesWindow->setCloudBusy(false);
+    if (ok) {
+        m_cloudSettings.lastRevision = result.revision;
+        saveCloudSettings();
+        updateCloudUi(QStringLiteral("上传完成：云端版本 %1（便签 %2，记忆 %3，附件 %4）")
+                          .arg(result.revision)
+                          .arg(result.notes)
+                          .arg(result.memories)
+                          .arg(result.attachments));
+        return;
+    }
+    if (error.code == QLatin1String("revision_conflict") && !m_cloudLastUploadOverwrite) {
+        const QMessageBox::StandardButton answer = QMessageBox::question(
+            m_preferencesWindow, QStringLiteral("云端版本冲突"),
+            QStringLiteral("云端已有更新版本（版本 %1）。继续上传会用本地快照覆盖云端，确定继续吗？")
+                .arg(error.currentRevision),
+            QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
+        if (answer == QMessageBox::Yes) {
+            cloudUpload(true);
+            return;
+        }
+        setCloudStatus(QStringLiteral("已取消覆盖，云端版本保持为 %1。")
+                           .arg(error.currentRevision));
+        return;
+    }
+    setCloudStatus(QStringLiteral("上传失败：%1").arg(error.message));
+}
+
+void NoteManager::cloudRestore()
+{
+    if (m_cloudBusy || !m_cloudSync)
+        return;
+    if (!m_cloudSettings.hasToken()) {
+        setCloudStatus(QStringLiteral("请先登录云端账号。"));
+        return;
+    }
+    const QMessageBox::StandardButton answer = QMessageBox::question(
+        m_preferencesWindow, QStringLiteral("从云端恢复"),
+        QStringLiteral("从云端恢复会用云端快照替换本地便签、整理好的记忆和图片附件；"
+                       "当前本机数据会先备份到 backup/cloud-restore-*。确定继续吗？"),
+        QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
+    if (answer != QMessageBox::Yes)
+        return;
+    for (NoteWindow *window : m_windows) {
+        if (window)
+            window->flushSave();
+    }
+    if (m_transferRunning || m_transferDialog)
+        cancelTransfer();
+    m_cloudRestoreInProgress = true;
+    if (m_memoryExtractor)
+        m_memoryExtractor->cancelAll();
+    if (m_memoryRecall)
+        m_memoryRecall->cancel();
+    const QStringList openIds = m_windows.keys();
+    for (const QString &id : openIds)
+        closeWindow(id, false);
+    for (DockRail *rail : m_dockRails) {
+        if (!rail)
+            continue;
+        rail->hide();
+        rail->deleteLater();
+    }
+    m_dockRails.clear();
+    m_cloudBusy = true;
+    if (m_preferencesWindow)
+        m_preferencesWindow->setCloudBusy(true);
+    setCloudStatus(QStringLiteral("正在从云端恢复…"));
+    m_cloudSync->restoreSnapshot(m_cloudSettings.serverUrl, m_cloudSettings.token,
+                                 m_store->rootPath());
+}
+
+void NoteManager::onCloudRestoreFinished(bool ok, const CloudRestoreResult &result,
+                                         const CloudError &error)
+{
+    m_cloudBusy = false;
+    if (m_preferencesWindow)
+        m_preferencesWindow->setCloudBusy(false);
+    m_cloudRestoreInProgress = false;
+    if (!ok) {
+        reloadAfterCloudRestore();
+        setCloudStatus(QStringLiteral("恢复失败：%1").arg(error.message));
+        return;
+    }
+    m_cloudSettings.lastRevision = result.revision;
+    saveCloudSettings();
+    reloadAfterCloudRestore();
+    updateCloudUi(QStringLiteral("恢复完成：云端版本 %1（便签 %2，记忆 %3，附件 %4）；本地备份：%5")
+                      .arg(result.revision)
+                      .arg(result.notes)
+                      .arg(result.memories)
+                      .arg(result.attachments)
+                      .arg(result.backupPath));
+    if (m_toast)
+        m_toast->showMessage(QStringLiteral("已从云端恢复"));
+}
+
+void NoteManager::reloadAfterCloudRestore()
+{
+    m_lastStoredId.clear();
+    const QStringList openIds = m_windows.keys();
+    for (const QString &id : openIds)
+        closeWindow(id, false);
+    for (DockRail *rail : m_dockRails) {
+        if (!rail)
+            continue;
+        rail->hide();
+        rail->deleteLater();
+    }
+    m_dockRails.clear();
+
+    QString loadError;
+    m_notes = m_store->loadAll(&loadError);
+    if (!loadError.isEmpty())
+        qWarning() << "DNote: restored notes load warning:" << loadError;
+    for (Note &note : m_notes) {
+        if (!note.inLibrary && !note.hidden && note.dockEdge == DockEdge::None)
+            createWindow(note);
+    }
+    rebuildDockRails();
+    updateCounts();
+    updateReminders();
+    if (m_preferencesWindow)
+        m_preferencesWindow->setLibraryNotes(libraryNotes());
+    updateMemoryStatus();
 }
 
 void NoteManager::handleCommand(const QString &command)

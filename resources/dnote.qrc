@@ -5,6 +5,7 @@
     <file>fonts/JetBrainsMono-Italic.ttf</file>
     <file>fonts/JetBrainsMono-BoldItalic.ttf</file>
     <file>icons/app/dnote.svg</file>
+    <file>icons/app/dnote.ico</file>
     <file>icons/lucide/align-center.svg</file>
     <file>icons/lucide/align-left.svg</file>
     <file>icons/lucide/align-right.svg</file>
@@ -13,12 +14,18 @@
     <file>icons/lucide/bold.svg</file>
     <file>icons/lucide/check.svg</file>
     <file>icons/lucide/chevron-down.svg</file>
+    <file>icons/lucide/cloud.svg</file>
+    <file>icons/lucide/database.svg</file>
+    <file>icons/lucide/file-down.svg</file>
+    <file>icons/lucide/file-up.svg</file>
+    <file>icons/lucide/keyboard.svg</file>
+    <file>icons/lucide/power.svg</file>
+    <file>icons/lucide/sparkles.svg</file>
     <file>icons/lucide/circle-check.svg</file>
     <file>icons/lucide/code.svg</file>
     <file>icons/lucide/code-xml.svg</file>
     <file>icons/lucide/ellipsis.svg</file>
     <file>icons/lucide/eraser.svg</file>
-    <file>icons/lucide/eye-off.svg</file>
     <file>icons/lucide/folder-open.svg</file>
     <file>icons/lucide/grip.svg</file>
     <file>icons/lucide/highlighter.svg</file>

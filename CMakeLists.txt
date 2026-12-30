@@ -1,5 +1,5 @@
 ﻿cmake_minimum_required(VERSION 3.21)
-project(DNote VERSION 0.6.52 LANGUAGES CXX)
+project(DNote VERSION 0.6.64 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -27,13 +27,17 @@ else()
 endif()
 find_package(Qt6 6.5 REQUIRED COMPONENTS ${DNOTE_QT_COMPONENTS})
 
+add_subdirectory(third_party/tiny_log)
+
 set(DNOTE_INCLUDE_DIRS
     ${CMAKE_CURRENT_SOURCE_DIR}/src
     ${CMAKE_CURRENT_SOURCE_DIR}/src/app
     ${CMAKE_CURRENT_SOURCE_DIR}/src/controller
     ${CMAKE_CURRENT_SOURCE_DIR}/src/model
     ${CMAKE_CURRENT_SOURCE_DIR}/src/platform
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/sync
     ${CMAKE_CURRENT_SOURCE_DIR}/src/ui
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/update
     ${CMAKE_CURRENT_SOURCE_DIR}/src/util
 )
 
@@ -48,6 +52,7 @@ if(UNIX AND NOT APPLE)
         src/platform/linux/FreedesktopNotification.cpp
         src/platform/linux/LinuxUserIdentity.cpp
         src/platform/linux/LinuxConsole.cpp
+        src/platform/linux/LinuxUpdateInstaller.cpp
     )
 elseif(WIN32)
     set(DNOTE_PLATFORM_SOURCES
@@ -57,6 +62,7 @@ elseif(WIN32)
         src/platform/windows/WindowsNotification.cpp
         src/platform/windows/WindowsUserIdentity.cpp
         src/platform/windows/WindowsConsole.cpp
+        src/platform/windows/WindowsUpdateInstaller.cpp
     )
 endif()
 
@@ -68,6 +74,7 @@ add_library(dnote_platform STATIC
     src/platform/TrayBackend.h
     src/platform/UserIdentity.h
     src/platform/WindowIntegration.h
+    src/platform/update/UpdateInstaller.h
 )
 target_include_directories(dnote_platform PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(dnote_platform PUBLIC Qt6::Widgets Qt6::Gui Qt6::Core)
@@ -79,10 +86,11 @@ elseif(WIN32)
 endif()
 
 add_library(dnote_util STATIC
+    src/util/Logging.cpp
     src/util/Paths.cpp
 )
 target_include_directories(dnote_util PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
-target_link_libraries(dnote_util PUBLIC Qt6::Core)
+target_link_libraries(dnote_util PUBLIC Qt6::Core PRIVATE tiny_log)
 
 add_library(dnote_model STATIC
     src/model/Note.cpp
@@ -112,6 +120,25 @@ add_library(dnote_memory STATIC
 )
 target_include_directories(dnote_memory PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(dnote_memory PUBLIC dnote_model dnote_ai Qt6::Core Qt6::Network Qt6::Sql)
+
+add_library(dnote_sync STATIC
+    src/sync/CloudSnapshotCodec.cpp
+    src/sync/CloudSnapshotStore.cpp
+    src/sync/CloudSyncState.cpp
+    src/sync/CloudSyncService.cpp
+)
+target_include_directories(dnote_sync PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_include_directories(dnote_sync PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/generated)
+target_link_libraries(dnote_sync PUBLIC dnote_model dnote_memory Qt6::Core Qt6::Network Qt6::Sql)
+
+add_library(dnote_update STATIC
+    src/update/UpdateManifestParser.cpp
+    src/update/UpdatePackageVerifier.cpp
+    src/update/UpdateService.cpp
+    src/update/VersionComparator.cpp
+)
+target_include_directories(dnote_update PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(dnote_update PUBLIC Qt6::Core Qt6::Network)
 
 add_executable(DNote
     resources/dnote.qrc
@@ -149,6 +176,8 @@ target_link_libraries(DNote PRIVATE
     dnote_model
     dnote_ai
     dnote_memory
+    dnote_sync
+    dnote_update
     Qt6::Widgets
     Qt6::Gui
     Qt6::Core
@@ -162,6 +191,7 @@ target_include_directories(DNote PRIVATE
 if(WIN32)
     # Ship a GUI-subsystem executable so double-clicking DNote does not open a
     # console window; main.cpp reattaches to a parent terminal for CLI usage.
+    target_sources(DNote PRIVATE resources/dnote.rc)
     set_target_properties(DNote PROPERTIES WIN32_EXECUTABLE TRUE)
     target_link_libraries(DNote PRIVATE Qt6::EntryPointPrivate)
 endif()
@@ -204,6 +234,16 @@ add_executable(tst_memory_recall tests/tst_memory_recall.cpp)
 target_link_libraries(tst_memory_recall PRIVATE dnote_memory dnote_model dnote_ai Qt6::Test)
 target_include_directories(tst_memory_recall PRIVATE ${DNOTE_INCLUDE_DIRS})
 add_test(NAME tst_memory_recall COMMAND tst_memory_recall)
+
+add_executable(tst_cloud tests/tst_cloud.cpp)
+target_link_libraries(tst_cloud PRIVATE dnote_sync dnote_memory dnote_model dnote_ai Qt6::Test)
+target_include_directories(tst_cloud PRIVATE ${DNOTE_INCLUDE_DIRS})
+add_test(NAME tst_cloud COMMAND tst_cloud)
+
+add_executable(tst_update tests/tst_update.cpp)
+target_link_libraries(tst_update PRIVATE dnote_update Qt6::Test)
+target_include_directories(tst_update PRIVATE ${DNOTE_INCLUDE_DIRS})
+add_test(NAME tst_update COMMAND tst_update)
 
 add_executable(tst_transfer tests/tst_transfer.cpp
     resources/dnote.qrc
@@ -270,11 +310,16 @@ target_link_libraries(tst_notemanager PRIVATE
     dnote_model
     dnote_ai
     dnote_memory
+    dnote_sync
+    dnote_update
     Qt6::Widgets
     Qt6::Svg
     Qt6::Test
 )
-target_include_directories(tst_notemanager PRIVATE ${DNOTE_INCLUDE_DIRS})
+target_include_directories(tst_notemanager PRIVATE
+    ${DNOTE_INCLUDE_DIRS}
+    ${CMAKE_CURRENT_BINARY_DIR}/generated
+)
 add_test(NAME tst_notemanager COMMAND tst_notemanager)
 set_tests_properties(tst_notemanager PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 

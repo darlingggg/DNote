@@ -23,8 +23,11 @@ class LibraryWindow : public QWidget
 public:
     /**
      * @brief Creates an empty library window.
+     * @param parent Parent widget.
+     * @param embedded When true builds a page suitable for embedding in the
+     *        feature center instead of a standalone window.
      */
-    explicit LibraryWindow(QWidget *parent = nullptr);
+    explicit LibraryWindow(QWidget *parent = nullptr, bool embedded = false);
 
     /**
      * @brief Replaces the visible folder tree and note rows.
@@ -83,6 +86,7 @@ private:
      */
     QWidget *createRow(const Note &note);
 
+    bool m_embedded = false;
     QList<Note> m_notes;
     QHash<QString, QWidget *> m_rowById;
     QTreeWidget *m_folderTree = nullptr;

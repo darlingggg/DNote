@@ -174,12 +174,6 @@ void NoteWindow::connectSignals()
         saveNow();
     });
     connect(m_topBar, &NoteTopBar::reminderRequested, this, &NoteWindow::showReminderPopup);
-    connect(m_topBar, &NoteTopBar::hideRequested, this, [this] {
-        m_note.hidden = true;
-        hide();
-        saveNow();
-        emit hideRequested(m_note.id);
-    });
     connect(m_topBar, &NoteTopBar::storeRequested, this, [this] {
         emit storeRequested(m_note.id);
     });
@@ -335,6 +329,7 @@ void NoteWindow::connectSignals()
             [this] { emit manualSaveRequested(m_note.id); });
 
     m_aiPopup = new AiResultPopup(this);
+    m_aiPopup->setNoteColor(m_note.color, m_note.customColor);
     connect(m_aiPopup, &AiResultPopup::copyRequested, this, [this] {
         if (m_aiResultMarkdown.trimmed().isEmpty())
             return;
@@ -609,6 +604,8 @@ void NoteWindow::applyColor()
     m_topBar->setNoteColor(m_note.color, m_note.customColor);
     m_toolBar->setNoteColor(m_note.color, m_note.customColor);
     m_editor->setNoteColor(m_note.color, m_note.customColor);
+    if (m_aiPopup)
+        m_aiPopup->setNoteColor(m_note.color, m_note.customColor);
     if (m_reminderLabel) {
         const Theme::NotePalette palette = Theme::notePalette(m_note.color, m_note.customColor);
         m_reminderLabel->setStyleSheet(QStringLiteral("color: %1; font-size: 10px;")
@@ -1084,9 +1081,11 @@ void NoteWindow::showMoreMenu()
         });
     }
 
-    menu.addSeparator();
-    QAction *editAction = menu.addAction(m_editing ? QStringLiteral("退出编辑") : QStringLiteral("进入编辑"));
-    connect(editAction, &QAction::triggered, this, [this] { setEditing(!m_editing); });
+    if (!m_editing) {
+        menu.addSeparator();
+        QAction *editAction = menu.addAction(QStringLiteral("进入编辑"));
+        connect(editAction, &QAction::triggered, this, [this] { setEditing(true); });
+    }
 
     menu.exec(m_topBar->mapToGlobal(QPoint(m_topBar->width() - 28, m_topBar->height())));
 }

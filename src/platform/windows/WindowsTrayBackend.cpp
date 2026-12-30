@@ -15,7 +15,10 @@ QSystemTrayIcon *sharedTrayIcon()
 {
     static QPointer<QSystemTrayIcon> icon;
     if (!icon) {
-        icon = new QSystemTrayIcon(QIcon(QStringLiteral(":/icons/app/dnote.svg")), qApp);
+        QIcon trayIcon(QStringLiteral(":/icons/app/dnote.ico"));
+        if (trayIcon.isNull())
+            trayIcon = QIcon(QStringLiteral(":/icons/app/dnote.svg"));
+        icon = new QSystemTrayIcon(trayIcon, qApp);
         icon->setToolTip(QStringLiteral("DNote"));
     }
     return icon;

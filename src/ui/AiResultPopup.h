@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ai/AiTypes.h"
+#include "Theme.h"
 
 #include <QWidget>
 
@@ -25,6 +26,13 @@ public:
      * @brief Shows the loading state for one action.
      */
     void showLoading(AiAction action);
+
+    /**
+     * @brief Applies the palette of the note that owns this popup.
+     * @param color Preset note color.
+     * @param customColor Optional #RRGGBB custom background.
+     */
+    void setNoteColor(NoteColor color, const QString &customColor = QString());
 
     /**
      * @brief Shows the Markdown result for one action.
@@ -113,6 +121,7 @@ private:
     void adjustPopupSize();
     void clampToBounds();
     void setButtons(bool showCopy, bool showReplace, const QString &cancelText);
+    void applyPaletteToWidgets();
 
     QLabel *m_title = nullptr;
     QTextBrowser *m_body = nullptr;
@@ -120,6 +129,8 @@ private:
     QPushButton *m_replace = nullptr;
     QPushButton *m_cancel = nullptr;
     QString m_markdown;
+    Theme::NotePalette m_palette;
+
     bool m_loading = false;
     bool m_userResized = false;
     bool m_dragging = false;

@@ -1,6 +1,9 @@
 #pragma once
 
 #include "model/Note.h"
+#include "sync/CloudSyncState.h"
+#include "sync/CloudTypes.h"
+#include "update/UpdateTypes.h"
 
 #include <QHash>
 #include <QKeySequence>
@@ -8,6 +11,7 @@
 #include <QObject>
 
 class AiController;
+class CloudSyncService;
 class DockRail;
 class LibraryWindow;
 class MemoryExtractor;
@@ -21,6 +25,8 @@ class ReminderScheduler;
 class Settings;
 class Toast;
 class TransferProgressDialog;
+class UpdateInstaller;
+class UpdateService;
 class QTimer;
 
 /**
@@ -32,8 +38,10 @@ class NoteManager : public QObject
 public:
     /**
      * @brief Creates a manager around existing store and settings objects.
+     * @param cloudStatePath Optional cloud.json path used by tests.
      */
-    NoteManager(NoteStore *store, Settings *settings, QObject *parent = nullptr);
+    NoteManager(NoteStore *store, Settings *settings, QObject *parent = nullptr,
+                const QString &cloudStatePath = QString());
 
     /**
      * @brief Releases dock rails that outlive the manager.
@@ -88,6 +96,27 @@ public:
      * @brief Opens or raises preferences.
      */
     void showPreferences();
+
+    /**
+     * @brief Checks the update server for a newer release.
+     * @param manual True for user-initiated checks; errors are shown on the page.
+     */
+    void checkForUpdates(bool manual = true);
+
+    /**
+     * @brief Runs the startup update check when enabled and not throttled.
+     */
+    void checkForUpdatesOnStartup();
+
+    /**
+     * @brief Downloads and verifies the available update package.
+     */
+    void downloadUpdate();
+
+    /**
+     * @brief Installs the verified package and restarts the application.
+     */
+    void installUpdate();
 
     /**
      * @brief Opens or raises the memory recall window and focuses its input.
@@ -232,6 +261,11 @@ signals:
     void recallShortcutChanged(const QKeySequence &shortcut);
 
     /**
+     * @brief Emitted when the global feature center shortcut changes.
+     */
+    void featureCenterShortcutChanged(const QKeySequence &shortcut);
+
+    /**
      * @brief Emitted when active/library counts change.
      */
     void dataCountsChanged(int active, int library);
@@ -317,6 +351,27 @@ private:
     void updateMemoryStatus();
     void onRecallQuestion(const QString &question);
 
+    void cloudLogin(const QString &serverUrl, const QString &username, const QString &password,
+                    bool registerAccount);
+    void cloudLogout();
+    void cloudUpload(bool overwrite);
+    void cloudRestore();
+    void onCloudAuthFinished(const QString &action, bool ok, const CloudAuthSession &session,
+                             const CloudError &error);
+    void onCloudLogoutFinished(bool ok, const CloudError &error);
+    void onCloudUploadFinished(bool ok, const CloudUploadResult &result, const CloudError &error);
+    void onCloudRestoreFinished(bool ok, const CloudRestoreResult &result, const CloudError &error);
+    void saveCloudSettings();
+    void setCloudStatus(const QString &message);
+    void updateCloudUi(const QString &message = QString());
+    void reloadAfterCloudRestore();
+
+    void onUpdateCheckFinished(UpdateCheckResult result, const UpdateInfo &info,
+                               const UpdateError &error);
+    void onUpdateDownloadFinished(const QString &filePath, const UpdateError &error);
+    void updateUpdateUi();
+    void setUpdateStatus(const QString &message);
+
     enum class TransferDirection {
         Import,
         ImportLibrary,
@@ -344,11 +399,28 @@ private:
     MemoryStore *m_memoryStore = nullptr;
     MemoryExtractor *m_memoryExtractor = nullptr;
     MemoryRecall *m_memoryRecall = nullptr;
+    CloudSyncService *m_cloudSync = nullptr;
+    CloudSyncState *m_cloudState = nullptr;
+    CloudSyncSettings m_cloudSettings;
+    QString m_cloudStatusMessage;
+    bool m_cloudBusy = false;
+    bool m_cloudLastUploadOverwrite = false;
+    bool m_cloudRestoreInProgress = false;
+    UpdateService *m_updateService = nullptr;
+    UpdateInstaller *m_updateInstaller = nullptr;
+    UpdateInfo m_availableUpdate;
+    QString m_updateStatusMessage;
+    QString m_updatePackagePath;
+    QString m_updatePackageSha256;
+    bool m_updateChecking = false;
+    bool m_updateDownloading = false;
+    bool m_updateInstalling = false;
+    bool m_updateAvailable = false;
+    bool m_updateFromAutoCheck = false;
     RecallWindow *m_recallWindow = nullptr;
     QList<Note> m_notes;
     QHash<QString, NoteWindow *> m_windows;
     QHash<QString, DockRail *> m_dockRails;
-    LibraryWindow *m_libraryWindow = nullptr;
     PreferencesWindow *m_preferencesWindow = nullptr;
     Toast *m_toast = nullptr;
     ReminderScheduler *m_reminderScheduler = nullptr;

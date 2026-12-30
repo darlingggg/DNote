@@ -503,7 +503,7 @@ private slots:
         firstLoop.exec();
         QVERIFY(missingSelection.done);
         QCOMPARE(missingSelection.error, AiError::Configuration);
-        QVERIFY(missingSelection.message.contains(QStringLiteral("偏好设置")));
+        QVERIFY(missingSelection.message.contains(QStringLiteral("功能中心")));
 
         QString error;
         QVERIFY2(controller.saveSelection(QStringLiteral("good"), QStringLiteral("model-a"), &error),

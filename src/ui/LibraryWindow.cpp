@@ -112,9 +112,20 @@ private:
     QPoint m_offset;
 };
 
-QPalette folderTreePalette()
+QPalette folderTreePalette(bool dark)
 {
     QPalette palette;
+    if (dark) {
+        palette.setColor(QPalette::Base, QColor(QStringLiteral("#202020")));
+        palette.setColor(QPalette::Window, QColor(QStringLiteral("#181818")));
+        palette.setColor(QPalette::Text, QColor(QStringLiteral("#D8D8D8")));
+        palette.setColor(QPalette::WindowText, QColor(QStringLiteral("#D8D8D8")));
+        palette.setColor(QPalette::Button, QColor(QStringLiteral("#202020")));
+        palette.setColor(QPalette::ButtonText, QColor(QStringLiteral("#D8D8D8")));
+        palette.setColor(QPalette::Highlight, QColor(143, 191, 159, 46));
+        palette.setColor(QPalette::HighlightedText, QColor(QStringLiteral("#8FBF9F")));
+        return palette;
+    }
     palette.setColor(QPalette::Base, QColor(QStringLiteral("#FFFFFF")));
     palette.setColor(QPalette::Window, QColor(QStringLiteral("#FAFAF9")));
     palette.setColor(QPalette::Text, QColor(QStringLiteral("#2B2B2B")));
@@ -159,70 +170,94 @@ void addFolderItems(QTreeWidgetItem *parent, const FolderNode &node)
 
 } // namespace
 
-LibraryWindow::LibraryWindow(QWidget *parent)
-    : QWidget(parent, Qt::Window | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint)
+LibraryWindow::LibraryWindow(QWidget *parent, bool embedded)
+    : QWidget(parent, embedded ? Qt::Widget
+                               : (Qt::Window | Qt::FramelessWindowHint
+                                  | Qt::WindowStaysOnTopHint))
+    , m_embedded(embedded)
 {
-    setAttribute(Qt::WA_TranslucentBackground);
-    setWindowTitle(QStringLiteral("便签库"));
-    resize(880, 620);
-    if (QScreen *screen = QGuiApplication::primaryScreen())
-        move(screen->availableGeometry().center() - rect().center());
+    if (!m_embedded) {
+        setAttribute(Qt::WA_TranslucentBackground);
+        setWindowTitle(QStringLiteral("便签库"));
+        resize(880, 620);
+        if (QScreen *screen = QGuiApplication::primaryScreen())
+            move(screen->availableGeometry().center() - rect().center());
+    }
 
     auto *outer = new QVBoxLayout(this);
-    outer->setContentsMargins(Theme::ShadowMargin, Theme::ShadowMargin,
-                              Theme::ShadowMargin, Theme::ShadowMargin);
+    const int outerMargin = m_embedded ? 0 : Theme::ShadowMargin;
+    outer->setContentsMargins(outerMargin, outerMargin, outerMargin, outerMargin);
     outer->setSpacing(0);
 
     auto *card = new QWidget(this);
     card->setAttribute(Qt::WA_TranslucentBackground);
     auto *cardLayout = new QVBoxLayout(card);
-    cardLayout->setContentsMargins(30, 18, 30, 24);
+    cardLayout->setContentsMargins(m_embedded ? 0 : 30, m_embedded ? 0 : 18,
+                                   m_embedded ? 0 : 30, m_embedded ? 0 : 24);
     cardLayout->setSpacing(0);
 
-    auto *header = new DragHeader(card);
-    auto *headerLayout = new QHBoxLayout(header);
-    headerLayout->setContentsMargins(0, 0, 0, 0);
-    headerLayout->setSpacing(8);
+    if (!m_embedded) {
+        auto *header = new DragHeader(card);
+        auto *headerLayout = new QHBoxLayout(header);
+        headerLayout->setContentsMargins(0, 0, 0, 0);
+        headerLayout->setSpacing(8);
 
-    auto makeLight = [header](const QColor &color) {
-        auto *button = new QPushButton(header);
-        button->setFixedSize(14, 14);
-        button->setCursor(Qt::PointingHandCursor);
-        button->setStyleSheet(QStringLiteral(
-            "QPushButton { border: none; border-radius: 7px; background: %1; }"
-            "QPushButton:hover { background: %2; }").arg(color.name(), color.lighter(112).name()));
-        return button;
-    };
-    auto *closeLight = makeLight(QColor(QStringLiteral("#FF5F57")));
-    headerLayout->addWidget(closeLight);
-    headerLayout->addWidget(makeLight(QColor(QStringLiteral("#FEBC2E"))));
-    headerLayout->addWidget(makeLight(QColor(QStringLiteral("#28C840"))));
-    connect(closeLight, &QPushButton::clicked, this, &QWidget::hide);
-    headerLayout->addSpacing(12);
-    auto *headerTitle = new QLabel(QStringLiteral("便签库"), header);
-    headerTitle->setStyleSheet(QStringLiteral("color: #2B2B2B; font-size: 13px; font-weight: 600;"));
-    headerLayout->addWidget(headerTitle);
-    headerLayout->addStretch(1);
-    cardLayout->addWidget(header);
+        auto makeLight = [header](const QColor &color) {
+            auto *button = new QPushButton(header);
+            button->setFixedSize(14, 14);
+            button->setCursor(Qt::PointingHandCursor);
+            button->setStyleSheet(QStringLiteral(
+                "QPushButton { border: none; border-radius: 7px; background: %1; }"
+                "QPushButton:hover { background: %2; }").arg(color.name(), color.lighter(112).name()));
+            return button;
+        };
+        auto *closeLight = makeLight(QColor(QStringLiteral("#FF5F57")));
+        headerLayout->addWidget(closeLight);
+        headerLayout->addWidget(makeLight(QColor(QStringLiteral("#FEBC2E"))));
+        headerLayout->addWidget(makeLight(QColor(QStringLiteral("#28C840"))));
+        connect(closeLight, &QPushButton::clicked, this, &QWidget::hide);
+        headerLayout->addSpacing(12);
+        auto *headerTitle = new QLabel(QStringLiteral("便签库"), header);
+        headerTitle->setStyleSheet(QStringLiteral("color: #2B2B2B; font-size: 13px; font-weight: 600;"));
+        headerLayout->addWidget(headerTitle);
+        headerLayout->addStretch(1);
+        cardLayout->addWidget(header);
+    }
 
-    auto *titleRow = new QHBoxLayout;
-    auto *title = new QLabel(QStringLiteral("便签库"), card);
-    title->setStyleSheet(QStringLiteral("color: #1F1F1F; font-size: 24px; font-weight: 700;"));
-    titleRow->addWidget(title);
-    titleRow->addStretch(1);
-    m_countLabel = new QLabel(QStringLiteral("0 张"), card);
-    m_countLabel->setObjectName(QStringLiteral("libraryCountLabel"));
-    m_countLabel->setStyleSheet(QStringLiteral(
-        "QLabel { color: #6A6A6A; background: rgba(0,0,0,0.05); border-radius: 12px; padding: 4px 12px; font-size: 12px; }"));
-    titleRow->addWidget(m_countLabel);
-    cardLayout->addSpacing(14);
-    cardLayout->addLayout(titleRow);
+    if (!m_embedded) {
+        auto *titleRow = new QHBoxLayout;
+        auto *title = new QLabel(QStringLiteral("便签库"), card);
+        title->setStyleSheet(QStringLiteral("color: #1F1F1F; font-size: 24px; font-weight: 700;"));
+        titleRow->addWidget(title);
+        titleRow->addStretch(1);
+        m_countLabel = new QLabel(QStringLiteral("0 张"), card);
+        m_countLabel->setObjectName(QStringLiteral("libraryCountLabel"));
+        m_countLabel->setStyleSheet(QStringLiteral(
+            "QLabel { color: #6A6A6A; background: rgba(0,0,0,0.05); border-radius: 12px; padding: 4px 12px; font-size: 12px; }"));
+        titleRow->addWidget(m_countLabel);
+        cardLayout->addSpacing(14);
+        cardLayout->addLayout(titleRow);
 
-    auto *subtitle = new QLabel(QStringLiteral("所有便签按文件夹整理，收起仅临时挂入胶囊方便取用。"), card);
-    subtitle->setStyleSheet(QStringLiteral("color: #7A7A7A; font-size: 12px;"));
-    cardLayout->addSpacing(6);
-    cardLayout->addWidget(subtitle);
-    cardLayout->addSpacing(16);
+        auto *subtitle = new QLabel(QStringLiteral("所有便签按文件夹整理，收起仅临时挂入胶囊方便取用。"), card);
+        subtitle->setStyleSheet(QStringLiteral("color: #7A7A7A; font-size: 12px;"));
+        cardLayout->addSpacing(6);
+        cardLayout->addWidget(subtitle);
+        cardLayout->addSpacing(16);
+    } else {
+        auto *topRow = new QHBoxLayout;
+        topRow->setSpacing(12);
+        auto *subtitle = new QLabel(QStringLiteral("所有便签按文件夹整理，支持查看与删除。"), card);
+        subtitle->setStyleSheet(QStringLiteral("color: #8A8A8A; font-size: 12px;"));
+        topRow->addWidget(subtitle);
+        topRow->addStretch(1);
+        m_countLabel = new QLabel(QStringLiteral("0 张"), card);
+        m_countLabel->setObjectName(QStringLiteral("libraryCountLabel"));
+        m_countLabel->setStyleSheet(QStringLiteral(
+            "QLabel { color: #B8B8B8; background: rgba(255,255,255,0.08); border-radius: 12px; padding: 4px 12px; font-size: 12px; }"));
+        topRow->addWidget(m_countLabel);
+        cardLayout->addLayout(topRow);
+        cardLayout->addSpacing(12);
+    }
 
     auto *contentRow = new QHBoxLayout;
     contentRow->setSpacing(16);
@@ -234,19 +269,33 @@ LibraryWindow::LibraryWindow(QWidget *parent)
     m_folderTree->setRootIsDecorated(true);
     m_folderTree->setFixedWidth(230);
     m_folderTree->setFrameShape(QFrame::NoFrame);
-    m_folderTree->setStyleSheet(QStringLiteral(
-        "QTreeWidget { background: #F5F5F4; border: none; border-radius: 10px; "
-        "padding: 8px; color: #2B2B2B; font-size: 13px; }"
-        "QTreeWidget::item { height: 28px; padding: 0 4px; color: #2B2B2B; border-radius: 6px; }"
-        "QTreeWidget::item:hover { background: rgba(47,111,235,0.06); color: #2B2B2B; "
-        "border-radius: 6px; }"
-        "QTreeWidget::item:selected { background: rgba(47,111,235,0.12); color: #2F6FEB; "
-        "border-radius: 6px; }"
-        "QTreeWidget::item:selected:hover { background: rgba(47,111,235,0.18); "
-        "color: #2F6FEB; border-radius: 6px; }"
-        "QTreeWidget::branch { background: transparent; }"));
-    m_folderTree->setPalette(folderTreePalette());
-    m_folderTree->viewport()->setPalette(folderTreePalette());
+    const QString treeStyle = m_embedded
+        ? QStringLiteral(
+              "QTreeWidget { background: #202020; border: 1px solid rgba(255,255,255,0.08); "
+              "border-radius: 10px; padding: 8px; color: #D8D8D8; font-size: 13px; }"
+              "QTreeWidget::item { height: 28px; padding: 0 4px; color: #D8D8D8; border-radius: 6px; }"
+              "QTreeWidget::item:hover { background: rgba(255,255,255,0.06); color: #F0F0F0; "
+              "border-radius: 6px; }"
+              "QTreeWidget::item:selected { background: rgba(143,191,159,0.18); color: #8FBF9F; "
+              "border-radius: 6px; }"
+              "QTreeWidget::item:selected:hover { background: rgba(143,191,159,0.26); "
+              "color: #A8D0B5; border-radius: 6px; }"
+              "QTreeWidget::branch { background: transparent; }")
+        : QStringLiteral(
+              "QTreeWidget { background: #F5F5F4; border: none; border-radius: 10px; "
+              "padding: 8px; color: #2B2B2B; font-size: 13px; }"
+              "QTreeWidget::item { height: 28px; padding: 0 4px; color: #2B2B2B; border-radius: 6px; }"
+              "QTreeWidget::item:hover { background: rgba(47,111,235,0.06); color: #2B2B2B; "
+              "border-radius: 6px; }"
+              "QTreeWidget::item:selected { background: rgba(47,111,235,0.12); color: #2F6FEB; "
+              "border-radius: 6px; }"
+              "QTreeWidget::item:selected:hover { background: rgba(47,111,235,0.18); "
+              "color: #2F6FEB; border-radius: 6px; }"
+              "QTreeWidget::branch { background: transparent; }");
+    m_folderTree->setStyleSheet(treeStyle);
+    const QPalette treePalette = folderTreePalette(m_embedded);
+    m_folderTree->setPalette(treePalette);
+    m_folderTree->viewport()->setPalette(treePalette);
     connect(m_folderTree, &QTreeWidget::currentItemChanged, this,
             [this](QTreeWidgetItem *, QTreeWidgetItem *) { applyFolderFilter(); });
     contentRow->addWidget(m_folderTree);
@@ -271,7 +320,9 @@ LibraryWindow::LibraryWindow(QWidget *parent)
 
     m_emptyLabel = new QLabel(QStringLiteral("暂无便签"), m_rowsLayout->parentWidget());
     m_emptyLabel->setAlignment(Qt::AlignCenter);
-    m_emptyLabel->setStyleSheet(QStringLiteral("color: #8A8A8A; font-size: 13px; padding: 60px 0;"));
+    m_emptyLabel->setStyleSheet(m_embedded
+        ? QStringLiteral("color: #8A8A8A; font-size: 13px; padding: 60px 0;")
+        : QStringLiteral("color: #8A8A8A; font-size: 13px; padding: 60px 0;"));
     m_rowsLayout->addWidget(m_emptyLabel);
     m_rowsLayout->addStretch(1);
 
@@ -463,7 +514,9 @@ void LibraryWindow::setVisibleNotes(const QList<Note> &notes)
         m_rowsLayout->addWidget(createRow(note));
         auto *line = new QFrame(m_rowsLayout->parentWidget());
         line->setFrameShape(QFrame::HLine);
-        line->setStyleSheet(QStringLiteral("QFrame { color: rgba(0,0,0,0.07); }"));
+        line->setStyleSheet(m_embedded
+            ? QStringLiteral("QFrame { color: rgba(255,255,255,0.07); }")
+            : QStringLiteral("QFrame { color: rgba(0,0,0,0.07); }"));
         m_rowsLayout->addWidget(line);
     }
     m_rowsLayout->addStretch(1);
@@ -499,7 +552,9 @@ QWidget *LibraryWindow::createRow(const Note &note)
     textLayout->setSpacing(3);
     auto *title = new QLabel(note.displayTitle(), row);
     title->setObjectName(QStringLiteral("libraryNoteTitle"));
-    title->setStyleSheet(QStringLiteral("color: #2B2B2B; font-size: 14px; font-weight: 600;"));
+    title->setStyleSheet(m_embedded
+        ? QStringLiteral("color: #E8E8E8; font-size: 14px; font-weight: 600;")
+        : QStringLiteral("color: #2B2B2B; font-size: 14px; font-weight: 600;"));
     auto *time = new QLabel(noteMetaText(note), row);
     time->setObjectName(QStringLiteral("libraryNoteMeta"));
     time->setStyleSheet(QStringLiteral("color: #8A8A8A; font-size: 11px;"));
@@ -513,15 +568,21 @@ QWidget *LibraryWindow::createRow(const Note &note)
     view->setToolTip(QStringLiteral("查看便签（仍保存在便签库）"));
     view->setToolButtonStyle(Qt::ToolButtonTextOnly);
     view->setCursor(Qt::PointingHandCursor);
-    view->setStyleSheet(QStringLiteral(
-        "QToolButton { border: none; background: transparent; color: #2F6FEB; padding: 4px 10px; }"
-        "QToolButton:hover { background: rgba(47,111,235,0.08); border-radius: 6px; }"));
+    view->setStyleSheet(m_embedded
+        ? QStringLiteral(
+              "QToolButton { border: none; background: transparent; color: #8FBF9F; padding: 4px 10px; }"
+              "QToolButton:hover { background: rgba(255,255,255,0.08); border-radius: 6px; }")
+        : QStringLiteral(
+              "QToolButton { border: none; background: transparent; color: #2F6FEB; padding: 4px 10px; }"
+              "QToolButton:hover { background: rgba(47,111,235,0.08); border-radius: 6px; }"));
     connect(view, &QToolButton::clicked, this, [this, id = note.id] {
         emit viewRequested(id);
     });
     layout->addWidget(view);
 
-    auto *remove = new IconButton(IconType::Trash, Theme::textSecondary(), 18, row);
+    auto *remove = new IconButton(
+        IconType::Trash,
+        m_embedded ? QColor(QStringLiteral("#B8B8B8")) : Theme::textSecondary(), 18, row);
     remove->setObjectName(QStringLiteral("libraryDeleteButton"));
     remove->setToolTip(QStringLiteral("永久删除"));
     connect(remove, &QToolButton::clicked, this, [this, id = note.id] {
@@ -535,6 +596,8 @@ QWidget *LibraryWindow::createRow(const Note &note)
 
 void LibraryWindow::paintEvent(QPaintEvent *)
 {
+    if (m_embedded)
+        return;
     QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing);
     const QRectF card = rect().adjusted(Theme::ShadowMargin, Theme::ShadowMargin,
